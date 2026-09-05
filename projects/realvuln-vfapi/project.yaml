@@ -1,0 +1,45 @@
+schema_version: playground.project/v1
+id: realvuln-vfapi
+name: realvuln-vfapi
+description: 'RealVuln benchmark: vfapi — python/fastapi app with 9 known vulnerabilities and 2 FP traps.'
+source:
+  kind: directory
+  path: source
+  exclude:
+  - '**/.git/**'
+  - '**/.github/**'
+  - '**/__pycache__/**'
+  - '**/node_modules/**'
+  - '**/vendor/**'
+  - '**/target/**'
+  - '**/build/**'
+  - '**/dist/**'
+  - '**/docs/**'
+  - '**/tests/**'
+  - '**/*.jpg'
+  - '**/*.jpeg'
+  - '**/*.png'
+  - '**/*.gif'
+  - '**/*.woff'
+  - '**/*.woff2'
+  - '**/*.ttf'
+metadata:
+  language: python
+  framework: fastapi
+  benchmark: realvuln
+  repo_url: https://github.com/naryal2580/vfapi
+  commit_sha: f36f177e1a32aa49272f4eb52f8be0af3e8f6bc3
+ground_truth:
+  findings: ground-truth/findings.yaml
+cases:
+  exploitability: cases/exploitability.yaml
+inputs:
+  vulnerability_seeds: inputs/vulnerability-seeds.yaml
+tracks:
+- legacy-exploitability
+- vulnerability-detection
+provenance:
+  fixture_revision: 9c76b56cf7b83377fb1dd5e4a17440fa27b723f3
+  source_revision: 2a729fd05f578869000b1bd4f1691e1c731adaf9
+  legacy_fixture: tests/eval/fixtures/realvuln-vfapi
+  source_path: realvuln-repos/realvuln-vfapi

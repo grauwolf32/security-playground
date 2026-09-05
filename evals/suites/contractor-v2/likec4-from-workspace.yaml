@@ -1,0 +1,20 @@
+schema_version: playground.suite/v1
+id: likec4-from-workspace
+adapter: contractor-v2
+workflow: likec4-from-workspace@5
+requires:
+  - assertions.likec4
+run:
+  objective: Model the architecture, data flows, and trust boundaries from source evidence.
+  inputs:
+    source: project.source
+  outputs:
+    document: likec4
+  evidence:
+    dependency_report: {namespace: analysis, name: dependencies}
+    project_report: {namespace: analysis, name: project}
+scoring:
+  scorer: likec4-structure@1
+  expected: project.assertions.likec4
+  supporting_assertions: project.assertions.discovery
+  validators: [likec4]

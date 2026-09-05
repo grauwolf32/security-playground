@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "playground.result/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "run_id", "suite", "subject", "started_at", "finished_at", "outcome", "score"],
+  "properties": {
+    "schema_version": {"const": "playground.result/v1"},
+    "run_id": {"type": "string", "minLength": 1},
+    "contractor_run_id": {"type": "string", "minLength": 1},
+    "suite": {"type": "string", "minLength": 1},
+    "subject": {"type": "string", "minLength": 1},
+    "started_at": {"type": "string", "format": "date-time"},
+    "finished_at": {"type": "string", "format": "date-time"},
+    "outcome": {"enum": ["passed", "failed", "harness_error"]},
+    "score": {"type": "number", "minimum": 0, "maximum": 1},
+    "metrics": {"type": "object", "additionalProperties": {"type": ["number", "integer", "boolean", "string", "null"]}},
+    "failures": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "message"],
+        "properties": {
+          "code": {"type": "string", "minLength": 1},
+          "message": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "details": {"type": "object", "additionalProperties": true},
+    "meta": {"type": "object", "additionalProperties": true}
+  }
+}

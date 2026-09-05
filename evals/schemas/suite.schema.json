@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "playground.suite/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "adapter", "workflow", "run", "scoring"],
+  "properties": {
+    "schema_version": {"const": "playground.suite/v1"},
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"},
+    "adapter": {"const": "contractor-v2"},
+    "workflow": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*@[1-9][0-9]*$"},
+    "corpus": {"type": "string"},
+    "exposure": {"enum": ["source", "description_only"]},
+    "requires": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "run": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["outputs"],
+      "properties": {
+        "objective": {"type": "string"},
+        "inputs": {"type": "object", "additionalProperties": {"type": "string"}},
+        "outputs": {"type": "object", "additionalProperties": {"type": "string"}}
+      }
+    },
+    "scoring": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["scorer"],
+      "properties": {"scorer": {"type": "string", "minLength": 1}}
+    }
+  }
+}

@@ -1,0 +1,39 @@
+schema_version: playground.project/v1
+id: widget-service
+name: Widget service
+description: Small v2 contract fixture for workspace OpenAPI and LikeC4 workflows.
+source:
+  kind: directory
+  path: source
+  exclude:
+  - '**/.git/**'
+  - '**/.github/**'
+  - '**/__pycache__/**'
+  - '**/node_modules/**'
+  - '**/vendor/**'
+  - '**/target/**'
+  - '**/build/**'
+  - '**/dist/**'
+  - '**/docs/**'
+  - '**/tests/**'
+  - '**/*.jpg'
+  - '**/*.jpeg'
+  - '**/*.png'
+  - '**/*.gif'
+  - '**/*.woff'
+  - '**/*.woff2'
+  - '**/*.ttf'
+metadata:
+  language: python
+  framework: fastapi
+ground_truth:
+  openapi: ground-truth/openapi.yaml
+assertions:
+  likec4: assertions/likec4.yaml
+  discovery: assertions/discovery.yaml
+tracks:
+- likec4-from-workspace
+- openapi-from-workspace
+provenance:
+  source_revision: 382f6f120cc3fed7dc05b840c6d2ed852f4abecc
+  source_path: tests/eval/project_workflows/fixture.go

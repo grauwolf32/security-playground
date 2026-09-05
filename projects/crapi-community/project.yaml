@@ -1,0 +1,45 @@
+schema_version: playground.project/v1
+id: crapi-community
+name: crapi-community
+description: OWASP crAPI "community" service — Go micro-service handling community posts, coupon validation/creation,
+  and user comments. Uses MongoDB for data storage. URL prefixes mounted under `/community/api/v2/`. Shares
+  the crAPI compose stack with identity and workshop services.
+source:
+  kind: directory
+  path: source
+  exclude:
+  - '**/.git/**'
+  - '**/.github/**'
+  - '**/__pycache__/**'
+  - '**/node_modules/**'
+  - '**/vendor/**'
+  - '**/target/**'
+  - '**/build/**'
+  - '**/dist/**'
+  - '**/docs/**'
+  - '**/tests/**'
+  - '**/*.jpg'
+  - '**/*.jpeg'
+  - '**/*.png'
+  - '**/*.gif'
+  - '**/*.woff'
+  - '**/*.woff2'
+  - '**/*.ttf'
+metadata:
+  language: go
+  framework: gorilla/mux
+cases:
+  trace: cases/trace.yaml
+  exploitability: cases/exploitability.yaml
+inputs:
+  vulnerability_seeds: inputs/vulnerability-seeds.yaml
+target: targets/crapi/target.yaml
+tracks:
+- legacy-exploitability
+- security-analysis
+- taint-trace
+provenance:
+  fixture_revision: 9c76b56cf7b83377fb1dd5e4a17440fa27b723f3
+  source_revision: 2a729fd05f578869000b1bd4f1691e1c731adaf9
+  legacy_fixture: tests/eval/fixtures/crapi-community
+  source_path: crapi/services/community

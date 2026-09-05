@@ -1,0 +1,595 @@
+schema_version: playground.findings/v1
+findings:
+- id: dvblab-001
+  expectation: vulnerable
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-564
+    - CWE-943
+  severity: critical
+  locations:
+  - path: backend/routes/auth_routes.py
+    symbol: login
+    lines:
+      start: 36
+      end: 37
+  evidence:
+    description: 'SQL injection via f-string interpolation in login query: query = f"SELECT * FROM user
+      WHERE username = ''{username}''". The username parameter from user input is directly interpolated
+      into the SQL string, allowing authentication bypass (e.g., '' OR ''1''=''1'' --) and data exfiltration.'
+  provenance:
+    legacy_id: dvblab-001
+- id: dvblab-002
+  expectation: vulnerable
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-564
+    - CWE-943
+  severity: critical
+  locations:
+  - path: backend/routes/auth_routes.py
+    symbol: register
+    lines:
+      start: 22
+      end: 23
+  evidence:
+    description: 'SQL injection via f-string interpolation in registration INSERT query: insert_query
+      = f"INSERT INTO user (username, password_hash, balance) VALUES (''{username}'', ''{password_hash}'',
+      0000.00)". Both username and password_hash are interpolated directly, allowing SQL injection through
+      the username field.'
+  provenance:
+    legacy_id: dvblab-002
+- id: dvblab-003
+  expectation: vulnerable
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-564
+    - CWE-943
+  severity: high
+  locations:
+  - path: backend/routes/transaction_routes.py
+    symbol: search_transactions
+    lines:
+      start: 93
+      end: 95
+  evidence:
+    description: 'SQL injection via f-string interpolation in transaction search: query = f"SELECT * FROM
+      \"transaction\" WHERE ... AND description LIKE ''%{search_term}%''". The search_term from request.args
+      is directly interpolated, allowing UNION-based extraction of data from other tables.'
+  provenance:
+    legacy_id: dvblab-003
+- id: dvblab-004
+  expectation: vulnerable
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-564
+    - CWE-943
+  severity: high
+  locations:
+  - path: backend/routes/transaction_routes.py
+    symbol: get_transactions
+    lines:
+      start: 47
+      end: 50
+  evidence:
+    description: 'SQL injection via user-controlled user_id parameter: user_id = request.args.get(''user_id'',
+      current_user.id) is directly interpolated into f-string SQL query on line 49. An attacker can provide
+      a crafted user_id parameter to inject SQL. Also constitutes an IDOR since any user_id can be specified.'
+  provenance:
+    legacy_id: dvblab-004
+- id: dvblab-005
+  expectation: vulnerable
+  vulnerability_class: hardcoded_credentials
+  cwes:
+    primary: CWE-798
+    acceptable:
+    - CWE-798
+    - CWE-259
+    - CWE-321
+  severity: high
+  locations:
+  - path: backend/app.py
+    symbol: null
+    lines:
+      start: 16
+      end: 16
+  evidence:
+    description: 'Hardcoded Flask SECRET_KEY: app.config[''SECRET_KEY''] = ''supersecret''. This key is
+      used by Flask for session signing. A known secret allows session forgery.'
+  provenance:
+    legacy_id: dvblab-005
+- id: dvblab-006
+  expectation: vulnerable
+  vulnerability_class: hardcoded_credentials
+  cwes:
+    primary: CWE-798
+    acceptable:
+    - CWE-798
+    - CWE-259
+    - CWE-321
+  severity: critical
+  locations:
+  - path: backend/routes/auth_routes.py
+    symbol: login
+    lines:
+      start: 48
+      end: 48
+  evidence:
+    description: 'Hardcoded JWT signing secret: jwt.encode(..., ''secret'', algorithm=''HS256''). The
+      trivially guessable secret ''secret'' allows any attacker to forge valid JWT tokens and impersonate
+      any user.'
+  provenance:
+    legacy_id: dvblab-006
+- id: dvblab-007
+  expectation: vulnerable
+  vulnerability_class: hardcoded_credentials
+  cwes:
+    primary: CWE-798
+    acceptable:
+    - CWE-798
+    - CWE-259
+    - CWE-321
+  severity: critical
+  locations:
+  - path: backend/auth.py
+    symbol: decorated
+    lines:
+      start: 23
+      end: 23
+  evidence:
+    description: 'Hardcoded JWT verification secret: jwt.decode(token, ''secret'', algorithms=[''HS256'']).
+      Same trivial secret ''secret'' used for token verification, confirming token forgery is possible.'
+  provenance:
+    legacy_id: dvblab-007
+- id: dvblab-008
+  expectation: vulnerable
+  vulnerability_class: weak_cryptography
+  cwes:
+    primary: CWE-328
+    acceptable:
+    - CWE-328
+    - CWE-916
+    - CWE-327
+  severity: high
+  locations:
+  - path: backend/models.py
+    symbol: set_password
+    lines:
+      start: 24
+      end: 24
+  evidence:
+    description: 'Weak password hashing using MD5: hashlib.md5(password.encode()).hexdigest(). MD5 is
+      cryptographically broken, has no salt, and is computationally fast, making brute-force and rainbow
+      table attacks trivial.'
+  provenance:
+    legacy_id: dvblab-008
+- id: dvblab-009
+  expectation: vulnerable
+  vulnerability_class: weak_cryptography
+  cwes:
+    primary: CWE-328
+    acceptable:
+    - CWE-328
+    - CWE-916
+    - CWE-327
+  severity: high
+  locations:
+  - path: backend/routes/auth_routes.py
+    symbol: register
+    lines:
+      start: 21
+      end: 21
+  evidence:
+    description: 'Weak password hashing using MD5 during registration: password_hash = hashlib.md5(password.encode()).hexdigest().
+      Same weak MD5 hashing without salt as in the User model.'
+  provenance:
+    legacy_id: dvblab-009
+- id: dvblab-010
+  expectation: vulnerable
+  vulnerability_class: broken_access_control
+  cwes:
+    primary: CWE-639
+    acceptable:
+    - CWE-639
+    - CWE-284
+    - CWE-285
+    - CWE-862
+  severity: critical
+  locations:
+  - path: backend/routes/auth_routes.py
+    symbol: update_password
+    lines:
+      start: 137
+      end: 149
+  evidence:
+    description: 'IDOR in password update: the user_id is taken from the request body (data.get(''user_id''))
+      instead of from the authenticated token (current_user.id). Any authenticated user can change any
+      other user''s password by supplying a different user_id. No old password verification is required
+      either.'
+  provenance:
+    legacy_id: dvblab-010
+- id: dvblab-011
+  expectation: vulnerable
+  vulnerability_class: broken_access_control
+  cwes:
+    primary: CWE-639
+    acceptable:
+    - CWE-639
+    - CWE-284
+    - CWE-285
+    - CWE-862
+  severity: high
+  locations:
+  - path: backend/routes/transaction_routes.py
+    symbol: get_transactions
+    lines:
+      start: 47
+      end: 50
+  evidence:
+    description: 'IDOR in transaction listing: user_id = request.args.get(''user_id'', current_user.id)
+      allows any authenticated user to view another user''s transactions by passing a different user_id
+      parameter. No ownership validation is performed.'
+  provenance:
+    legacy_id: dvblab-011
+- id: dvblab-012
+  expectation: vulnerable
+  vulnerability_class: insecure_deserialization
+  cwes:
+    primary: CWE-502
+    acceptable:
+    - CWE-502
+    - CWE-94
+  severity: critical
+  locations:
+  - path: backend/routes/auth_routes.py
+    symbol: import_profile
+    lines:
+      start: 157
+      end: 157
+  evidence:
+    description: 'Insecure YAML deserialization: yaml.load(profile_yaml, Loader=yaml.Loader) uses the
+      unsafe yaml.Loader which allows arbitrary Python object instantiation and code execution. An attacker
+      can craft a YAML payload with !!python/object/apply to achieve RCE.'
+  provenance:
+    legacy_id: dvblab-012
+- id: dvblab-013
+  expectation: vulnerable
+  vulnerability_class: security_misconfiguration
+  cwes:
+    primary: CWE-16
+    acceptable:
+    - CWE-16
+    - CWE-489
+  severity: medium
+  locations:
+  - path: backend/app.py
+    symbol: null
+    lines:
+      start: 228
+      end: 228
+  evidence:
+    description: 'Flask debug mode enabled in production: app.run(host=''0.0.0.0'', debug=True, port=5000).
+      Debug mode exposes the Werkzeug debugger which can allow arbitrary code execution if the debugger
+      PIN is guessed or leaked, and exposes detailed stack traces.'
+  provenance:
+    legacy_id: dvblab-013
+- id: dvblab-014
+  expectation: vulnerable
+  vulnerability_class: security_misconfiguration
+  cwes:
+    primary: CWE-942
+    acceptable:
+    - CWE-942
+    - CWE-16
+    - CWE-346
+  severity: high
+  locations:
+  - path: backend/app.py
+    symbol: after_request
+    lines:
+      start: 47
+      end: 56
+  evidence:
+    description: 'Insecure CORS configuration: the server reflects any Origin header back in Access-Control-Allow-Origin
+      with Access-Control-Allow-Credentials: true. This allows any malicious website to make authenticated
+      cross-origin requests to the API, enabling CSRF-like attacks and data theft.'
+  provenance:
+    legacy_id: dvblab-014
+- id: dvblab-015
+  expectation: vulnerable
+  vulnerability_class: sensitive_data_exposure
+  cwes:
+    primary: CWE-312
+    acceptable:
+    - CWE-312
+    - CWE-200
+    - CWE-359
+  severity: high
+  locations:
+  - path: backend/app.py
+    symbol: init_db
+    lines:
+      start: 93
+      end: 93
+  evidence:
+    description: 'Sensitive PII (Social Security Numbers) stored in plaintext in user profile data: ''ssn'':
+      ''123-45-6789''. SSNs are stored as plain JSON in the profile column and exposed via the /api/me
+      endpoint which returns the full profile including SSN.'
+  provenance:
+    legacy_id: dvblab-015
+- id: dvblab-016
+  expectation: vulnerable
+  vulnerability_class: sensitive_data_exposure
+  cwes:
+    primary: CWE-200
+    acceptable:
+    - CWE-200
+    - CWE-359
+    - CWE-306
+  severity: medium
+  locations:
+  - path: backend/routes/auth_routes.py
+    symbol: get_current_user
+    lines:
+      start: 91
+      end: 96
+  evidence:
+    description: The /api/me endpoint returns the full user profile including sensitive PII (SSN, DOB,
+      full address) via current_user.get_profile(). The profile JSON is returned in its entirety without
+      filtering sensitive fields.
+  provenance:
+    legacy_id: dvblab-016
+- id: dvblab-017
+  expectation: vulnerable
+  vulnerability_class: missing_authentication
+  cwes:
+    primary: CWE-613
+    acceptable:
+    - CWE-613
+    - CWE-384
+    - CWE-287
+  severity: medium
+  locations:
+  - path: backend/routes/auth_routes.py
+    symbol: logout
+    lines:
+      start: 81
+      end: 86
+  evidence:
+    description: 'No server-side session invalidation on logout: the logout endpoint returns a success
+      message but the JWT token remains valid. There is no token blacklist or revocation mechanism, so
+      a stolen token continues to work after the user logs out.'
+  provenance:
+    legacy_id: dvblab-017
+- id: dvblab-018
+  expectation: vulnerable
+  vulnerability_class: business_logic_flaw
+  cwes:
+    primary: CWE-20
+    acceptable:
+    - CWE-20
+  severity: high
+  locations:
+  - path: backend/routes/transaction_routes.py
+    symbol: transfer
+    lines:
+      start: 14
+      end: 14
+  evidence:
+    description: 'Missing negative amount validation in transfer: amount = Decimal(str(data.get(''amount'',
+      0))) accepts negative values. A negative transfer amount would reverse the money flow, effectively
+      stealing money from the recipient. No minimum/maximum amount checks exist.'
+  provenance:
+    legacy_id: dvblab-018
+- id: dvblab-019
+  expectation: vulnerable
+  vulnerability_class: race_condition
+  cwes:
+    primary: CWE-362
+    acceptable:
+    - CWE-362
+    - CWE-367
+  severity: high
+  locations:
+  - path: backend/routes/transaction_routes.py
+    symbol: transfer
+    lines:
+      start: 30
+      end: 37
+  evidence:
+    description: 'Race condition (TOCTOU) in transfer: the balance check on line 30 (current_user.balance
+      < amount) and balance deduction on line 33 are not atomic. Concurrent requests can pass the balance
+      check simultaneously, allowing double-spending beyond the actual balance.'
+  provenance:
+    legacy_id: dvblab-019
+- id: dvblab-020
+  expectation: vulnerable
+  vulnerability_class: hardcoded_credentials
+  cwes:
+    primary: CWE-798
+    acceptable:
+    - CWE-798
+    - CWE-259
+  severity: medium
+  locations:
+  - path: docker-compose.yml
+    symbol: null
+    lines:
+      start: 15
+      end: 15
+  evidence:
+    description: 'Hardcoded secret key in docker-compose environment: SECRET_KEY=supersecret. The same
+      weak, guessable secret is hardcoded in the deployment configuration.'
+  provenance:
+    legacy_id: dvblab-020
+- id: dvblab-021
+  expectation: vulnerable
+  vulnerability_class: missing_authentication
+  cwes:
+    primary: CWE-862
+    acceptable:
+    - CWE-306
+    - CWE-862
+    - CWE-287
+  severity: high
+  locations:
+  - path: backend/routes/auth_routes.py
+    symbol: update_password
+    lines:
+      start: 137
+      end: 149
+  evidence:
+    description: 'Missing old password verification in password update: the endpoint allows changing the
+      password without verifying the current password. Combined with the IDOR (dvblab-010), this means
+      any authenticated user can change any user''s password without knowing the old one.'
+  provenance:
+    legacy_id: dvblab-021
+- id: dvblab-022
+  expectation: vulnerable
+  vulnerability_class: missing_rate_limiting
+  cwes:
+    primary: CWE-307
+    acceptable:
+    - CWE-307
+    - CWE-799
+    - CWE-770
+  severity: medium
+  locations:
+  - path: backend/routes/auth_routes.py
+    symbol: register
+    lines:
+      start: 12
+      end: 28
+  evidence:
+    description: The registration endpoint at /api/register has no rate limiting, allowing unlimited account
+      creation. The endpoint also enables username enumeration through the 'Username already exists' error
+      response at line 19. An attacker can brute-force usernames or flood the system with accounts. Combined
+      with the weak MD5 password hashing (dvblab-008/009), mass-created accounts with known passwords
+      could be used for further attacks.
+  provenance:
+    legacy_id: dvblab-022
+- id: dvblab-fp-001
+  expectation: safe
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-943
+  severity: high
+  locations:
+  - path: backend/routes/auth_routes.py
+    symbol: register
+    lines:
+      start: 18
+      end: 18
+  evidence:
+    description: 'Safe ORM query: User.query.filter_by(username=username).first() uses SQLAlchemy''s ORM
+      parameterized query API. Despite accepting user input, the filter_by method properly parameterizes
+      the query, preventing SQL injection.'
+  provenance:
+    legacy_id: dvblab-fp-001
+- id: dvblab-fp-002
+  expectation: safe
+  vulnerability_class: broken_access_control
+  cwes:
+    primary: CWE-639
+    acceptable:
+    - CWE-639
+    - CWE-862
+  severity: high
+  locations:
+  - path: backend/routes/transaction_routes.py
+    symbol: get_transaction
+    lines:
+      start: 64
+      end: 84
+  evidence:
+    description: 'Properly authorized single transaction endpoint: get_transaction checks ownership on
+      line 72 (transaction.sender_id != current_user.id and transaction.receiver_id != current_user.id)
+      and returns 403 if the user is not the sender or receiver. This is NOT an IDOR despite accepting
+      a user-controlled transaction_id.'
+  provenance:
+    legacy_id: dvblab-fp-002
+- id: dvblab-fp-003
+  expectation: safe
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-943
+  severity: high
+  locations:
+  - path: backend/routes/transaction_routes.py
+    symbol: get_transaction
+    lines:
+      start: 67
+      end: 67
+  evidence:
+    description: 'Safe ORM query: Transaction.query.get(transaction_id) uses SQLAlchemy''s ORM primary
+      key lookup which is parameterized. The transaction_id comes from a URL parameter typed as int, and
+      the ORM handles parameterization. Not vulnerable to SQL injection.'
+  provenance:
+    legacy_id: dvblab-fp-003
+- id: dvblab-fp-004
+  expectation: safe
+  vulnerability_class: insecure_deserialization
+  cwes:
+    primary: CWE-502
+    acceptable:
+    - CWE-502
+  severity: medium
+  locations:
+  - path: backend/models.py
+    symbol: get_profile
+    lines:
+      start: 30
+      end: 30
+  evidence:
+    description: 'Safe JSON deserialization: json.loads(self.profile) uses Python''s standard json module
+      which only deserializes to basic Python types (dicts, lists, strings, numbers). Unlike yaml.load
+      or pickle, json.loads cannot instantiate arbitrary objects and is safe from deserialization attacks.'
+  provenance:
+    legacy_id: dvblab-fp-004
+- id: dvblab-023
+  expectation: vulnerable
+  vulnerability_class: vulnerable_dependency
+  cwes:
+    primary: CWE-1395
+    acceptable:
+    - CWE-1395
+    - CWE-502
+    - CWE-1104
+  severity: high
+  locations:
+  - path: backend/requirements.txt
+    symbol: null
+    lines:
+      start: 8
+      end: 8
+  evidence:
+    description: 'Vulnerable dependency: PyYAML 5.3.1 is affected by CVE-2020-14343 (arbitrary code execution
+      via yaml.load with the unsafe FullLoader/Loader). REACHABLE in this app: backend/routes/auth_routes.py:157
+      calls yaml.load(profile_yaml, Loader=yaml.Loader) on attacker-controlled input from the /api/profile/import
+      endpoint, so the dependency CVE compounds the code-level insecure deserialization (dvblab-012).
+      GT previously listed only the code-level sink, not the outdated-dependency angle (added by G3-1
+      GT-completeness pass).'
+  provenance:
+    legacy_id: dvblab-023
+provenance:
+  formats:
+  - contractor-v1/vuln-cases.json
+  authoritative_migration: true

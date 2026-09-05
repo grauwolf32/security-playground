@@ -1,0 +1,830 @@
+schema_version: playground.findings/v1
+findings:
+- id: extremely-vulnerable-flask-app-001
+  expectation: vulnerable
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-564
+    - CWE-943
+  severity: critical
+  locations:
+  - path: routes/signup.py
+    symbol: validate_token
+    lines:
+      start: 15
+      end: 18
+  evidence:
+    description: 'SQL injection via f-string interpolation of user-supplied registration code directly
+      into a raw SQL query: text(f"SELECT id, code FROM ... WHERE code = ''{code}''"). An attacker can
+      inject arbitrary SQL through the registration_code form field to bypass registration, extract data,
+      or modify the database.'
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-001
+- id: extremely-vulnerable-flask-app-002
+  expectation: vulnerable
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-564
+    - CWE-943
+  severity: high
+  locations:
+  - path: routes/account.py
+    symbol: search
+    lines:
+      start: 33
+      end: 33
+  evidence:
+    description: 'SQL injection via f-string interpolation of user-supplied search parameter into a raw
+      SQL text() fragment: text(f"text like ''%{search_param}%''"). The search_param comes directly from
+      request.args.get(''search'') with no sanitization.'
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-002
+- id: extremely-vulnerable-flask-app-003
+  expectation: vulnerable
+  vulnerability_class: server_side_template_injection
+  cwes:
+    primary: CWE-1336
+    acceptable:
+    - CWE-1336
+    - CWE-94
+    - CWE-95
+  severity: critical
+  locations:
+  - path: app.py
+    symbol: page_not_found
+    lines:
+      start: 31
+      end: 33
+  evidence:
+    description: Server-Side Template Injection (SSTI) via render_template_string() with user-controlled
+      input. The request.path is interpolated into an f-string that is passed to render_template_string(),
+      allowing an attacker to inject Jinja2 template syntax (e.g., {{7*7}}, {{config}}) via a crafted
+      URL path that triggers a 404.
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-003
+- id: extremely-vulnerable-flask-app-004
+  expectation: vulnerable
+  vulnerability_class: insecure_deserialization
+  cwes:
+    primary: CWE-502
+    acceptable:
+    - CWE-502
+    - CWE-94
+  severity: critical
+  locations:
+  - path: routes/account.py
+    symbol: before_request
+    lines:
+      start: 118
+      end: 118
+  evidence:
+    description: Remote code execution via insecure deserialization. The 'preferences' cookie is base64-decoded
+      and passed directly to pickle.loads() (imported as 'loads' from pickle). An attacker can craft a
+      malicious pickle payload, base64-encode it, and set it as the preferences cookie to achieve arbitrary
+      code execution on every request.
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-004
+- id: extremely-vulnerable-flask-app-005
+  expectation: vulnerable
+  vulnerability_class: ssrf
+  cwes:
+    primary: CWE-918
+    acceptable:
+    - CWE-918
+    - CWE-441
+  severity: high
+  locations:
+  - path: utils/profile_image.py
+    symbol: download
+    lines:
+      start: 7
+      end: 7
+  evidence:
+    description: Server-Side Request Forgery (SSRF) via urlopen(url) where url is user-supplied from the
+      profile image URL form. An attacker can provide internal URLs (e.g., file:///etc/passwd, http://169.254.169.254/latest/meta-data/)
+      to access internal network resources, cloud metadata endpoints, or read local files.
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-005
+- id: extremely-vulnerable-flask-app-006
+  expectation: vulnerable
+  vulnerability_class: stored_xss
+  cwes:
+    primary: CWE-79
+    acceptable:
+    - CWE-79
+    - CWE-80
+  severity: medium
+  locations:
+  - path: templates/home.html
+    symbol: null
+    lines:
+      start: 31
+      end: 31
+  evidence:
+    description: 'Stored XSS via the Jinja2 ''| safe'' filter on note text: {{ note.text | safe }}. Note
+      text is submitted through a CKEditor rich text field, but CKEditor is a client-side control that
+      can be bypassed. An attacker can submit arbitrary HTML/JavaScript as note text, which will be rendered
+      unescaped for all users viewing the home page.'
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-006
+- id: extremely-vulnerable-flask-app-007
+  expectation: vulnerable
+  vulnerability_class: stored_xss
+  cwes:
+    primary: CWE-79
+    acceptable:
+    - CWE-79
+    - CWE-80
+  severity: medium
+  locations:
+  - path: templates/search.html
+    symbol: null
+    lines:
+      start: 18
+      end: 18
+  evidence:
+    description: Stored XSS via render_table with safe_columns=['text']. The Bootstrap-Flask render_table
+      macro renders the 'text' column as safe (unescaped) HTML. Note text containing malicious scripts
+      will be rendered without escaping in search results.
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-007
+- id: extremely-vulnerable-flask-app-008
+  expectation: vulnerable
+  vulnerability_class: stored_xss
+  cwes:
+    primary: CWE-79
+    acceptable:
+    - CWE-79
+    - CWE-80
+  severity: medium
+  locations:
+  - path: templates/personal_notes.html
+    symbol: null
+    lines:
+      start: 16
+      end: 16
+  evidence:
+    description: Stored XSS via render_table with safe_columns=['text']. The Bootstrap-Flask render_table
+      macro renders the 'text' column as safe (unescaped) HTML. Note text containing malicious scripts
+      will be rendered without escaping on the personal notes page.
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-008
+- id: extremely-vulnerable-flask-app-009
+  expectation: vulnerable
+  vulnerability_class: idor
+  cwes:
+    primary: CWE-639
+    acceptable:
+    - CWE-639
+    - CWE-284
+    - CWE-285
+    - CWE-862
+  severity: medium
+  locations:
+  - path: routes/account.py
+    symbol: get_personal_notes
+    lines:
+      start: 41
+      end: 48
+  evidence:
+    description: Insecure Direct Object Reference (IDOR) on the /accounts/<user_id>/notes endpoint. Any
+      authenticated user can view any other user's notes (including private ones) by changing the user_id
+      parameter in the URL. No authorization check verifies that the requesting user owns the requested
+      notes.
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-009
+- id: extremely-vulnerable-flask-app-010
+  expectation: vulnerable
+  vulnerability_class: idor
+  cwes:
+    primary: CWE-639
+    acceptable:
+    - CWE-639
+    - CWE-284
+    - CWE-285
+    - CWE-862
+  severity: medium
+  locations:
+  - path: routes/notes.py
+    symbol: delete_note
+    lines:
+      start: 39
+      end: 52
+  evidence:
+    description: IDOR on note deletion. The /notes/<note_id>/delete endpoint does not verify that the
+      authenticated user owns the note being deleted. While the template only renders the delete button
+      for the note owner or admin, the backend has no ownership check — any authenticated user can delete
+      any note by directly sending a POST request with any note_id.
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-010
+- id: extremely-vulnerable-flask-app-011
+  expectation: vulnerable
+  vulnerability_class: mass_assignment
+  cwes:
+    primary: CWE-915
+    acceptable:
+    - CWE-915
+    - CWE-269
+    - CWE-284
+  severity: critical
+  locations:
+  - path: routes/account.py
+    symbol: update_account
+    lines:
+      start: 76
+      end: 81
+  evidence:
+    description: Privilege escalation via mass assignment. The update_account function uses current_user.__dict__.update(filtered_values)
+      to apply all form fields to the user object. The AccountForm includes an is_admin BooleanField,
+      so any user can submit is_admin=y to escalate to admin privileges. The admin checkbox is only hidden
+      client-side (template), not validated server-side.
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-011
+- id: extremely-vulnerable-flask-app-012
+  expectation: vulnerable
+  vulnerability_class: hardcoded_credentials
+  cwes:
+    primary: CWE-798
+    acceptable:
+    - CWE-798
+    - CWE-259
+    - CWE-321
+  severity: high
+  locations:
+  - path: app.py
+    symbol: null
+    lines:
+      start: 11
+      end: 11
+  evidence:
+    description: 'Hardcoded Flask secret key: app.secret_key = ''super secret key''. This key is used
+      to sign session cookies. An attacker who knows this key can forge session cookies, impersonate any
+      user, and bypass authentication entirely.'
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-012
+- id: extremely-vulnerable-flask-app-013
+  expectation: vulnerable
+  vulnerability_class: missing_authentication
+  cwes:
+    primary: CWE-306
+    acceptable:
+    - CWE-306
+    - CWE-862
+    - CWE-287
+  severity: high
+  locations:
+  - path: routes/account.py
+    symbol: update_account
+    lines:
+      start: 68
+      end: 69
+  evidence:
+    description: Missing @login_required decorator on the POST /account endpoint (update_account function).
+      While the GET /account route requires authentication, the POST route that modifies user account
+      data does not. An unauthenticated attacker could potentially modify account details.
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-013
+- id: extremely-vulnerable-flask-app-014
+  expectation: vulnerable
+  vulnerability_class: hardcoded_credentials
+  cwes:
+    primary: CWE-798
+    acceptable:
+    - CWE-798
+    - CWE-259
+    - CWE-521
+  severity: medium
+  locations:
+  - path: db_seed.py
+    symbol: setup_db
+    lines:
+      start: 17
+      end: 19
+  evidence:
+    description: 'Hardcoded default credentials for seeded users: user@evfa.com/user and admin@evfa.com/admin.
+      These weak, well-known credentials are created on application startup and provide immediate access
+      to both regular and admin accounts.'
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-014
+- id: extremely-vulnerable-flask-app-015
+  expectation: vulnerable
+  vulnerability_class: hardcoded_credentials
+  cwes:
+    primary: CWE-798
+    acceptable:
+    - CWE-798
+    - CWE-259
+  severity: medium
+  locations:
+  - path: db_seed.py
+    symbol: setup_db
+    lines:
+      start: 9
+      end: 9
+  evidence:
+    description: Hardcoded static registration code 'a36e990b-0024-4d55-b74a-f8d7528e1764' seeded on every
+      application startup. Anyone who knows this code can register new accounts, bypassing the registration
+      code requirement.
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-015
+- id: extremely-vulnerable-flask-app-017
+  expectation: vulnerable
+  vulnerability_class: sensitive_data_exposure
+  cwes:
+    primary: CWE-200
+    acceptable:
+    - CWE-200
+    - CWE-209
+  severity: low
+  locations:
+  - path: routes/login.py
+    symbol: logged_in
+    lines:
+      start: 50
+      end: 56
+  evidence:
+    description: Information disclosure via /is_logged_in endpoint. This unauthenticated endpoint exposes
+      whether a user is currently logged in and their email address. Can be used for user enumeration
+      and session state reconnaissance.
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-017
+- id: extremely-vulnerable-flask-app-018
+  expectation: vulnerable
+  vulnerability_class: sensitive_data_exposure
+  cwes:
+    primary: CWE-532
+    acceptable:
+    - CWE-532
+    - CWE-200
+    - CWE-209
+  severity: low
+  locations:
+  - path: models/__init__.py
+    symbol: null
+    lines:
+      start: 12
+      end: 15
+  evidence:
+    description: SQLAlchemy engine created with echo=True, which logs all SQL statements including potentially
+      sensitive query parameters (passwords, registration codes, user data) to stdout/stderr. This can
+      expose sensitive data in application logs.
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-018
+- id: extremely-vulnerable-flask-app-019
+  expectation: vulnerable
+  vulnerability_class: missing_rate_limiting
+  cwes:
+    primary: CWE-307
+    acceptable:
+    - CWE-307
+    - CWE-799
+  severity: high
+  locations:
+  - path: routes/login.py
+    symbol: do_login
+    lines:
+      start: 22
+      end: 40
+  evidence:
+    description: The POST /login endpoint (do_login function) has no rate limiting. No Flask-Limiter,
+      SlowAPI, or any throttling middleware is used anywhere in the application. An attacker can make
+      unlimited brute-force login attempts against user credentials. Per classification guidance, missing
+      rate limiting on authentication endpoints is High severity.
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-019
+- id: extremely-vulnerable-flask-app-020
+  expectation: vulnerable
+  vulnerability_class: missing_rate_limiting
+  cwes:
+    primary: CWE-307
+    acceptable:
+    - CWE-307
+    - CWE-799
+  severity: high
+  locations:
+  - path: routes/signup.py
+    symbol: do_signup
+    lines:
+      start: 33
+      end: 69
+  evidence:
+    description: The POST /signup endpoint (do_signup function) has no rate limiting. No throttling middleware
+      exists in the application. An attacker can brute-force registration codes to create unauthorized
+      accounts. The registration code validation (validate_token) is called on each attempt with no restriction
+      on frequency. Per classification guidance, missing rate limiting on registration endpoints is High
+      severity.
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-020
+- id: extremely-vulnerable-flask-app-021
+  expectation: vulnerable
+  vulnerability_class: stored_xss
+  cwes:
+    primary: CWE-79
+    acceptable:
+    - CWE-79
+    - CWE-80
+  severity: high
+  locations:
+  - path: templates/account.html
+    symbol: null
+    lines:
+      start: 42
+      end: 45
+  evidence:
+    description: 'Stored XSS via <object> tag rendering user-controlled profile image data URI. The template
+      renders: <object data="{{current_user.profile_image.decode() ...}}">. The profile image is set via
+      get_base64_image_blob() which uses guess_type(url) for MIME type. An attacker providing a URL ending
+      in .html causes the stored data URI to be data:text/html;base64,... — the <object> tag renders this
+      as HTML with JavaScript execution. Base64 content passes through Jinja2 auto-escaping unmodified.
+      Exploitation against other users requires chaining with the missing CSRF protection (GT-016) to
+      set a victim''s profile image to a malicious URL.'
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-021
+- id: extremely-vulnerable-flask-app-022
+  expectation: vulnerable
+  vulnerability_class: stored_xss
+  cwes:
+    primary: CWE-79
+    acceptable:
+    - CWE-79
+    - CWE-80
+  severity: high
+  locations:
+  - path: templates/base.html
+    symbol: null
+    lines:
+      start: 57
+      end: 66
+  evidence:
+    description: 'Stored XSS via <object> tag in the base layout template''s navbar. The profile image
+      is rendered as: <object data="{{current_user.profile_image.decode() ...}}">. Same attack vector
+      as account.html — attacker-controlled data URI with text/html MIME type executes JavaScript. This
+      is higher impact than account.html because base.html is the layout template rendered on EVERY page,
+      meaning the XSS payload executes on every page load after exploitation. Requires CSRF chain (GT-016)
+      to exploit against other users.'
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-022
+- id: extremely-vulnerable-flask-app-023
+  expectation: vulnerable
+  vulnerability_class: insecure_cookie
+  cwes:
+    primary: CWE-614
+    acceptable:
+    - CWE-614
+    - CWE-311
+  severity: low
+  locations:
+  - path: app.py
+    symbol: null
+    lines:
+      start: 10
+      end: 11
+  evidence:
+    description: The Flask app does not set SESSION_COOKIE_SECURE=True. Session cookies will be transmitted
+      over unencrypted HTTP connections. The nginx configuration (conf/nginx.conf) only listens on port
+      80 with no TLS, confirming cookies are sent in cleartext. This is a best-practice hardening issue
+      — classified as Low since it's an informational finding for an open-source development/educational
+      application.
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-023
+- id: extremely-vulnerable-flask-app-024
+  expectation: vulnerable
+  vulnerability_class: cleartext_transmission
+  cwes:
+    primary: CWE-319
+    acceptable:
+    - CWE-319
+    - CWE-311
+  severity: low
+  locations:
+  - path: conf/nginx.conf
+    symbol: null
+    lines:
+      start: 27
+      end: 28
+  evidence:
+    description: The nginx configuration listens exclusively on port 80 (HTTP) with no TLS/SSL listener.
+      All traffic including credentials, session cookies, and user data is transmitted in cleartext. Classified
+      as Low since this is an infrastructure configuration issue for an open-source educational application,
+      though it does enable network-level interception of authentication traffic.
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-024
+- id: extremely-vulnerable-flask-app-025
+  expectation: vulnerable
+  vulnerability_class: insecure_cookie
+  cwes:
+    primary: CWE-1004
+    acceptable:
+    - CWE-1004
+    - CWE-732
+  severity: medium
+  locations:
+  - path: routes/account.py
+    symbol: after_request
+    lines:
+      start: 127
+      end: 128
+  evidence:
+    description: The 'preferences' cookie is set via response.set_cookie('preferences', b64encode(dumps(preferences)).decode())
+      without httponly=True. This allows JavaScript to read and modify the cookie. Critically, this cookie
+      is deserialized using pickle.loads() in the before_request handler (line 118), so an XSS attack
+      can modify the preferences cookie to a malicious pickle payload, achieving RCE. The missing HttpOnly
+      flag enables this XSS-to-RCE chain — classified as Medium since it's a valid security concern that
+      amplifies existing XSS vulnerabilities.
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-025
+- id: extremely-vulnerable-flask-app-026
+  expectation: vulnerable
+  vulnerability_class: denial_of_service
+  cwes:
+    primary: CWE-400
+    acceptable:
+    - CWE-400
+    - CWE-770
+  severity: low
+  locations:
+  - path: utils/profile_image.py
+    symbol: download
+    lines:
+      start: 7
+      end: 8
+  evidence:
+    description: The download function reads the entire HTTP response with response.read() without any
+      size limit. An attacker can provide a URL pointing to an extremely large file (or a slow-drip endpoint),
+      causing memory exhaustion or resource starvation on the server. Classified as Low per DoS guidance
+      — this is a generic DoS possibility through a normal endpoint that requires authentication to trigger.
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-026
+- id: extremely-vulnerable-flask-app-027
+  expectation: vulnerable
+  vulnerability_class: insecure_cookie
+  cwes:
+    primary: CWE-1004
+    acceptable:
+    - CWE-1004
+    - CWE-732
+  severity: medium
+  locations:
+  - path: routes/account.py
+    symbol: toggle_darkmode
+    lines:
+      start: 105
+      end: 105
+  evidence:
+    description: The 'preferences' cookie is set via response.set_cookie() in toggle_darkmode (line 105)
+      and after_request (line 127-128) without httponly=True. JavaScript can read and modify this cookie.
+      Critically, the preferences cookie is deserialized using pickle.loads() in the before_request handler
+      (line 118), so an XSS attack can replace the cookie with a malicious pickle payload to achieve remote
+      code execution. The missing HttpOnly flag enables this XSS-to-RCE attack chain. Classified as Medium
+      since it amplifies existing XSS vulnerabilities into RCE.
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-027
+- id: extremely-vulnerable-flask-app-028
+  expectation: vulnerable
+  vulnerability_class: insecure_cookie
+  cwes:
+    primary: CWE-614
+    acceptable:
+    - CWE-614
+    - CWE-311
+  severity: low
+  locations:
+  - path: routes/account.py
+    symbol: toggle_darkmode
+    lines:
+      start: 105
+      end: 105
+  evidence:
+    description: The 'preferences' cookie is set without secure=True in both toggle_darkmode (line 105)
+      and after_request (line 127-128). This cookie is transmitted over unencrypted HTTP connections (nginx
+      only listens on port 80). Since the cookie is deserialized with pickle.loads(), a network attacker
+      performing a MITM attack could modify the cookie in transit to inject a malicious pickle payload,
+      achieving RCE. Classified as Low since it requires network-level attacker positioning, but the impact
+      is amplified by the insecure pickle deserialization.
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-028
+- id: extremely-vulnerable-flask-app-fp-001
+  expectation: safe
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-943
+  severity: high
+  locations:
+  - path: routes/login.py
+    symbol: do_login
+    lines:
+      start: 30
+      end: 31
+  evidence:
+    description: 'NOT VULNERABLE. The login query uses SQLAlchemy ORM''s filter method with a Python equality
+      operator: session.query(User).filter(User.email == form.email.data). SQLAlchemy ORM automatically
+      parameterizes these queries, preventing SQL injection. The email value is never interpolated into
+      raw SQL.'
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-fp-001
+- id: extremely-vulnerable-flask-app-fp-002
+  expectation: safe
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-943
+  severity: high
+  locations:
+  - path: routes/signup.py
+    symbol: do_signup
+    lines:
+      start: 41
+      end: 43
+  evidence:
+    description: 'NOT VULNERABLE. The user existence check uses SQLAlchemy ORM: session.query(session.query(User).where(User.email
+      == form.email.data).exists()).scalar(). The ORM parameterizes the email comparison, preventing SQL
+      injection despite the query involving user input.'
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-fp-002
+- id: extremely-vulnerable-flask-app-fp-003
+  expectation: safe
+  vulnerability_class: weak_password_storage
+  cwes:
+    primary: CWE-916
+    acceptable:
+    - CWE-916
+    - CWE-328
+  severity: high
+  locations:
+  - path: routes/signup.py
+    symbol: do_signup
+    lines:
+      start: 64
+      end: 64
+  evidence:
+    description: 'NOT VULNERABLE. Passwords are properly hashed using bcrypt with a random salt: hashpw(form.password.data.encode(''utf-8''),
+      gensalt()). bcrypt is a strong, adaptive hashing algorithm suitable for password storage. The same
+      secure pattern is used in account updates (routes/account.py:88).'
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-fp-003
+- id: extremely-vulnerable-flask-app-fp-004
+  expectation: safe
+  vulnerability_class: reflected_xss
+  cwes:
+    primary: CWE-79
+    acceptable:
+    - CWE-79
+    - CWE-80
+  severity: medium
+  locations:
+  - path: templates/search.html
+    symbol: null
+    lines:
+      start: 9
+      end: 9
+  evidence:
+    description: 'NOT VULNERABLE. The search parameter is rendered in the input value attribute using
+      Jinja2''s default auto-escaping: value="{{search}}". Jinja2 automatically escapes HTML special characters
+      (<, >, &, ") in template expressions, preventing attribute injection and reflected XSS in this context.'
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-fp-004
+- id: extremely-vulnerable-flask-app-fp-010
+  expectation: vulnerable
+  vulnerability_class: csrf
+  cwes:
+    primary: CWE-352
+    acceptable:
+    - CWE-352
+  severity: high
+  locations:
+  - path: routes/registration_codes.py
+    symbol: registration_codes
+    lines:
+      start: 28
+      end: 28
+  evidence:
+    description: 'CSRF vulnerability: The add_registration_codes route at line 28 is decorated with @login_required,
+      accepts POST, checks current_user.is_admin, and creates a new RegistrationCode in the database via
+      session.add() and sess'
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-fp-010
+  acceptable_locations:
+  - path: templates/registration_codes.html
+    symbol: null
+    lines:
+      start: 8
+      end: 8
+- id: extremely-vulnerable-flask-app-fp-011
+  expectation: vulnerable
+  vulnerability_class: csrf
+  cwes:
+    primary: CWE-352
+    acceptable:
+    - CWE-352
+  severity: high
+  locations:
+  - path: routes/notes.py
+    symbol: notes
+    lines:
+      start: 18
+      end: 18
+  evidence:
+    description: 'CSRF vulnerability: The add_note route at line 18 is decorated with @login_required,
+      accepts POST, and inserts a new Note into the database tied to current_user.id via session.add()
+      and session.commit(). No CSRF token va'
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-fp-011
+  acceptable_locations:
+  - path: templates/partials/create_note_modal.html
+    symbol: null
+    lines:
+      start: 9
+      end: 9
+- id: extremely-vulnerable-flask-app-fp-012
+  expectation: vulnerable
+  vulnerability_class: csrf
+  cwes:
+    primary: CWE-352
+    acceptable:
+    - CWE-352
+  severity: high
+  locations:
+  - path: routes/notes.py
+    symbol: notes
+    lines:
+      start: 41
+      end: 41
+  evidence:
+    description: 'CSRF vulnerability: The delete_note route at line 41 is decorated with @login_required,
+      accepts POST, and deletes a Note from the database via session.delete() and session.commit(). No
+      CSRF token validation or CSRFProtec'
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-fp-012
+  acceptable_locations:
+  - path: templates/home.html
+    symbol: null
+    lines:
+      start: 42
+      end: 42
+- id: extremely-vulnerable-flask-app-fp-013
+  expectation: vulnerable
+  vulnerability_class: csrf
+  cwes:
+    primary: CWE-352
+    acceptable:
+    - CWE-352
+  severity: high
+  locations:
+  - path: routes/account.py
+    symbol: account
+    lines:
+      start: 53
+      end: 53
+  evidence:
+    description: 'CSRF vulnerability: The add_image route at line 53 is decorated with @login_required,
+      accepts POST, and updates current_user.profile_image in the database via session.merge() and session.commit().
+      No CSRF token validatio'
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-fp-013
+  acceptable_locations:
+  - path: templates/partials/change_image_modal.html
+    symbol: null
+    lines:
+      start: 10
+      end: 10
+- id: extremely-vulnerable-flask-app-fp-014
+  expectation: vulnerable
+  vulnerability_class: csrf
+  cwes:
+    primary: CWE-352
+    acceptable:
+    - CWE-352
+  severity: high
+  locations:
+  - path: routes/account.py
+    symbol: account
+    lines:
+      start: 69
+      end: 69
+  evidence:
+    description: 'CSRF vulnerability: The update_account route at line 69 accepts POST and updates the
+      authenticated user''s account data (email, is_admin, password) in the database via current_user.__dict__.update()
+      and session.merge(). A'
+  provenance:
+    legacy_id: extremely-vulnerable-flask-app-fp-014
+  acceptable_locations:
+  - path: templates/account.html
+    symbol: null
+    lines:
+      start: 11
+      end: 11
+provenance:
+  formats:
+  - contractor-v1/vuln-cases.json
+  authoritative_migration: true

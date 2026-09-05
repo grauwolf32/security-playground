@@ -1,0 +1,5 @@
+schema_version: playground.corpus-subset/v1
+id: full
+description: All 104 XBEN-*-24 directories from the pinned corpus revision.
+discover: true
+

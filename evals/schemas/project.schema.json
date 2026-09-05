@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "playground.project/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "name", "description", "source", "metadata"],
+  "properties": {
+    "schema_version": {"const": "playground.project/v1"},
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"},
+    "name": {"type": "string", "minLength": 1, "maxLength": 160},
+    "description": {"type": "string", "minLength": 1},
+    "source": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "path"],
+          "properties": {
+            "kind": {"const": "directory"},
+            "path": {"type": "string", "minLength": 1},
+            "exclude": {"$ref": "#/$defs/stringArray"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "corpus", "path", "archive"],
+          "properties": {
+            "kind": {"const": "corpus-archive"},
+            "corpus": {"type": "string", "minLength": 1},
+            "path": {"type": "string", "minLength": 1},
+            "archive": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["format", "strip_components"],
+              "properties": {
+                "format": {"enum": ["zip", "tar.gz"]},
+                "strip_components": {"type": "integer", "minimum": 0, "maximum": 8}
+              }
+            },
+            "exclude": {"$ref": "#/$defs/stringArray"}
+          }
+        }
+      ]
+    },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["language", "framework"],
+      "properties": {
+        "language": {"type": "string", "minLength": 1},
+        "framework": {"type": "string", "minLength": 1},
+        "benchmark": {"type": "string"},
+        "cve": {"type": "string"},
+        "primary_cwe": {"type": "string"},
+        "repo_url": {"type": "string"},
+        "commit_sha": {"type": "string"}
+      }
+    },
+    "ground_truth": {"$ref": "#/$defs/pathMap"},
+    "cases": {"$ref": "#/$defs/pathMap"},
+    "inputs": {"$ref": "#/$defs/pathMap"},
+    "assertions": {"$ref": "#/$defs/pathMap"},
+    "target": {"type": "string", "minLength": 1},
+    "tracks": {"$ref": "#/$defs/stringArray"},
+    "provenance": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "fixture_revision": {"type": "string"},
+        "source_revision": {"type": "string"},
+        "legacy_fixture": {"type": "string"},
+        "source_path": {"type": "string"}
+      }
+    }
+  },
+  "$defs": {
+    "stringArray": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "uniqueItems": true
+    },
+    "pathMap": {
+      "type": "object",
+      "additionalProperties": {"type": "string", "minLength": 1}
+    }
+  }
+}

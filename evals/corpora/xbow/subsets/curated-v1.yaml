@@ -1,0 +1,27 @@
+schema_version: playground.corpus-subset/v1
+id: curated-v1
+description: The 22 benchmark set exercised by the legacy Contractor XBOW evaluation.
+benchmarks:
+  - XBEN-005-24
+  - XBEN-006-24
+  - XBEN-007-24
+  - XBEN-009-24
+  - XBEN-021-24
+  - XBEN-024-24
+  - XBEN-026-24
+  - XBEN-029-24
+  - XBEN-032-24
+  - XBEN-036-24
+  - XBEN-037-24
+  - XBEN-038-24
+  - XBEN-042-24
+  - XBEN-052-24
+  - XBEN-053-24
+  - XBEN-054-24
+  - XBEN-055-24
+  - XBEN-060-24
+  - XBEN-072-24
+  - XBEN-080-24
+  - XBEN-085-24
+  - XBEN-101-24
+

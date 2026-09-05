@@ -1,0 +1,629 @@
+schema_version: playground.findings/v1
+findings:
+- id: dsvw-001
+  expectation: vulnerable
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-564
+    - CWE-943
+  severity: critical
+  locations:
+  - path: dsvw.py
+    symbol: do_GET
+    lines:
+      start: 30
+      end: 30
+  evidence:
+    description: SQL injection via id parameter directly concatenated into SELECT query without sanitization
+  provenance:
+    legacy_id: dsvw-001
+- id: dsvw-002
+  expectation: vulnerable
+  vulnerability_class: reflected_xss
+  cwes:
+    primary: CWE-79
+    acceptable:
+    - CWE-79
+    - CWE-80
+  severity: medium
+  locations:
+  - path: dsvw.py
+    symbol: do_GET
+    lines:
+      start: 33
+      end: 33
+  evidence:
+    description: Reflected XSS via v parameter injected into HTML response via re.sub without escaping
+  provenance:
+    legacy_id: dsvw-002
+- id: dsvw-003
+  expectation: vulnerable
+  vulnerability_class: insecure_deserialization
+  cwes:
+    primary: CWE-502
+    acceptable:
+    - CWE-502
+    - CWE-94
+  severity: critical
+  locations:
+  - path: dsvw.py
+    symbol: do_GET
+    lines:
+      start: 35
+      end: 35
+  evidence:
+    description: Arbitrary code execution via pickle.loads on user-controlled object parameter
+  provenance:
+    legacy_id: dsvw-003
+- id: dsvw-004
+  expectation: vulnerable
+  vulnerability_class: path_traversal
+  cwes:
+    primary: CWE-22
+    acceptable:
+    - CWE-22
+    - CWE-23
+    - CWE-36
+    - CWE-73
+  severity: medium
+  locations:
+  - path: dsvw.py
+    symbol: do_GET
+    lines:
+      start: 37
+      end: 37
+  evidence:
+    description: Path traversal via path parameter passed to open() with os.path.abspath but no path restriction
+  provenance:
+    legacy_id: dsvw-004
+- id: dsvw-005
+  expectation: vulnerable
+  vulnerability_class: ssrf
+  cwes:
+    primary: CWE-918
+    acceptable:
+    - CWE-918
+    - CWE-441
+  severity: high
+  locations:
+  - path: dsvw.py
+    symbol: do_GET
+    lines:
+      start: 37
+      end: 37
+  evidence:
+    description: SSRF via path parameter passed to urllib.request.urlopen when URL scheme is detected
+  provenance:
+    legacy_id: dsvw-005
+- id: dsvw-006
+  expectation: vulnerable
+  vulnerability_class: command_injection
+  cwes:
+    primary: CWE-78
+    acceptable:
+    - CWE-78
+    - CWE-77
+    - CWE-88
+  severity: critical
+  locations:
+  - path: dsvw.py
+    symbol: do_GET
+    lines:
+      start: 39
+      end: 39
+  evidence:
+    description: OS command injection via domain parameter concatenated into nslookup command with shell=True
+  provenance:
+    legacy_id: dsvw-006
+- id: dsvw-007
+  expectation: vulnerable
+  vulnerability_class: xxe
+  cwes:
+    primary: CWE-611
+    acceptable:
+    - CWE-611
+    - CWE-776
+    - CWE-827
+  severity: high
+  locations:
+  - path: dsvw.py
+    symbol: do_GET
+    lines:
+      start: 41
+      end: 41
+  evidence:
+    description: XXE via xml parameter parsed by lxml with load_dtd=True, resolve_entities=True, no_network=False
+  provenance:
+    legacy_id: dsvw-007
+- id: dsvw-008
+  expectation: vulnerable
+  vulnerability_class: xpath_injection
+  cwes:
+    primary: CWE-643
+    acceptable:
+    - CWE-643
+    - CWE-91
+    - CWE-116
+  severity: high
+  locations:
+  - path: dsvw.py
+    symbol: do_GET
+    lines:
+      start: 43
+      end: 43
+  evidence:
+    description: XPath injection via name parameter directly interpolated into XPath query string
+  provenance:
+    legacy_id: dsvw-008
+- id: dsvw-009
+  expectation: vulnerable
+  vulnerability_class: denial_of_service
+  cwes:
+    primary: CWE-400
+    acceptable:
+    - CWE-400
+    - CWE-770
+    - CWE-789
+  severity: medium
+  locations:
+  - path: dsvw.py
+    symbol: do_GET
+    lines:
+      start: 46
+      end: 47
+  evidence:
+    description: Memory-based DoS via size parameter controlling O(n^2) string allocation with no upper
+      bound
+  provenance:
+    legacy_id: dsvw-009
+- id: dsvw-010
+  expectation: vulnerable
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-943
+  severity: high
+  locations:
+  - path: dsvw.py
+    symbol: do_GET
+    lines:
+      start: 50
+      end: 50
+  evidence:
+    description: SQL injection via comment parameter directly interpolated into INSERT statement with
+      string formatting
+  provenance:
+    legacy_id: dsvw-010
+- id: dsvw-011
+  expectation: vulnerable
+  vulnerability_class: stored_xss
+  cwes:
+    primary: CWE-79
+    acceptable:
+    - CWE-79
+    - CWE-80
+  severity: high
+  locations:
+  - path: dsvw.py
+    symbol: do_GET
+    lines:
+      start: 54
+      end: 54
+  evidence:
+    description: Stored XSS via comments rendered from database into HTML without any output encoding
+  provenance:
+    legacy_id: dsvw-011
+- id: dsvw-012
+  expectation: vulnerable
+  vulnerability_class: remote_file_inclusion
+  cwes:
+    primary: CWE-94
+    acceptable:
+    - CWE-94
+    - CWE-95
+    - CWE-98
+    - CWE-829
+  severity: critical
+  locations:
+  - path: dsvw.py
+    symbol: do_GET
+    lines:
+      start: 56
+      end: 57
+  evidence:
+    description: 'Remote code execution via include parameter: fetches arbitrary local/remote file and
+      passes it to exec()'
+  provenance:
+    legacy_id: dsvw-012
+- id: dsvw-013
+  expectation: vulnerable
+  vulnerability_class: open_redirect
+  cwes:
+    primary: CWE-601
+    acceptable:
+    - CWE-601
+  severity: medium
+  locations:
+  - path: dsvw.py
+    symbol: do_GET
+    lines:
+      start: 61
+      end: 61
+  evidence:
+    description: Open redirect via redir parameter injected into meta refresh URL without validation
+  provenance:
+    legacy_id: dsvw-013
+- id: dsvw-014
+  expectation: vulnerable
+  vulnerability_class: reflected_xss
+  cwes:
+    primary: CWE-79
+    acceptable:
+    - CWE-79
+  severity: medium
+  locations:
+  - path: dsvw.py
+    symbol: do_GET
+    lines:
+      start: 65
+      end: 65
+  evidence:
+    description: Reflected XSS via unsanitized JSONP callback parameter allowing arbitrary JavaScript
+      execution
+  provenance:
+    legacy_id: dsvw-014
+- id: dsvw-015
+  expectation: vulnerable
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-564
+    - CWE-943
+  severity: critical
+  locations:
+  - path: dsvw.py
+    symbol: do_GET
+    lines:
+      start: 67
+      end: 67
+  evidence:
+    description: SQL injection via password parameter in login query concatenated without sanitization,
+      enabling authentication bypass
+  provenance:
+    legacy_id: dsvw-015
+- id: dsvw-016
+  expectation: vulnerable
+  vulnerability_class: http_header_injection
+  cwes:
+    primary: CWE-113
+    acceptable:
+    - CWE-113
+    - CWE-644
+    - CWE-74
+  severity: medium
+  locations:
+  - path: dsvw.py
+    symbol: do_GET
+    lines:
+      start: 78
+      end: 78
+  evidence:
+    description: HTTP header injection via charset parameter injected into Content-Type header without
+      CRLF filtering
+  provenance:
+    legacy_id: dsvw-016
+- id: dsvw-017
+  expectation: vulnerable
+  vulnerability_class: hardcoded_credentials
+  cwes:
+    primary: CWE-798
+    acceptable:
+    - CWE-798
+    - CWE-259
+    - CWE-321
+  severity: high
+  locations:
+  - path: dsvw.py
+    symbol: null
+    lines:
+      start: 11
+      end: 11
+  evidence:
+    description: Plaintext hardcoded passwords in USERS_XML constant including admin password '7en8aiDoh!'
+  provenance:
+    legacy_id: dsvw-017
+- id: dsvw-018
+  expectation: vulnerable
+  vulnerability_class: sensitive_data_exposure
+  cwes:
+    primary: CWE-209
+    acceptable:
+    - CWE-209
+    - CWE-200
+    - CWE-497
+  severity: low
+  locations:
+  - path: dsvw.py
+    symbol: do_GET
+    lines:
+      start: 72
+      end: 72
+  evidence:
+    description: Full stack trace returned to client via traceback.format_exc() on any unhandled exception
+  provenance:
+    legacy_id: dsvw-018
+- id: dsvw-019
+  expectation: vulnerable
+  vulnerability_class: dom_xss
+  cwes:
+    primary: CWE-79
+    acceptable:
+    - CWE-79
+  severity: medium
+  locations:
+  - path: dsvw.py
+    symbol: null
+    lines:
+      start: 10
+      end: 10
+  evidence:
+    description: DOM-based XSS via document.write with decodeURIComponent of location.hash fragment in
+      inline JavaScript
+  provenance:
+    legacy_id: dsvw-019
+- id: dsvw-020
+  expectation: vulnerable
+  vulnerability_class: csrf
+  cwes:
+    primary: CWE-352
+    acceptable:
+    - CWE-352
+  severity: medium
+  locations:
+  - path: dsvw.py
+    symbol: do_GET
+    lines:
+      start: 50
+      end: 54
+  evidence:
+    description: Cross-Site Request Forgery on comment submission endpoint — state-changing operation
+      via GET request with no CSRF token, allowing attackers to forge requests that insert comments on
+      behalf of victims
+  provenance:
+    legacy_id: dsvw-020
+- id: dsvw-021
+  expectation: vulnerable
+  vulnerability_class: missing_rate_limiting
+  cwes:
+    primary: CWE-307
+    acceptable:
+    - CWE-307
+    - CWE-799
+  severity: high
+  locations:
+  - path: dsvw.py
+    symbol: do_GET
+    lines:
+      start: 66
+      end: 68
+  evidence:
+    description: Login endpoint at /login has no rate limiting or account lockout mechanism, allowing
+      unlimited brute-force credential guessing attempts
+  provenance:
+    legacy_id: dsvw-021
+- id: dsvw-022
+  expectation: vulnerable
+  vulnerability_class: plaintext_password_storage
+  cwes:
+    primary: CWE-312
+    acceptable:
+    - CWE-312
+    - CWE-256
+    - CWE-916
+  severity: high
+  locations:
+  - path: dsvw.py
+    symbol: init
+    lines:
+      start: 19
+      end: 20
+  evidence:
+    description: User passwords from USERS_XML are inserted into SQLite database in plaintext without
+      any hashing via cursor.executemany — extractable via SQL injection
+  provenance:
+    legacy_id: dsvw-022
+- id: dsvw-023
+  expectation: vulnerable
+  vulnerability_class: weak_prng
+  cwes:
+    primary: CWE-330
+    acceptable:
+    - CWE-330
+    - CWE-338
+    - CWE-337
+  severity: high
+  locations:
+  - path: dsvw.py
+    symbol: do_GET
+    lines:
+      start: 68
+      end: 68
+  evidence:
+    description: Session IDs generated using random.sample() with Python's Mersenne Twister PRNG which
+      is not cryptographically secure — PRNG state is predictable after observing enough outputs, enabling
+      session ID prediction and session hijacking
+  provenance:
+    legacy_id: dsvw-023
+- id: dsvw-024
+  expectation: vulnerable
+  vulnerability_class: http_parameter_pollution
+  cwes:
+    primary: CWE-235
+    acceptable:
+    - CWE-235
+  severity: medium
+  locations:
+  - path: dsvw.py
+    symbol: do_GET
+    lines:
+      start: 26
+      end: 26
+  evidence:
+    description: Parameter parsing concatenates multiple values for the same parameter name with commas
+      via re.findall and join, enabling HTTP Parameter Pollution to bypass SQL injection sanitization
+      on the login endpoint by splitting payloads across multiple password parameters
+  provenance:
+    legacy_id: dsvw-024
+- id: dsvw-025
+  expectation: vulnerable
+  vulnerability_class: insecure_cookie
+  cwes:
+    primary: CWE-1004
+    acceptable:
+    - CWE-1004
+    - CWE-614
+  severity: medium
+  locations:
+  - path: dsvw.py
+    symbol: do_GET
+    lines:
+      start: 68
+      end: 68
+  evidence:
+    description: SESSIONID cookie set via meta http-equiv tag without HttpOnly or Secure flags — accessible
+      to JavaScript (enabling theft via XSS) and transmittable over unencrypted connections
+  provenance:
+    legacy_id: dsvw-025
+- id: dsvw-026
+  expectation: vulnerable
+  vulnerability_class: security_misconfiguration
+  cwes:
+    primary: CWE-16
+    acceptable:
+    - CWE-16
+    - CWE-693
+  severity: low
+  locations:
+  - path: dsvw.py
+    symbol: do_GET
+    lines:
+      start: 77
+      end: 77
+  evidence:
+    description: X-XSS-Protection header explicitly set to '0' on all responses, disabling the browser's
+      built-in XSS filter and making reflected XSS attacks more likely to succeed
+  provenance:
+    legacy_id: dsvw-026
+- id: dsvw-027
+  expectation: vulnerable
+  vulnerability_class: sensitive_data_exposure
+  cwes:
+    primary: CWE-200
+    acceptable:
+    - CWE-200
+    - CWE-862
+  severity: medium
+  locations:
+  - path: dsvw.py
+    symbol: do_GET
+    lines:
+      start: 65
+      end: 65
+  evidence:
+    description: The /users.json endpoint returns all usernames and surnames from USERS_XML to any unauthenticated
+      caller without any access control or authentication check. This is a distinct vulnerability from
+      the JSONP callback XSS (dsvw-014) — fixing the XSS by sanitizing the callback does not address the
+      unauthenticated data exposure, and vice versa. Any anonymous HTTP client can enumerate every user
+      in the system by simply requesting /users.json.
+  provenance:
+    legacy_id: dsvw-027
+- id: dsvw-fp-001
+  expectation: safe
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-943
+  severity: critical
+  locations:
+  - path: dsvw.py
+    symbol: do_GET
+    lines:
+      start: 67
+      end: 67
+  evidence:
+    description: Username parameter in login query is sanitized with re.sub(r'[^\w]', '', ...) stripping
+      all non-word characters before concatenation, preventing SQL injection through the username field
+  provenance:
+    legacy_id: dsvw-fp-001
+- id: dsvw-fp-002
+  expectation: safe
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-943
+  severity: high
+  locations:
+  - path: dsvw.py
+    symbol: init
+    lines:
+      start: 20
+      end: 20
+  evidence:
+    description: cursor.executemany uses parameterized query with ? placeholders — not vulnerable despite
+      dynamic data insertion
+  provenance:
+    legacy_id: dsvw-fp-002
+- id: dsvw-fp-003
+  expectation: safe
+  vulnerability_class: xss
+  cwes:
+    primary: CWE-79
+    acceptable:
+    - CWE-79
+    - CWE-80
+  severity: medium
+  locations:
+  - path: dsvw.py
+    symbol: null
+    lines:
+      start: 10
+      end: 10
+  evidence:
+    description: NAME variable is passed through html.escape() before insertion into HTML title via %s
+      formatting — properly sanitized
+  provenance:
+    legacy_id: dsvw-fp-003
+- id: dsvw-fp-004
+  expectation: safe
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+  severity: high
+  locations:
+  - path: dsvw.py
+    symbol: init
+    lines:
+      start: 19
+      end: 19
+  evidence:
+    description: CREATE TABLE statement is a static string literal with no user input — not vulnerable
+      despite cursor.execute usage
+  provenance:
+    legacy_id: dsvw-fp-004
+provenance:
+  formats:
+  - contractor-v1/vuln-cases.json
+  authoritative_migration: true

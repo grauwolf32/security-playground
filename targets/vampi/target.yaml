@@ -1,0 +1,12 @@
+schema_version: playground.target/v1
+id: vampi
+driver: compose
+compose: compose.yaml
+public_service: vampi-vulnerable
+container_port: 5000
+readiness:
+  path: /
+  accepted_statuses: [200, 404]
+setup:
+  - method: GET
+    path: /createdb

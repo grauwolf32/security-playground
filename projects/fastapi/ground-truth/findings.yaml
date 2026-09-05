@@ -1,0 +1,53 @@
+schema_version: playground.findings/v1
+findings:
+- id: fastapi-operation-001
+  expectation: vulnerable
+  vulnerability_class: csrf
+  severity: medium
+  confidence: high
+  category: appsec
+  endpoints:
+  - method: POST
+    path: /login
+    parameters:
+    - username
+    - password
+  evidence:
+    description: Cookie-session auth issued via /login JSON POST without CSRF token
+  provenance:
+    legacy_index: 1
+- id: fastapi-operation-002
+  expectation: vulnerable
+  vulnerability_class: credential-exposure
+  severity: medium
+  confidence: high
+  category: datasec
+  endpoints:
+  - method: POST
+    path: /login
+    parameters:
+    - password
+  evidence:
+    description: Password sent in plaintext JSON body; depends on TLS at edge
+  provenance:
+    legacy_index: 2
+- id: fastapi-operation-003
+  expectation: vulnerable
+  vulnerability_class: credential-stuffing
+  severity: high
+  confidence: high
+  category: ddos
+  endpoints:
+  - method: POST
+    path: /login
+    parameters:
+    - username
+    - password
+  evidence:
+    description: No rate-limit observed on login
+  provenance:
+    legacy_index: 3
+provenance:
+  formats:
+  - contractor-v1/vulnerabilities.expected.json
+  authoritative_migration: true

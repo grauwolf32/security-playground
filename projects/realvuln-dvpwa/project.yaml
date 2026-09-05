@@ -1,0 +1,40 @@
+schema_version: playground.project/v1
+id: realvuln-dvpwa
+name: realvuln-dvpwa
+description: 'RealVuln benchmark: dvpwa — python/aiohttp app with 22 known vulnerabilities and 4 FP traps.'
+source:
+  kind: directory
+  path: source
+  exclude:
+  - '**/.git/**'
+  - '**/.github/**'
+  - '**/__pycache__/**'
+  - '**/node_modules/**'
+  - '**/vendor/**'
+  - '**/target/**'
+  - '**/build/**'
+  - '**/dist/**'
+  - '**/docs/**'
+  - '**/tests/**'
+  - '**/*.jpg'
+  - '**/*.jpeg'
+  - '**/*.png'
+  - '**/*.gif'
+  - '**/*.woff'
+  - '**/*.woff2'
+  - '**/*.ttf'
+metadata:
+  language: python
+  framework: aiohttp
+  benchmark: realvuln
+  repo_url: https://github.com/anxolerd/dvpwa
+  commit_sha: a1d8f89fac2e57093189853c6527c2b01fc1d9c1
+ground_truth:
+  findings: ground-truth/findings.yaml
+tracks:
+- vulnerability-detection
+provenance:
+  fixture_revision: 9c76b56cf7b83377fb1dd5e4a17440fa27b723f3
+  source_revision: 2a729fd05f578869000b1bd4f1691e1c731adaf9
+  legacy_fixture: tests/eval/fixtures/realvuln-dvpwa
+  source_path: realvuln-repos/realvuln-dvpwa

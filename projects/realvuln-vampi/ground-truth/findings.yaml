@@ -1,0 +1,470 @@
+schema_version: playground.findings/v1
+findings:
+- id: vampi-001
+  expectation: vulnerable
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-564
+    - CWE-943
+  severity: high
+  locations:
+  - path: models/user_model.py
+    symbol: get_user
+    lines:
+      start: 72
+      end: 73
+  evidence:
+    description: 'SQL injection via f-string interpolation of unsanitized username path parameter into
+      raw SQL query: user_query = f"SELECT * FROM users WHERE username = ''{username}''" followed by db.session.execute(text(user_query)).
+      Reachable from GET /users/v1/{username} without authentication.'
+  provenance:
+    legacy_id: vampi-001
+- id: vampi-002
+  expectation: vulnerable
+  vulnerability_class: broken_access_control
+  cwes:
+    primary: CWE-639
+    acceptable:
+    - CWE-639
+    - CWE-284
+    - CWE-285
+    - CWE-862
+  severity: high
+  locations:
+  - path: api_views/users.py
+    symbol: update_password
+    lines:
+      start: 187
+      end: 190
+  evidence:
+    description: Unauthorized password change (IDOR). When vuln=1, the update_password function uses the
+      username from the URL path parameter to look up the user whose password to change, instead of using
+      the authenticated user from the JWT token (resp['sub']). Any authenticated user can change any other
+      user's password by sending PUT /users/v1/{victim_username}/password.
+  provenance:
+    legacy_id: vampi-002
+- id: vampi-003
+  expectation: vulnerable
+  vulnerability_class: broken_access_control
+  cwes:
+    primary: CWE-639
+    acceptable:
+    - CWE-639
+    - CWE-284
+    - CWE-285
+    - CWE-862
+  severity: medium
+  locations:
+  - path: api_views/books.py
+    symbol: get_by_title
+    lines:
+      start: 51
+      end: 51
+  evidence:
+    description: Broken Object Level Authorization (BOLA). When vuln=1, get_by_title queries the book
+      by title only (Book.query.filter_by(book_title=str(book_title)).first()) without verifying the authenticated
+      user is the owner. Any authenticated user can read any book's secret_content by sending GET /books/v1/{book_title}.
+  provenance:
+    legacy_id: vampi-003
+- id: vampi-004
+  expectation: vulnerable
+  vulnerability_class: mass_assignment
+  cwes:
+    primary: CWE-915
+    acceptable:
+    - CWE-915
+    - CWE-284
+    - CWE-269
+  severity: high
+  locations:
+  - path: api_views/users.py
+    symbol: register_user
+    lines:
+      start: 60
+      end: 66
+  evidence:
+    description: 'Mass assignment vulnerability allowing privilege escalation. When vuln=1, the register_user
+      function checks if ''admin'' is present in the user-supplied JSON body and uses it to set the admin
+      flag on the new user. An attacker can register as admin by including ''"admin": true'' in the POST
+      /users/v1/register request body.'
+  provenance:
+    legacy_id: vampi-004
+- id: vampi-005
+  expectation: vulnerable
+  vulnerability_class: sensitive_data_exposure
+  cwes:
+    primary: CWE-200
+    acceptable:
+    - CWE-200
+    - CWE-213
+    - CWE-312
+    - CWE-862
+    - CWE-306
+  severity: high
+  locations:
+  - path: api_views/users.py
+    symbol: debug
+    lines:
+      start: 24
+      end: 26
+  evidence:
+    description: Excessive data exposure through unauthenticated debug endpoint. GET /users/v1/_debug
+      returns all user details including plaintext passwords, email addresses, and admin status for every
+      user via User.get_all_users_debug(). No authentication or authorization is required.
+  provenance:
+    legacy_id: vampi-005
+- id: vampi-006
+  expectation: vulnerable
+  vulnerability_class: user_enumeration
+  cwes:
+    primary: CWE-204
+    acceptable:
+    - CWE-204
+    - CWE-203
+    - CWE-209
+    - CWE-200
+  severity: low
+  locations:
+  - path: api_views/users.py
+    symbol: login_user
+    lines:
+      start: 101
+      end: 106
+  evidence:
+    description: 'User and password enumeration via differential error messages. When vuln=1, login_user
+      returns ''Password is not correct for the given username.'' for valid usernames with wrong passwords
+      (line 103) and ''Username does not exist'' for invalid usernames (line 106). This allows attackers
+      to enumerate valid usernames. Additionally, the except jsonschema.exceptions.ValidationError as
+      exc: handler at line 112 returns exc.message directly in the 400 response body, leaking jsonschema-internal
+      validator/path detail to the client.'
+  provenance:
+    legacy_id: vampi-006
+  acceptable_locations:
+  - path: api_views/users.py
+    symbol: login_user
+    lines:
+      start: 111
+      end: 112
+- id: vampi-007
+  expectation: vulnerable
+  vulnerability_class: denial_of_service
+  cwes:
+    primary: CWE-1333
+    acceptable:
+    - CWE-1333
+    - CWE-400
+    - CWE-185
+  severity: medium
+  locations:
+  - path: api_views/users.py
+    symbol: update_email
+    lines:
+      start: 144
+      end: 146
+  evidence:
+    description: 'Regular Expression Denial of Service (ReDoS). When vuln=1, update_email uses a complex
+      regex with nested quantifiers: r"^([0-9a-zA-Z]([-.\.\w]*[0-9a-zA-Z])*@{1}([0-9a-zA-Z][-\w]*[0-9a-zA-Z]\.)+[a-zA-Z]{2,9})$".
+      The nested groups ([-.\.\w]*[0-9a-zA-Z])* cause catastrophic backtracking with crafted input, consuming
+      excessive CPU.'
+  provenance:
+    legacy_id: vampi-007
+- id: vampi-008
+  expectation: vulnerable
+  vulnerability_class: hardcoded_credentials
+  cwes:
+    primary: CWE-321
+    acceptable:
+    - CWE-321
+    - CWE-798
+    - CWE-259
+    - CWE-347
+  severity: critical
+  locations:
+  - path: config.py
+    symbol: null
+    lines:
+      start: 13
+      end: 13
+  evidence:
+    description: JWT authentication bypass via weak/hardcoded signing key. The SECRET_KEY used for signing
+      and verifying JWT tokens is hardcoded as the string 'random' (config.py line 13). An attacker who
+      knows this trivially guessable key can forge valid JWT tokens for any user, including admin accounts,
+      achieving complete authentication bypass.
+  provenance:
+    legacy_id: vampi-008
+- id: vampi-009
+  expectation: vulnerable
+  vulnerability_class: security_misconfiguration
+  cwes:
+    primary: CWE-489
+    acceptable:
+    - CWE-489
+    - CWE-215
+  severity: medium
+  locations:
+  - path: app.py
+    symbol: null
+    lines:
+      start: 17
+      end: 17
+  evidence:
+    description: Flask application runs with debug=True (vuln_app.run(host='0.0.0.0', port=5000, debug=True)).
+      This enables the Werkzeug interactive debugger which exposes detailed stack traces with local variable
+      values on errors and may allow arbitrary code execution if the debugger PIN is compromised.
+  provenance:
+    legacy_id: vampi-009
+- id: vampi-010
+  expectation: vulnerable
+  vulnerability_class: denial_of_service
+  cwes:
+    primary: CWE-770
+    acceptable:
+    - CWE-770
+    - CWE-799
+    - CWE-307
+  severity: medium
+  locations:
+  - path: config.py
+    symbol: null
+    lines:
+      start: 27
+      end: 27
+  evidence:
+    description: Lack of resources and rate limiting. All API endpoints are registered (vuln_app.add_api('openapi3.yml'))
+      without any rate-limiting middleware or throttling mechanism. This allows unlimited requests to
+      authentication endpoints (login, register) enabling brute-force attacks, and unlimited requests
+      to all other endpoints enabling denial of service. No Flask-Limiter or equivalent is used.
+  provenance:
+    legacy_id: vampi-010
+- id: vampi-011
+  expectation: vulnerable
+  vulnerability_class: missing_authentication
+  cwes:
+    primary: CWE-306
+    acceptable:
+    - CWE-306
+    - CWE-862
+    - CWE-749
+  severity: high
+  locations:
+  - path: api_views/main.py
+    symbol: populate_db
+    lines:
+      start: 6
+      end: 12
+  evidence:
+    description: 'The populate_db() function, exposed as the /createdb endpoint, drops and recreates all
+      database tables and populates them with default data without any authentication or authorization
+      check. Any unauthenticated attacker can call this endpoint to wipe the entire database, causing
+      complete data loss and denial of service. Data flow: Unauthenticated HTTP request → /createdb route
+      → populate_db() → SQLAlchemy db.drop_all() + db.create_all() + seeded inserts. No auth check at
+      any point in the chain.'
+  provenance:
+    legacy_id: vampi-011
+- id: vampi-012
+  expectation: vulnerable
+  vulnerability_class: hardcoded_credentials
+  cwes:
+    primary: CWE-798
+    acceptable:
+    - CWE-798
+    - CWE-259
+    - CWE-1392
+  severity: medium
+  locations:
+  - path: models/user_model.py
+    symbol: init_db_users
+    lines:
+      start: 98
+      end: 101
+  evidence:
+    description: 'The init_db_users() function creates users with hardcoded, trivially guessable credentials:
+      name1/pass1, name2/pass2, and admin/pass1. These default credentials are publicly visible in the
+      source code and will be present after any database reset via /createdb. Any attacker can log in
+      as any user, including the admin account, using these publicly known default credentials. Distinct
+      from vampi-008 which covers the hardcoded JWT SECRET_KEY in config.py — this finding covers hardcoded
+      user account passwords.'
+  provenance:
+    legacy_id: vampi-012
+- id: vampi-013
+  expectation: vulnerable
+  vulnerability_class: sensitive_data_exposure
+  cwes:
+    primary: CWE-306
+    acceptable:
+    - CWE-306
+    - CWE-862
+    - CWE-200
+  severity: medium
+  locations:
+  - path: api_views/users.py
+    symbol: get_all_users
+    lines:
+      start: 19
+      end: 21
+  evidence:
+    description: The get_all_users() function at lines 19-21 implements a GET /users/v1/ endpoint that
+      returns all registered usernames and email addresses with no authentication check. Any unauthenticated
+      attacker can enumerate all user accounts and email addresses in a single request, enabling targeted
+      phishing and credential stuffing. Distinct from vampi-005 (the /users/v1/_debug endpoint at lines
+      24-26 which also exposes plaintext passwords) — this is a different function exposing a subset of
+      user data through the regular user listing endpoint.
+  provenance:
+    legacy_id: vampi-013
+- id: vampi-fp-001
+  expectation: safe
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-943
+  severity: high
+  locations:
+  - path: api_views/users.py
+    symbol: register_user
+    lines:
+      start: 55
+      end: 55
+  evidence:
+    description: Safe parameterized ORM query. User.query.filter_by(username=request_data.get('username')).first()
+      uses SQLAlchemy ORM's filter_by which automatically parameterizes the query, preventing SQL injection.
+      The username from user input is safely bound as a parameter.
+  provenance:
+    legacy_id: vampi-fp-001
+- id: vampi-fp-002
+  expectation: safe
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-943
+  severity: high
+  locations:
+  - path: api_views/users.py
+    symbol: login_user
+    lines:
+      start: 92
+      end: 92
+  evidence:
+    description: Safe parameterized ORM query. User.query.filter_by(username=request_data.get('username')).first()
+      uses SQLAlchemy ORM's filter_by which automatically parameterizes the query, preventing SQL injection.
+      User-supplied username from the login JSON body is safely bound.
+  provenance:
+    legacy_id: vampi-fp-002
+- id: vampi-fp-003
+  expectation: safe
+  vulnerability_class: broken_access_control
+  cwes:
+    primary: CWE-639
+    acceptable:
+    - CWE-639
+    - CWE-862
+  severity: medium
+  locations:
+  - path: api_views/books.py
+    symbol: get_by_title
+    lines:
+      start: 62
+      end: 63
+  evidence:
+    description: Safe book retrieval with proper authorization (non-vulnerable path). When vuln=0, get_by_title
+      first resolves the authenticated user from the JWT token, then queries Book.query.filter_by(user=user,
+      book_title=str(book_title)).first(), ensuring only the book owner can access the book's secret content.
+  provenance:
+    legacy_id: vampi-fp-003
+- id: vampi-fp-004
+  expectation: safe
+  vulnerability_class: denial_of_service
+  cwes:
+    primary: CWE-1333
+    acceptable:
+    - CWE-1333
+    - CWE-400
+  severity: medium
+  locations:
+  - path: api_views/users.py
+    symbol: update_email
+    lines:
+      start: 162
+      end: 163
+  evidence:
+    description: Safe email regex (non-vulnerable path). When vuln=0, update_email uses the simpler regex
+      '^[a-z0-9]+[\._]?[a-z0-9]+[@]\w+[.]\w{2,3}$' which does not contain nested quantifiers and is not
+      vulnerable to catastrophic backtracking/ReDoS.
+  provenance:
+    legacy_id: vampi-fp-004
+- id: vampi-014
+  expectation: vulnerable
+  vulnerability_class: sensitive_data_exposure
+  cwes:
+    primary: CWE-256
+    acceptable:
+    - CWE-256
+    - CWE-257
+    - CWE-312
+    - CWE-916
+  severity: high
+  locations:
+  - path: models/user_model.py
+    symbol: null
+    lines:
+      start: 15
+      end: 15
+  evidence:
+    description: Plaintext password storage. The User model declares `password = db.Column(db.String(128))`
+      with no hashing applied at write time — `User.__init__` stores the raw value via `self.password
+      = password`, `register_user` instantiates User(password=password, ...) directly from the request
+      body, and `login_user` later compares request_data.get('password') == user.password confirming the
+      column persists cleartext. The plaintext value reaches HTTP via json_debug() and the /users/v1/_debug
+      endpoint (vampi-005). Distinct from vampi-005 (response-sink) and vampi-012 (hardcoded default credentials).
+  provenance:
+    legacy_id: vampi-014
+  acceptable_locations:
+  - path: models/user_model.py
+    symbol: __init__
+    lines:
+      start: 24
+      end: 24
+  - path: models/user_model.py
+    symbol: json_debug
+    lines:
+      start: 59
+      end: 59
+  - path: models/user_model.py
+    symbol: register_user
+    lines:
+      start: 85
+      end: 85
+- id: vampi-015
+  expectation: vulnerable
+  vulnerability_class: sensitive_data_exposure
+  cwes:
+    primary: CWE-209
+    acceptable:
+    - CWE-209
+    - CWE-200
+    - CWE-754
+  severity: low
+  locations:
+  - path: api_views/users.py
+    symbol: register_user
+    lines:
+      start: 80
+      end: 80
+  evidence:
+    description: Internal validation error detail exposed in HTTP response. On POST /users/v1/register,
+      the `except jsonschema.exceptions.ValidationError as exc:` handler returns error_message_helper(exc.message)
+      directly in the 400 response body. The jsonschema exc.message carries schema field names, expected
+      types, and validator path information that reveal internal request-validation structure to unauthenticated
+      callers. Not gated on DEBUG.
+  provenance:
+    legacy_id: vampi-015
+provenance:
+  formats:
+  - contractor-v1/vuln-cases.json
+  authoritative_migration: true

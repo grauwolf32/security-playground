@@ -1,0 +1,41 @@
+schema_version: playground.project/v1
+id: realvuln-vulnerable-tornado-app
+name: realvuln-vulnerable-tornado-app
+description: 'RealVuln benchmark: vulnerable-tornado-app — python/tornado app with 14 known vulnerabilities
+  and 3 FP traps.'
+source:
+  kind: directory
+  path: source
+  exclude:
+  - '**/.git/**'
+  - '**/.github/**'
+  - '**/__pycache__/**'
+  - '**/node_modules/**'
+  - '**/vendor/**'
+  - '**/target/**'
+  - '**/build/**'
+  - '**/dist/**'
+  - '**/docs/**'
+  - '**/tests/**'
+  - '**/*.jpg'
+  - '**/*.jpeg'
+  - '**/*.png'
+  - '**/*.gif'
+  - '**/*.woff'
+  - '**/*.woff2'
+  - '**/*.ttf'
+metadata:
+  language: python
+  framework: tornado
+  benchmark: realvuln
+  repo_url: https://github.com/kolega-ai/realvuln-Vulnerable_Tornado_App
+  commit_sha: 7aca8b78ba948c841d6cb1cc2a244922a27e842b
+ground_truth:
+  findings: ground-truth/findings.yaml
+tracks:
+- vulnerability-detection
+provenance:
+  fixture_revision: 9c76b56cf7b83377fb1dd5e4a17440fa27b723f3
+  source_revision: 2a729fd05f578869000b1bd4f1691e1c731adaf9
+  legacy_fixture: tests/eval/fixtures/realvuln-vulnerable-tornado-app
+  source_path: realvuln-repos/realvuln-vulnerable-tornado-app

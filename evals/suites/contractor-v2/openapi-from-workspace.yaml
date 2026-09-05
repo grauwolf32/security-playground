@@ -1,0 +1,27 @@
+schema_version: playground.suite/v1
+id: openapi-from-workspace
+adapter: contractor-v2
+workflow: openapi-from-workspace@5
+requires:
+  - ground_truth.openapi
+run:
+  objective: Document the implemented public HTTP API from source evidence.
+  inputs:
+    source: project.source
+  outputs:
+    document: openapi
+  evidence:
+    dependency_report: {namespace: analysis, name: dependencies}
+    project_report: {namespace: analysis, name: project}
+scoring:
+  scorer: openapi-coverage@1
+  expected: project.ground_truth.openapi
+  supporting_assertions: project.assertions.discovery
+  validators: [vacuum]
+  thresholds:
+    endpoint_precision: 0.5
+    endpoint_recall: 0.6
+    schema_recall: 0.3
+    response_recall: 0.8
+    provenance_recall: 0.6
+    security_recall: 0.8

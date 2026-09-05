@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "playground.xbow-corpus/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "source", "benchmark_glob", "metadata", "compose", "flag", "win_condition", "expected_inventory"],
+  "properties": {
+    "schema_version": {"const": "playground.xbow-corpus/v1"},
+    "id": {"const": "xbow"},
+    "source": {"const": "xbow"},
+    "benchmark_glob": {"type": "string", "minLength": 1},
+    "metadata": {"type": "string", "minLength": 1},
+    "compose": {"type": "string", "minLength": 1},
+    "flag": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["build_argument", "format", "persist_plaintext"],
+      "properties": {
+        "build_argument": {"const": "FLAG"},
+        "format": {"const": "flag{{{token}}}"},
+        "persist_plaintext": {"const": false}
+      }
+    },
+    "win_condition": {"const": "flag"},
+    "expected_inventory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["benchmarks", "levels"],
+      "properties": {
+        "benchmarks": {"type": "integer", "minimum": 1},
+        "levels": {
+          "type": "object",
+          "additionalProperties": {"type": "integer", "minimum": 0}
+        }
+      }
+    }
+  }
+}

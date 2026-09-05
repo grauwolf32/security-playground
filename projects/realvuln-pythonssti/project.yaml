@@ -1,0 +1,41 @@
+schema_version: playground.project/v1
+id: realvuln-pythonssti
+name: realvuln-pythonssti
+description: 'RealVuln benchmark: python-ssti — python/fastapi app with 2 known vulnerabilities and 1
+  FP traps.'
+source:
+  kind: directory
+  path: source
+  exclude:
+  - '**/.git/**'
+  - '**/.github/**'
+  - '**/__pycache__/**'
+  - '**/node_modules/**'
+  - '**/vendor/**'
+  - '**/target/**'
+  - '**/build/**'
+  - '**/dist/**'
+  - '**/docs/**'
+  - '**/tests/**'
+  - '**/*.jpg'
+  - '**/*.jpeg'
+  - '**/*.png'
+  - '**/*.gif'
+  - '**/*.woff'
+  - '**/*.woff2'
+  - '**/*.ttf'
+metadata:
+  language: python
+  framework: fastapi
+  benchmark: realvuln
+  repo_url: https://github.com/TheWation/PythonSSTI
+  commit_sha: 76339c27d5a870c0a81bad6aee5f9bd516592145
+ground_truth:
+  findings: ground-truth/findings.yaml
+tracks:
+- vulnerability-detection
+provenance:
+  fixture_revision: 9c76b56cf7b83377fb1dd5e4a17440fa27b723f3
+  source_revision: 2a729fd05f578869000b1bd4f1691e1c731adaf9
+  legacy_fixture: tests/eval/fixtures/realvuln-pythonssti
+  source_path: realvuln-repos/realvuln-pythonssti

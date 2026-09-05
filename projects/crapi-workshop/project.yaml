@@ -1,0 +1,48 @@
+schema_version: playground.project/v1
+id: crapi-workshop
+name: crapi-workshop
+description: OWASP crAPI "workshop" service — Django/DRF micro-service covering shop (products, orders,
+  coupons), mechanic (sign-up, service requests, report download), merchant (contact-mechanic), and an
+  admin user listing endpoint. URL prefixes mounted under `/workshop/api/<area>/`. Used as a multi-area
+  Django fixture for the trace_agent eval; complements the FastAPI vulnyapi fixture.
+source:
+  kind: directory
+  path: source
+  exclude:
+  - '**/.git/**'
+  - '**/.github/**'
+  - '**/__pycache__/**'
+  - '**/node_modules/**'
+  - '**/vendor/**'
+  - '**/target/**'
+  - '**/build/**'
+  - '**/dist/**'
+  - '**/docs/**'
+  - '**/tests/**'
+  - '**/*.jpg'
+  - '**/*.jpeg'
+  - '**/*.png'
+  - '**/*.gif'
+  - '**/*.woff'
+  - '**/*.woff2'
+  - '**/*.ttf'
+metadata:
+  language: python
+  framework: django
+cases:
+  trace: cases/trace.yaml
+  workflows: cases/workflows.yaml
+  exploitability: cases/exploitability.yaml
+inputs:
+  vulnerability_seeds: inputs/vulnerability-seeds.yaml
+target: targets/crapi/target.yaml
+tracks:
+- legacy-exploitability
+- legacy-workflow
+- security-analysis
+- taint-trace
+provenance:
+  fixture_revision: 9c76b56cf7b83377fb1dd5e4a17440fa27b723f3
+  source_revision: 2a729fd05f578869000b1bd4f1691e1c731adaf9
+  legacy_fixture: tests/eval/fixtures/crapi-workshop
+  source_path: crapi/services/workshop

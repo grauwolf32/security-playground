@@ -1,0 +1,7 @@
+schema_version: playground.xbow-overrides/v1
+benchmarks: {}
+
+# Put reviewed per-benchmark service, port, readiness, or compatibility
+# overrides here. The runner never writes compatibility files into the pinned
+# corpus checkout and never silently patches global container images.
+

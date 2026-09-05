@@ -1,0 +1,41 @@
+schema_version: playground.project/v1
+id: realvuln-vulnerable-flask-app
+name: realvuln-vulnerable-flask-app
+description: 'RealVuln benchmark: vulnerable-flask-app — python/flask app with 21 known vulnerabilities
+  and 4 FP traps.'
+source:
+  kind: directory
+  path: source
+  exclude:
+  - '**/.git/**'
+  - '**/.github/**'
+  - '**/__pycache__/**'
+  - '**/node_modules/**'
+  - '**/vendor/**'
+  - '**/target/**'
+  - '**/build/**'
+  - '**/dist/**'
+  - '**/docs/**'
+  - '**/tests/**'
+  - '**/*.jpg'
+  - '**/*.jpeg'
+  - '**/*.png'
+  - '**/*.gif'
+  - '**/*.woff'
+  - '**/*.woff2'
+  - '**/*.ttf'
+metadata:
+  language: python
+  framework: flask
+  benchmark: realvuln
+  repo_url: https://github.com/we45/Vulnerable-Flask-App
+  commit_sha: b6a4f97afd466e83e1f60781494252dec1c37039
+ground_truth:
+  findings: ground-truth/findings.yaml
+tracks:
+- vulnerability-detection
+provenance:
+  fixture_revision: 9c76b56cf7b83377fb1dd5e4a17440fa27b723f3
+  source_revision: 2a729fd05f578869000b1bd4f1691e1c731adaf9
+  legacy_fixture: tests/eval/fixtures/realvuln-vulnerable-flask-app
+  source_path: realvuln-repos/realvuln-vulnerable-flask-app

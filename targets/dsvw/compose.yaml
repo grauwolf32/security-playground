@@ -1,0 +1,6 @@
+services:
+  dsvw:
+    build: ../../projects/realvuln-dsvw/source
+    ports:
+      - "127.0.0.1::65412"
+    entrypoint: ["/pex_wrapper", "dsvw.py"]

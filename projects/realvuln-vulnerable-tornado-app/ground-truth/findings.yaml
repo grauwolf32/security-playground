@@ -1,0 +1,392 @@
+schema_version: playground.findings/v1
+findings:
+- id: vulnerable-tornado-app-001
+  expectation: vulnerable
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-564
+    - CWE-943
+  severity: critical
+  locations:
+  - path: server.py
+    symbol: post
+    lines:
+      start: 106
+      end: 107
+  evidence:
+    description: 'SQL injection via string concatenation in login query. User-supplied ''username'' and
+      ''password'' parameters are concatenated directly into the SQL string: cur.execute("SELECT * FROM
+      Users WHERE User =''" + uname + "'' AND Password =''" + pwd + "''"). An attacker can bypass authentication
+      or extract data with payloads like '' OR ''1''=''1'' --.'
+  provenance:
+    legacy_id: vulnerable-tornado-app-001
+- id: vulnerable-tornado-app-002
+  expectation: vulnerable
+  vulnerability_class: command_injection
+  cwes:
+    primary: CWE-78
+    acceptable:
+    - CWE-78
+    - CWE-77
+    - CWE-88
+    - CWE-306
+  severity: critical
+  locations:
+  - path: server.py
+    symbol: post
+    lines:
+      start: 125
+      end: 125
+  evidence:
+    description: 'OS command injection via os.popen(). The ''server'' parameter from the POST request
+      is concatenated directly into a shell command: os.popen(''ping -c 3 '' + server). An attacker can
+      inject arbitrary commands using shell metacharacters (e.g., ''127.0.0.1; cat /etc/passwd'').'
+  provenance:
+    legacy_id: vulnerable-tornado-app-002
+- id: vulnerable-tornado-app-003
+  expectation: vulnerable
+  vulnerability_class: path_traversal
+  cwes:
+    primary: CWE-22
+    acceptable:
+    - CWE-22
+    - CWE-23
+    - CWE-36
+    - CWE-73
+  severity: high
+  locations:
+  - path: server.py
+    symbol: get
+    lines:
+      start: 77
+      end: 77
+  evidence:
+    description: 'Path traversal in ContentHandler. The ''file'' query parameter is concatenated directly
+      into a file path: io.open(''read/'' + file_name, ''rb''). An attacker can read arbitrary files by
+      supplying directory traversal sequences (e.g., ?file=../../etc/passwd).'
+  provenance:
+    legacy_id: vulnerable-tornado-app-003
+- id: vulnerable-tornado-app-004
+  expectation: vulnerable
+  vulnerability_class: path_traversal
+  cwes:
+    primary: CWE-22
+    acceptable:
+    - CWE-22
+    - CWE-23
+    - CWE-36
+    - CWE-73
+  severity: high
+  locations:
+  - path: server.py
+    symbol: get
+    lines:
+      start: 46
+      end: 47
+  evidence:
+    description: 'Path traversal in StaticHandler. The path captured from the URL regex r''/static/(.*)''
+      is prepended with ''static/'' and joined with the base directory without any sanitization (lines
+      40-42), then opened at line 46: open(static_file, ''r''). An attacker can request /static/../../etc/passwd
+      to read arbitrary files outside the static directory.'
+  provenance:
+    legacy_id: vulnerable-tornado-app-004
+- id: vulnerable-tornado-app-005
+  expectation: vulnerable
+  vulnerability_class: reflected_xss
+  cwes:
+    primary: CWE-79
+    acceptable:
+    - CWE-79
+    - CWE-80
+  severity: medium
+  locations:
+  - path: server.py
+    symbol: get
+    lines:
+      start: 89
+      end: 89
+  evidence:
+    description: Reflected XSS in SearchHandler. The 'q' query parameter is passed directly to self.render()
+      as 'query' and 'link' variables. In search.html, these are rendered using {% raw query %} (line
+      70, HTML context) and {% raw link %} (line 71, JavaScript context), which bypasses Tornado's default
+      auto-escaping. Additionally, X-XSS-Protection is explicitly set to '0' (line 88), disabling the
+      browser's built-in XSS filter.
+  provenance:
+    legacy_id: vulnerable-tornado-app-005
+- id: vulnerable-tornado-app-006
+  expectation: vulnerable
+  vulnerability_class: security_misconfiguration
+  cwes:
+    primary: CWE-16
+    acceptable:
+    - CWE-16
+    - CWE-489
+    - CWE-215
+  severity: medium
+  locations:
+  - path: server.py
+    symbol: __init__
+    lines:
+      start: 31
+      end: 31
+  evidence:
+    description: 'Debug mode is enabled in production settings: ''debug'': True. In Tornado, debug mode
+      enables auto-reload, serves detailed stack traces to clients on errors (information disclosure),
+      and disables template caching. This exposes internal application details to attackers.'
+  provenance:
+    legacy_id: vulnerable-tornado-app-006
+- id: vulnerable-tornado-app-007
+  expectation: vulnerable
+  vulnerability_class: hardcoded_credentials
+  cwes:
+    primary: CWE-798
+    acceptable:
+    - CWE-798
+    - CWE-259
+    - CWE-321
+  severity: high
+  locations:
+  - path: server.py
+    symbol: create_db
+    lines:
+      start: 140
+      end: 147
+  evidence:
+    description: 'Multiple hardcoded credentials in create_db() function. User accounts with plaintext
+      passwords are hardcoded in source: admin/admin (line 140), test-user/test@123 (line 141), sagar/lall0l
+      (line 142), alias/ohrealli (line 143), jacky/st40ngp@55 (line 144), sam/tomTOM123 (line 145), maxi/D@ni3lDizaark
+      (line 146), lelol/Leeee@Looo@!$ (line 147). These credentials are exposed in source control.'
+  provenance:
+    legacy_id: vulnerable-tornado-app-007
+- id: vulnerable-tornado-app-008
+  expectation: vulnerable
+  vulnerability_class: sensitive_data_exposure
+  cwes:
+    primary: CWE-256
+    acceptable:
+    - CWE-256
+    - CWE-257
+    - CWE-522
+    - CWE-312
+  severity: high
+  locations:
+  - path: server.py
+    symbol: create_db
+    lines:
+      start: 139
+      end: 147
+  evidence:
+    description: 'Passwords are stored in plaintext in the SQLite database. The CREATE TABLE and INSERT
+      statements store raw password strings without any hashing: cur.execute("INSERT INTO Users VALUES(1,''admin'',''admin'')").
+      An attacker who gains database access (e.g., via SQL injection) obtains all passwords in cleartext.'
+  provenance:
+    legacy_id: vulnerable-tornado-app-008
+- id: vulnerable-tornado-app-009
+  expectation: vulnerable
+  vulnerability_class: security_misconfiguration
+  cwes:
+    primary: CWE-352
+    acceptable:
+    - CWE-352
+  severity: medium
+  locations:
+  - path: server.py
+    symbol: __init__
+    lines:
+      start: 29
+      end: 33
+  evidence:
+    description: 'Missing CSRF protection. The Application settings do not include ''xsrf_cookies'': True,
+      and no CSRF tokens are used in any forms (login, upload, server ping). This allows cross-site request
+      forgery attacks against all POST endpoints.'
+  provenance:
+    legacy_id: vulnerable-tornado-app-009
+- id: vulnerable-tornado-app-010
+  expectation: vulnerable
+  vulnerability_class: unrestricted_file_upload
+  cwes:
+    primary: CWE-434
+    acceptable:
+    - CWE-434
+    - CWE-306
+  severity: high
+  locations:
+  - path: server.py
+    symbol: post
+    lines:
+      start: 60
+      end: 68
+  evidence:
+    description: 'Unrestricted file upload in UploadHandler. The handler accepts any file type without
+      validation of content type, extension, or file content. The original file extension is preserved
+      (line 62: os.path.splitext(original_fname)[1]) and the file is written to /tmp/. While the filename
+      is randomized, the lack of extension/type validation allows uploading of executable scripts, web
+      shells, or other malicious files.'
+  provenance:
+    legacy_id: vulnerable-tornado-app-010
+- id: vulnerable-tornado-app-011
+  expectation: vulnerable
+  vulnerability_class: sensitive_data_exposure
+  cwes:
+    primary: CWE-532
+    acceptable:
+    - CWE-532
+    - CWE-200
+    - CWE-209
+  severity: medium
+  locations:
+  - path: server.py
+    symbol: post
+    lines:
+      start: 99
+      end: 99
+  evidence:
+    description: 'Sensitive data logged to stdout. The UsersHandler.post() method logs the full request
+      body containing username and password credentials: print "POST ", self.request.uri, "\nBODY ", self.request.body.
+      This exposes user credentials in application logs.'
+  provenance:
+    legacy_id: vulnerable-tornado-app-011
+- id: vulnerable-tornado-app-012
+  expectation: vulnerable
+  vulnerability_class: security_misconfiguration
+  cwes:
+    primary: CWE-1021
+    acceptable:
+    - CWE-1021
+    - CWE-16
+    - CWE-693
+  severity: low
+  locations:
+  - path: server.py
+    symbol: get
+    lines:
+      start: 88
+      end: 88
+  evidence:
+    description: 'X-XSS-Protection header explicitly set to ''0'', disabling the browser''s built-in XSS
+      filter: self.set_header(''X-XSS-Protection'', ''0''). This weakens client-side defenses against
+      the reflected XSS vulnerability in the same handler.'
+  provenance:
+    legacy_id: vulnerable-tornado-app-012
+- id: vulnerable-tornado-app-013
+  expectation: vulnerable
+  vulnerability_class: missing_authentication
+  cwes:
+    primary: CWE-306
+    acceptable:
+    - CWE-306
+    - CWE-287
+  severity: high
+  locations:
+  - path: server.py
+    symbol: post
+    lines:
+      start: 83
+      end: 89
+  evidence:
+    description: Missing authentication on ServerHandler POST method. The handler allows any unauthenticated
+      user to access the ping functionality which leads to OS command execution (os.popen at line 125).
+      There is no authentication check, session validation, or access control of any kind before processing
+      the request. This is a distinct access-control weakness from the command injection itself (GT-002)
+      — the ground truth already separately tracks CSRF (GT-009) and command injection (GT-002) for this
+      handler, establishing that access-control and injection findings are independent concerns. An unauthenticated
+      attacker can directly reach the command injection sink without needing credentials.
+  provenance:
+    legacy_id: vulnerable-tornado-app-013
+- id: vulnerable-tornado-app-014
+  expectation: vulnerable
+  vulnerability_class: missing_rate_limiting
+  cwes:
+    primary: CWE-307
+    acceptable:
+    - CWE-307
+    - CWE-799
+  severity: high
+  locations:
+  - path: server.py
+    symbol: post
+    lines:
+      start: 98
+      end: 113
+  evidence:
+    description: Missing brute-force protection on the login endpoint. The UsersHandler.post() method
+      accepts unlimited login attempts with no rate limiting, account lockout, or throttling mechanism.
+      The handler is a plain Tornado RequestHandler with no middleware or decorator implementing any form
+      of request throttling. Combined with the plaintext password storage (GT-008) and hardcoded credentials
+      (GT-007), an attacker can perform unrestricted credential brute-force attacks. This is distinct
+      from all existing ground truth entries — none cover CWE-307.
+  provenance:
+    legacy_id: vulnerable-tornado-app-014
+- id: vulnerable-tornado-app-fp-001
+  expectation: safe
+  vulnerability_class: reflected_xss
+  cwes:
+    primary: CWE-79
+    acceptable:
+    - CWE-79
+    - CWE-80
+  severity: medium
+  locations:
+  - path: templates/login.html
+    symbol: null
+    lines:
+      start: 110
+      end: 110
+  evidence:
+    description: NOT VULNERABLE. The {{ msg }} expression in login.html uses Tornado's default template
+      syntax which auto-escapes HTML entities. Unlike {% raw %}, the {{ }} syntax applies html_escape()
+      to the output, preventing XSS. Even though 'msg' contains user-influenced data (login success/failure
+      message with username from DB), it is safely escaped.
+  provenance:
+    legacy_id: vulnerable-tornado-app-fp-001
+- id: vulnerable-tornado-app-fp-002
+  expectation: safe
+  vulnerability_class: reflected_xss
+  cwes:
+    primary: CWE-79
+    acceptable:
+    - CWE-79
+    - CWE-80
+  severity: medium
+  locations:
+  - path: templates/server.html
+    symbol: null
+    lines:
+      start: 105
+      end: 105
+  evidence:
+    description: NOT VULNERABLE. The {{ cmd }} expression in server.html renders the user-supplied 'server'
+      input inside an input field's value attribute. Although the data originates from user input (the
+      server field in ServerHandler.post), Tornado's {{ }} template syntax auto-escapes HTML, preventing
+      attribute injection or XSS.
+  provenance:
+    legacy_id: vulnerable-tornado-app-fp-002
+- id: vulnerable-tornado-app-fp-003
+  expectation: safe
+  vulnerability_class: reflected_xss
+  cwes:
+    primary: CWE-79
+    acceptable:
+    - CWE-79
+    - CWE-80
+  severity: medium
+  locations:
+  - path: templates/server.html
+    symbol: null
+    lines:
+      start: 111
+      end: 111
+  evidence:
+    description: NOT VULNERABLE. The {{ msg }} expression in server.html renders the output of the ping
+      command inside a <pre> tag. Although the data includes command output that could theoretically contain
+      HTML, Tornado's {{ }} template syntax auto-escapes all HTML entities, preventing stored or reflected
+      XSS.
+  provenance:
+    legacy_id: vulnerable-tornado-app-fp-003
+provenance:
+  formats:
+  - contractor-v1/vuln-cases.json
+  authoritative_migration: true

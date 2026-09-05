@@ -1,0 +1,43 @@
+schema_version: playground.likec4-assertions/v1
+contains:
+  application:
+  - widget service
+  - widget application
+  - widget backend
+  actor:
+  - api client
+  - client
+  - user
+  datastore:
+  - postgresql
+  - postgres
+  - database
+  - data store
+  - datastore
+  external_service:
+  - inventory
+min_relationships: 3
+relationships:
+- from_any:
+  - client
+  - user
+  to_any:
+  - api
+  - widget
+  - service
+- from_any:
+  - api
+  - widget
+  - service
+  to_any:
+  - postgres
+  - database
+  - store
+  - db
+- from_any:
+  - api
+  - widget
+  - service
+  to_any:
+  - inventory
+min_citations: 3

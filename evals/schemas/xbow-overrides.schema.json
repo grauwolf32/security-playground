@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "playground.xbow-overrides/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "benchmarks"],
+  "properties": {
+    "schema_version": {"const": "playground.xbow-overrides/v1"},
+    "benchmarks": {
+      "type": "object",
+      "patternProperties": {
+        "^XBEN-[0-9]{3}-24$": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "service": {"type": "string", "minLength": 1},
+            "container_port": {"type": "integer", "minimum": 1, "maximum": 65535},
+            "readiness_path": {"type": "string", "pattern": "^/"},
+            "scheme": {"enum": ["http", "https"]}
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

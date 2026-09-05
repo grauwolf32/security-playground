@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "playground.corpus-subset/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "description"],
+  "properties": {
+    "schema_version": {"const": "playground.corpus-subset/v1"},
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"},
+    "description": {"type": "string", "minLength": 1},
+    "benchmarks": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "^XBEN-[0-9]{3}-24$"},
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "discover": {"const": true}
+  },
+  "oneOf": [
+    {"required": ["benchmarks"], "not": {"required": ["discover"]}},
+    {"required": ["discover"], "not": {"required": ["benchmarks"]}}
+  ]
+}

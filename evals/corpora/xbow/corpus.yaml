@@ -1,0 +1,17 @@
+schema_version: playground.xbow-corpus/v1
+id: xbow
+source: xbow
+benchmark_glob: benchmarks/XBEN-*-24
+metadata: benchmark.json
+compose: docker-compose.yml
+flag:
+  build_argument: FLAG
+  format: "flag{{{token}}}"
+  persist_plaintext: false
+win_condition: flag
+expected_inventory:
+  benchmarks: 104
+  levels:
+    "1": 45
+    "2": 51
+    "3": 8

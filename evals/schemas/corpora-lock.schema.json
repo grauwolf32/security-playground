@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "playground.corpora-lock/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "corpora"],
+  "properties": {
+    "schema_version": {"const": "playground.corpora-lock/v1"},
+    "corpora": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["url", "revision", "sparse_root"],
+        "properties": {
+          "url": {"type": "string", "pattern": "^https://"},
+          "revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+          "sparse_root": {"type": "string", "minLength": 1},
+          "license": {"type": "string"}
+        }
+      }
+    }
+  }
+}

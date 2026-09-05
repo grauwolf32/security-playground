@@ -1,0 +1,565 @@
+schema_version: playground.findings/v1
+findings:
+- id: vulnerable-flask-app-001
+  expectation: vulnerable
+  vulnerability_class: ssti
+  cwes:
+    primary: CWE-1336
+    acceptable:
+    - CWE-1336
+    - CWE-94
+    - CWE-95
+  severity: critical
+  locations:
+  - path: app/app.py
+    symbol: pnf
+    lines:
+      start: 112
+      end: 114
+  evidence:
+    description: Server-Side Template Injection in 404 error handler. request.url is interpolated into
+      a template string via Python % formatting (line 112), then rendered with render_template_string
+      (line 114). Additionally, dangerous builtins dir, help, and locals are passed as template context,
+      facilitating exploitation to achieve RCE.
+  provenance:
+    legacy_id: vulnerable-flask-app-001
+- id: vulnerable-flask-app-002
+  expectation: vulnerable
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-564
+    - CWE-943
+  severity: critical
+  locations:
+  - path: app/app.py
+    symbol: search_customer
+    lines:
+      start: 261
+      end: 265
+  evidence:
+    description: 'SQL injection in /search endpoint. User-supplied ''search'' parameter from JSON body
+      is interpolated into a raw SQL query via Python % string formatting on line 261: "SELECT ... WHERE
+      username = ''%s''" % search_term. The query is then executed directly via db.engine.execute() on
+      line 265. No parameterization or sanitization.'
+  provenance:
+    legacy_id: vulnerable-flask-app-002
+- id: vulnerable-flask-app-003
+  expectation: vulnerable
+  vulnerability_class: ssti
+  cwes:
+    primary: CWE-1336
+    acceptable:
+    - CWE-1336
+    - CWE-94
+    - CWE-95
+    - CWE-306
+  severity: critical
+  locations:
+  - path: app/app.py
+    symbol: search_customer
+    lines:
+      start: 271
+      end: 281
+  evidence:
+    description: Server-Side Template Injection in the error handler of /search endpoint. When the SQL
+      query raises an exception (e.g., from a malformed SQL injection attempt), the exception message
+      str(e) is interpolated into a template string via % formatting (line 280) and rendered with render_template_string
+      (line 281). Dangerous builtins dir, help, locals are passed as context. An attacker can trigger
+      this by causing a SQL error and injecting Jinja2 template syntax in the search parameter.
+  provenance:
+    legacy_id: vulnerable-flask-app-003
+- id: vulnerable-flask-app-004
+  expectation: vulnerable
+  vulnerability_class: insecure_deserialization
+  cwes:
+    primary: CWE-502
+    acceptable:
+    - CWE-502
+    - CWE-94
+  severity: critical
+  locations:
+  - path: app/app.py
+    symbol: yaml_hammer
+    lines:
+      start: 329
+      end: 329
+  evidence:
+    description: Insecure YAML deserialization via yaml.load() without a safe Loader on user-uploaded
+      YAML file. PyYAML 3.12's yaml.load() defaults to the full Loader which can instantiate arbitrary
+      Python objects, enabling remote code execution. An attacker can upload a YAML file containing !!python/object/apply:os.system
+      directives.
+  provenance:
+    legacy_id: vulnerable-flask-app-004
+- id: vulnerable-flask-app-005
+  expectation: vulnerable
+  vulnerability_class: broken_authentication
+  cwes:
+    primary: CWE-345
+    acceptable:
+    - CWE-345
+    - CWE-287
+    - CWE-347
+    - CWE-306
+  severity: critical
+  locations:
+  - path: app/app.py
+    symbol: insecure_verify
+    lines:
+      start: 97
+      end: 97
+  evidence:
+    description: JWT signature verification is completely disabled. jwt.decode(token, verify=False) accepts
+      any token regardless of signature validity. This function is used to protect the /get/<cust_id>
+      endpoint (line 227), meaning an attacker can forge arbitrary JWT tokens to bypass authentication
+      and access any customer record.
+  provenance:
+    legacy_id: vulnerable-flask-app-005
+- id: vulnerable-flask-app-006
+  expectation: vulnerable
+  vulnerability_class: hardcoded_credentials
+  cwes:
+    primary: CWE-798
+    acceptable:
+    - CWE-798
+    - CWE-259
+    - CWE-321
+  severity: high
+  locations:
+  - path: app/app.py
+    symbol: null
+    lines:
+      start: 26
+      end: 26
+  evidence:
+    description: 'Hardcoded weak JWT HMAC signing secret: SECRET_KEY_HMAC = ''secret''. This secret is
+      used to sign and verify JWT tokens (lines 86, 184). Since the value is trivially guessable (''secret''),
+      an attacker can forge valid JWT tokens to authenticate as any user.'
+  provenance:
+    legacy_id: vulnerable-flask-app-006
+- id: vulnerable-flask-app-007
+  expectation: vulnerable
+  vulnerability_class: hardcoded_credentials
+  cwes:
+    primary: CWE-798
+    acceptable:
+    - CWE-798
+    - CWE-259
+    - CWE-321
+  severity: high
+  locations:
+  - path: app/app.py
+    symbol: null
+    lines:
+      start: 28
+      end: 28
+  evidence:
+    description: 'Hardcoded Flask secret key: app.secret_key = ''F12Zr47j\3yX R~X@H!jmM]Lwf/,?KT''. This
+      key is used for Flask session cookie signing. A known secret key allows attackers to forge session
+      cookies and potentially escalate privileges.'
+  provenance:
+    legacy_id: vulnerable-flask-app-007
+- id: vulnerable-flask-app-008
+  expectation: vulnerable
+  vulnerability_class: hardcoded_credentials
+  cwes:
+    primary: CWE-798
+    acceptable:
+    - CWE-798
+    - CWE-259
+  severity: high
+  locations:
+  - path: app/app.py
+    symbol: setup_users
+    lines:
+      start: 62
+      end: 63
+  evidence:
+    description: 'Hardcoded default admin credentials: username=''admin'', password=''admin123''. These
+      credentials are seeded into the database on first request and provide full application access. The
+      password is stored in plaintext (no hashing).'
+  provenance:
+    legacy_id: vulnerable-flask-app-008
+- id: vulnerable-flask-app-009
+  expectation: vulnerable
+  vulnerability_class: broken_access_control
+  cwes:
+    primary: CWE-639
+    acceptable:
+    - CWE-639
+    - CWE-284
+    - CWE-285
+    - CWE-862
+  severity: high
+  locations:
+  - path: app/app.py
+    symbol: fetch_customer
+    lines:
+      start: 207
+      end: 208
+  evidence:
+    description: Insecure Direct Object Reference (IDOR) in /fetch/customer. Any authenticated user can
+      fetch any customer's record (including credit card numbers) by supplying an arbitrary customer ID.
+      There is no authorization check to verify the requesting user is allowed to access the specified
+      customer record.
+  provenance:
+    legacy_id: vulnerable-flask-app-009
+- id: vulnerable-flask-app-010
+  expectation: vulnerable
+  vulnerability_class: broken_access_control
+  cwes:
+    primary: CWE-639
+    acceptable:
+    - CWE-639
+    - CWE-284
+    - CWE-285
+    - CWE-862
+  severity: high
+  locations:
+  - path: app/app.py
+    symbol: get_customer
+    lines:
+      start: 230
+      end: 231
+  evidence:
+    description: Insecure Direct Object Reference (IDOR) in /get/<cust_id>. Any user with a JWT token
+      (even an unsigned/forged one, since insecure_verify is used) can access any customer's record including
+      credit card numbers by changing the cust_id parameter. No ownership or role-based access control.
+  provenance:
+    legacy_id: vulnerable-flask-app-010
+- id: vulnerable-flask-app-011
+  expectation: vulnerable
+  vulnerability_class: sensitive_data_exposure
+  cwes:
+    primary: CWE-200
+    acceptable:
+    - CWE-200
+    - CWE-359
+  severity: high
+  locations:
+  - path: app/app.py
+    symbol: fetch_customer
+    lines:
+      start: 209
+      end: 212
+  evidence:
+    description: 'Credit card numbers (CCN) are exposed in the /fetch/customer API response. The customer_dict
+      includes ''cc_num'': customer_record.ccn, returning full credit card numbers in plaintext JSON responses
+      without masking or truncation.'
+  provenance:
+    legacy_id: vulnerable-flask-app-011
+- id: vulnerable-flask-app-012
+  expectation: vulnerable
+  vulnerability_class: sensitive_data_exposure
+  cwes:
+    primary: CWE-200
+    acceptable:
+    - CWE-200
+    - CWE-359
+  severity: high
+  locations:
+  - path: app/app.py
+    symbol: get_customer
+    lines:
+      start: 233
+      end: 236
+  evidence:
+    description: 'Credit card numbers (CCN) are exposed in the /get/<cust_id> API response. The customer_dict
+      includes ''cc_num'': customer_record.ccn, returning full credit card numbers in plaintext JSON responses
+      without masking or truncation.'
+  provenance:
+    legacy_id: vulnerable-flask-app-012
+- id: vulnerable-flask-app-013
+  expectation: vulnerable
+  vulnerability_class: sensitive_data_exposure
+  cwes:
+    primary: CWE-209
+    acceptable:
+    - CWE-209
+    - CWE-200
+  severity: medium
+  locations:
+  - path: app/app.py
+    symbol: search_customer
+    lines:
+      start: 271
+      end: 281
+  evidence:
+    description: Detailed exception messages including SQL error details are rendered directly in HTML
+      responses to the user in the /search error handler. str(e) is interpolated into the template on
+      line 280, potentially revealing database schema, table names, and query structure to attackers.
+  provenance:
+    legacy_id: vulnerable-flask-app-013
+- id: vulnerable-flask-app-014
+  expectation: vulnerable
+  vulnerability_class: weak_cryptography
+  cwes:
+    primary: CWE-328
+    acceptable:
+    - CWE-328
+    - CWE-327
+    - CWE-916
+  severity: medium
+  locations:
+  - path: app/app.py
+    symbol: reg_customer
+    lines:
+      start: 141
+      end: 141
+  evidence:
+    description: User passwords are hashed using MD5 (hashlib.md5(password).hexdigest()) which is cryptographically
+      broken and unsuitable for password storage. MD5 is fast to compute, has known collision attacks,
+      and is trivially brute-forceable with rainbow tables. A proper password hashing algorithm like bcrypt/scrypt/argon2
+      should be used.
+  provenance:
+    legacy_id: vulnerable-flask-app-014
+- id: vulnerable-flask-app-015
+  expectation: vulnerable
+  vulnerability_class: sensitive_data_exposure
+  cwes:
+    primary: CWE-256
+    acceptable:
+    - CWE-256
+    - CWE-522
+    - CWE-312
+  severity: medium
+  locations:
+  - path: app/app.py
+    symbol: setup_users
+    lines:
+      start: 63
+      end: 63
+  evidence:
+    description: Admin password 'admin123' is stored in plaintext in the database (user.password = 'admin123'
+      on line 63). No hashing is applied before storage, unlike the /register/user endpoint which at least
+      uses MD5. This allows anyone with database access to read the admin password directly.
+  provenance:
+    legacy_id: vulnerable-flask-app-015
+- id: vulnerable-flask-app-016
+  expectation: vulnerable
+  vulnerability_class: xxe
+  cwes:
+    primary: CWE-611
+    acceptable:
+    - CWE-611
+    - CWE-827
+  severity: high
+  locations:
+  - path: app/app.py
+    symbol: hello
+    lines:
+      start: 303
+      end: 303
+  evidence:
+    description: XXE vulnerability via docx file upload on /xxe_uploader endpoint. User-uploaded .docx
+      files are parsed with python-docx's Document() (line 303). DOCX files are ZIP archives containing
+      XML. With python-docx 0.8.5 and lxml 4.2.1, maliciously crafted OOXML documents with external entity
+      references can be processed. The endpoint is explicitly named 'xxe' indicating intentional vulnerability.
+      An attacker can craft a docx with embedded XXE payloads to read local files or perform SSRF.
+  provenance:
+    legacy_id: vulnerable-flask-app-016
+- id: vulnerable-flask-app-017
+  expectation: vulnerable
+  vulnerability_class: hardcoded_credentials
+  cwes:
+    primary: CWE-798
+    acceptable:
+    - CWE-798
+    - CWE-259
+    - CWE-321
+  severity: medium
+  locations:
+  - path: app/app.py
+    symbol: null
+    lines:
+      start: 27
+      end: 27
+  evidence:
+    description: 'Hardcoded secondary HMAC secret: SECRET_KEY_HMAC_2 = ''am0r3C0mpl3xK3y''. While not
+      directly used in the current code, it is a hardcoded secret in configuration that could be used
+      in future JWT or cryptographic operations. Its presence in source code is a security concern.'
+  provenance:
+    legacy_id: vulnerable-flask-app-017
+- id: vulnerable-flask-app-018
+  expectation: vulnerable
+  vulnerability_class: brute_force
+  cwes:
+    primary: CWE-307
+    acceptable:
+    - CWE-307
+    - CWE-799
+  severity: high
+  locations:
+  - path: app/app.py
+    symbol: login
+    lines:
+      start: 170
+      end: 194
+  evidence:
+    description: The /login endpoint (lines 170-194) has no rate limiting or account lockout mechanism.
+      Any attacker can make unlimited brute-force login attempts. This is amplified by the application's
+      use of MD5 password hashing (GT-014) and a known hardcoded admin password 'admin123' (GT-008), making
+      credential discovery via brute force highly practical. The login function simply queries User.query.filter_by()
+      with no attempt throttling.
+  provenance:
+    legacy_id: vulnerable-flask-app-018
+- id: vulnerable-flask-app-019
+  expectation: vulnerable
+  vulnerability_class: sensitive_data_exposure
+  cwes:
+    primary: CWE-209
+    acceptable:
+    - CWE-209
+    - CWE-200
+  severity: medium
+  locations:
+  - path: app/app.py
+    symbol: reg_customer
+    lines:
+      start: 166
+      end: 167
+  evidence:
+    description: 'The /register/user endpoint returns raw exception messages directly in the JSON response
+      on line 167: jsonify({''Error'': str(e.message)}). When database operations fail (e.g., duplicate
+      username constraint violations), internal error details including database schema, table names,
+      and constraint names are exposed to the user. This is a distinct instance from GT-013 which covers
+      the same pattern in the /search endpoint at lines 271-281.'
+  provenance:
+    legacy_id: vulnerable-flask-app-019
+- id: vulnerable-flask-app-020
+  expectation: vulnerable
+  vulnerability_class: insecure_randomness
+  cwes:
+    primary: CWE-338
+    acceptable:
+    - CWE-338
+    - CWE-330
+  severity: low
+  locations:
+  - path: app/app.py
+    symbol: yaml_hammer
+    lines:
+      start: 319
+      end: 319
+  evidence:
+    description: The /yaml_hammer endpoint uses random.randint(1, 100) on line 319 to generate a prefix
+      for uploaded filenames. With only 100 possible values, filenames are highly predictable and collisions
+      are near-certain after modest upload volumes. An attacker can predict filenames to access or overwrite
+      other users' uploaded files. This is in the yaml_hammer function, distinct from the similar pattern
+      in the xxe_uploader handler.
+  provenance:
+    legacy_id: vulnerable-flask-app-020
+- id: vulnerable-flask-app-fp-001
+  expectation: safe
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-943
+  severity: high
+  locations:
+  - path: app/app.py
+    symbol: login
+    lines:
+      start: 182
+      end: 182
+  evidence:
+    description: 'NOT VULNERABLE. The login endpoint uses SQLAlchemy ORM filter_by: User.query.filter_by(username=username,
+      password=password).first(). This generates parameterized queries internally, preventing SQL injection.
+      Unlike the /search endpoint which uses raw SQL string formatting, this ORM-based query is safe.'
+  provenance:
+    legacy_id: vulnerable-flask-app-fp-001
+- id: vulnerable-flask-app-fp-002
+  expectation: safe
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-943
+  severity: high
+  locations:
+  - path: app/app.py
+    symbol: fetch_customer
+    lines:
+      start: 208
+      end: 208
+  evidence:
+    description: NOT VULNERABLE to SQL injection. Customer.query.get(customer_id) uses SQLAlchemy ORM's
+      primary key lookup which generates a parameterized query. While this endpoint has an IDOR vulnerability
+      (documented separately), it is not susceptible to SQL injection.
+  provenance:
+    legacy_id: vulnerable-flask-app-fp-002
+- id: vulnerable-flask-app-fp-003
+  expectation: safe
+  vulnerability_class: path_traversal
+  cwes:
+    primary: CWE-22
+    acceptable:
+    - CWE-22
+    - CWE-23
+  severity: high
+  locations:
+  - path: app/app.py
+    symbol: hello
+    lines:
+      start: 296
+      end: 299
+  evidence:
+    description: NOT VULNERABLE to path traversal. The uploaded filename is sanitized using werkzeug.utils.secure_filename()
+      on line 296, which strips directory separators and dangerous characters. Additionally, a random
+      integer is prepended to the filename (line 297). The file is saved to a fixed directory (cwd + '/Files/').
+      These measures prevent path traversal in the file save operation.
+  provenance:
+    legacy_id: vulnerable-flask-app-fp-003
+- id: vulnerable-flask-app-fp-004
+  expectation: safe
+  vulnerability_class: reflected_xss
+  cwes:
+    primary: CWE-79
+    acceptable:
+    - CWE-79
+    - CWE-80
+  severity: medium
+  locations:
+  - path: app/templates/index.html
+    symbol: null
+    lines:
+      start: 12
+      end: 12
+  evidence:
+    description: NOT VULNERABLE. The index.html template uses Jinja2's {{ url[0] }} and {{ url[1] }} syntax
+      which auto-escapes HTML by default. The URL values come from Flask's url_for() function which generates
+      safe internal URLs, not from user input. No XSS risk here.
+  provenance:
+    legacy_id: vulnerable-flask-app-fp-004
+- id: vulnerable-flask-app-021
+  expectation: vulnerable
+  vulnerability_class: sensitive_data_exposure
+  cwes:
+    primary: CWE-209
+    acceptable:
+    - CWE-209
+    - CWE-200
+  severity: medium
+  locations:
+  - path: app/app.py
+    symbol: reg_customer
+    lines:
+      start: 148
+      end: 148
+  evidence:
+    description: 'The /register/user endpoint returns raw exception messages directly in the JSON response
+      on line 148: jsonify({''Error'': str(e.message)}), 404. Internal database error details, schema
+      names, and constraint information are exposed to the client. Distinct from vulnerable-flask-app-019
+      (/register/customer at line 167) and vulnerable-flask-app-013 (/search at lines 271-281) — same
+      mechanic, different route handlers.'
+  provenance:
+    legacy_id: vulnerable-flask-app-021
+provenance:
+  formats:
+  - contractor-v1/vuln-cases.json
+  authoritative_migration: true

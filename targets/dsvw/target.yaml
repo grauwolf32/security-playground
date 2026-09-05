@@ -1,0 +1,9 @@
+schema_version: playground.target/v1
+id: dsvw
+driver: compose
+compose: compose.yaml
+public_service: dsvw
+container_port: 65412
+readiness:
+  path: /
+  accepted_statuses: [200, 404]

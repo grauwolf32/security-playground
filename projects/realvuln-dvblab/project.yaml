@@ -1,0 +1,40 @@
+schema_version: playground.project/v1
+id: realvuln-dvblab
+name: realvuln-dvblab
+description: 'RealVuln benchmark: dvblab — python/flask app with 22 known vulnerabilities and 4 FP traps.'
+source:
+  kind: directory
+  path: source
+  exclude:
+  - '**/.git/**'
+  - '**/.github/**'
+  - '**/__pycache__/**'
+  - '**/node_modules/**'
+  - '**/vendor/**'
+  - '**/target/**'
+  - '**/build/**'
+  - '**/dist/**'
+  - '**/docs/**'
+  - '**/tests/**'
+  - '**/*.jpg'
+  - '**/*.jpeg'
+  - '**/*.png'
+  - '**/*.gif'
+  - '**/*.woff'
+  - '**/*.woff2'
+  - '**/*.ttf'
+metadata:
+  language: python
+  framework: flask
+  benchmark: realvuln
+  repo_url: https://github.com/mamgad/DVBLab
+  commit_sha: 25bdef1e32055bfb6366856acc5db829e61e3647
+ground_truth:
+  findings: ground-truth/findings.yaml
+tracks:
+- vulnerability-detection
+provenance:
+  fixture_revision: 9c76b56cf7b83377fb1dd5e4a17440fa27b723f3
+  source_revision: 2a729fd05f578869000b1bd4f1691e1c731adaf9
+  legacy_fixture: tests/eval/fixtures/realvuln-dvblab
+  source_path: realvuln-repos/realvuln-dvblab

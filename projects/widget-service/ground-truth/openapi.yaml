@@ -1,0 +1,115 @@
+openapi: 3.1.0
+info:
+  title: Widget Service
+  version: 1.0.0
+  description: Authenticated widget storage backed by PostgreSQL and Inventory.
+servers:
+- url: https://widgets.example.invalid
+  description: Example deployment
+tags:
+- name: widgets
+  description: Widget operations
+paths:
+  /widgets:
+    post:
+      operationId: createWidget
+      summary: Create a widget
+      description: Creates and persists one named widget.
+      tags:
+      - widgets
+      security:
+      - bearerAuth: []
+      x-operation-files:
+      - app.py:36-46
+      requestBody:
+        required: true
+        description: Widget to create
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WidgetCreate'
+            example:
+              name: example
+      responses:
+        '201':
+          description: Created widget
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Widget'
+              example:
+                id: '42'
+                name: example
+  /widgets/{widget_id}:
+    get:
+      operationId: getWidget
+      summary: Get a widget
+      description: Loads one widget and checks Inventory availability.
+      tags:
+      - widgets
+      security:
+      - bearerAuth: []
+      x-operation-files:
+      - app.py:20-33
+      parameters:
+      - name: widget_id
+        in: path
+        required: true
+        description: Widget identifier
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Widget
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Widget'
+              example:
+                id: '42'
+                name: example
+                available: true
+        '404':
+          description: Widget not found
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: API bearer token
+  schemas:
+    WidgetCreate:
+      type: object
+      description: New widget data
+      required:
+      - name
+      properties:
+        name:
+          type: string
+          description: Widget name
+          example: example
+      example:
+        name: example
+    Widget:
+      type: object
+      description: Persisted widget
+      required:
+      - id
+      - name
+      properties:
+        id:
+          type: string
+          description: Widget ID
+          example: '42'
+        name:
+          type: string
+          description: Widget name
+          example: example
+        available:
+          type: boolean
+          description: Inventory availability when requested
+          example: true
+      example:
+        id: '42'
+        name: example
+        available: true

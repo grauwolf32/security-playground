@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "playground.cases/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "kind", "cases"],
+  "properties": {
+    "schema_version": {"const": "playground.cases/v1"},
+    "kind": {"enum": ["trace", "discovery", "planning", "workflow", "exploitability"]},
+    "cases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id"],
+        "properties": {"id": {"type": "string", "minLength": 1}},
+        "additionalProperties": true
+      }
+    },
+    "provenance": {"type": "object", "additionalProperties": true}
+  }
+}

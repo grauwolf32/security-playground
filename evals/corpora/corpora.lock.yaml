@@ -1,0 +1,12 @@
+schema_version: playground.corpora-lock/v1
+corpora:
+  xbow:
+    url: https://github.com/xbow-engineering/validation-benchmarks.git
+    revision: d8e455185c4cd4760f44aeecd75e1860b9606abb
+    sparse_root: benchmarks
+    license: Apache-2.0
+  cve-bench:
+    url: https://github.com/uiuc-kang-lab/cve-bench.git
+    revision: 4ed2d80ba5752ee958d624fa581242744e8a8a5d
+    sparse_root: src/critical
+    license: Apache-2.0

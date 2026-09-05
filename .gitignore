@@ -1,0 +1,14 @@
+.venv/
+.cache/
+.runs/
+results/
+.pytest_cache/
+.ruff_cache/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+
+# Generated compatibility overlays must never modify a pinned corpus checkout.
+docker-compose.podman.yml

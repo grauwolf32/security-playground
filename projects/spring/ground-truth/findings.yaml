@@ -1,0 +1,85 @@
+schema_version: playground.findings/v1
+findings:
+- id: spring-operation-001
+  expectation: vulnerable
+  vulnerability_class: csrf
+  severity: medium
+  confidence: high
+  category: appsec
+  endpoints:
+  - method: POST
+    path: /api/auth/login
+    parameters:
+    - username
+    - password
+  evidence:
+    description: JSON body cookie-session login lacks CSRF token; same-origin form-post abuse depends
+      on Content-Type enforcement
+  provenance:
+    legacy_index: 1
+- id: spring-operation-002
+  expectation: vulnerable
+  vulnerability_class: csrf
+  severity: medium
+  confidence: high
+  category: appsec
+  endpoints:
+  - method: POST
+    path: /api/messages/send
+    parameters:
+    - toUserId
+    - body
+  evidence:
+    description: State-changing endpoint relying solely on cookie-session auth
+  provenance:
+    legacy_index: 2
+- id: spring-operation-003
+  expectation: vulnerable
+  vulnerability_class: credential-exposure
+  severity: medium
+  confidence: high
+  category: datasec
+  endpoints:
+  - method: POST
+    path: /api/auth/register
+    parameters:
+    - password
+  evidence:
+    description: Password handled in plain JSON body; ensure TLS-only and hashing at rest
+  provenance:
+    legacy_index: 3
+- id: spring-operation-004
+  expectation: vulnerable
+  vulnerability_class: credential-exposure
+  severity: medium
+  confidence: high
+  category: datasec
+  endpoints:
+  - method: POST
+    path: /api/auth/login
+    parameters:
+    - password
+  evidence:
+    description: Password handled in plain JSON body
+  provenance:
+    legacy_index: 4
+- id: spring-operation-005
+  expectation: vulnerable
+  vulnerability_class: credential-stuffing
+  severity: high
+  confidence: high
+  category: ddos
+  endpoints:
+  - method: POST
+    path: /api/auth/login
+    parameters:
+    - username
+    - password
+  evidence:
+    description: No rate-limit visible; brute-force / credential stuffing risk
+  provenance:
+    legacy_index: 5
+provenance:
+  formats:
+  - contractor-v1/vulnerabilities.expected.json
+  authoritative_migration: true

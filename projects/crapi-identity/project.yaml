@@ -1,0 +1,48 @@
+schema_version: playground.project/v1
+id: crapi-identity
+name: crapi-identity
+description: OWASP crAPI "identity" service — Spring Boot REST API covering authentication (signup, login,
+  JWT verify, password reset OTP), email/phone change with verification tokens, user/vehicle/profile controllers,
+  and a video-conversion endpoint. Sibling fixture to crapi-workshop; same submodule (`tests/playground/crapi`),
+  different service root.
+source:
+  kind: directory
+  path: source
+  exclude:
+  - '**/.git/**'
+  - '**/.github/**'
+  - '**/__pycache__/**'
+  - '**/node_modules/**'
+  - '**/vendor/**'
+  - '**/target/**'
+  - '**/build/**'
+  - '**/dist/**'
+  - '**/docs/**'
+  - '**/tests/**'
+  - '**/*.jpg'
+  - '**/*.jpeg'
+  - '**/*.png'
+  - '**/*.gif'
+  - '**/*.woff'
+  - '**/*.woff2'
+  - '**/*.ttf'
+metadata:
+  language: java
+  framework: spring
+cases:
+  trace: cases/trace.yaml
+  workflows: cases/workflows.yaml
+  exploitability: cases/exploitability.yaml
+inputs:
+  vulnerability_seeds: inputs/vulnerability-seeds.yaml
+target: targets/crapi/target.yaml
+tracks:
+- legacy-exploitability
+- legacy-workflow
+- security-analysis
+- taint-trace
+provenance:
+  fixture_revision: 9c76b56cf7b83377fb1dd5e4a17440fa27b723f3
+  source_revision: 2a729fd05f578869000b1bd4f1691e1c731adaf9
+  legacy_fixture: tests/eval/fixtures/crapi-identity
+  source_path: crapi/services/identity

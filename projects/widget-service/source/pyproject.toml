@@ -1,0 +1,4 @@
+[project]
+name = "widget-service"
+version = "1.0.0"
+dependencies = ["asyncpg>=0.30", "fastapi>=0.116", "httpx>=0.28", "pydantic>=2.11"]

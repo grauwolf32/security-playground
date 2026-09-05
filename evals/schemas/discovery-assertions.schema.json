@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "playground.discovery-assertions/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "dependency_contains", "project_contains", "min_dependency_citations", "min_project_citations"],
+  "properties": {
+    "schema_version": {"const": "playground.discovery-assertions/v1"},
+    "dependency_contains": {"$ref": "#/$defs/assertions"},
+    "project_contains": {"$ref": "#/$defs/assertions"},
+    "min_dependency_citations": {"type": "integer", "minimum": 0},
+    "min_project_citations": {"type": "integer", "minimum": 0}
+  },
+  "$defs": {
+    "assertions": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {"type": "string", "minLength": 1},
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["any"],
+            "properties": {
+              "any": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "uniqueItems": true}
+            }
+          }
+        ]
+      }
+    }
+  }
+}

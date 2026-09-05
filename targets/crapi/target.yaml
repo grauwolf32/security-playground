@@ -1,0 +1,12 @@
+schema_version: playground.target/v1
+id: crapi
+driver: compose
+compose: compose.yaml
+public_service: crapi-web
+container_port: 80
+readiness:
+  path: /health
+  accepted_statuses: [200]
+notes:
+  - Legacy crAPI images are deliberately isolated here rather than copied into project sources.
+  - Every image is pinned to a registry manifest-list digest for reproducible target startup.

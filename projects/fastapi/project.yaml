@@ -1,0 +1,46 @@
+schema_version: playground.project/v1
+id: fastapi
+name: fastapi
+description: Minimal FastAPI app with cookie-session auth (login) and a per-user messages listing endpoint.
+source:
+  kind: directory
+  path: source
+  exclude:
+  - '**/.git/**'
+  - '**/.github/**'
+  - '**/__pycache__/**'
+  - '**/node_modules/**'
+  - '**/vendor/**'
+  - '**/target/**'
+  - '**/build/**'
+  - '**/dist/**'
+  - '**/docs/**'
+  - '**/tests/**'
+  - '**/*.jpg'
+  - '**/*.jpeg'
+  - '**/*.png'
+  - '**/*.gif'
+  - '**/*.woff'
+  - '**/*.woff2'
+  - '**/*.ttf'
+metadata:
+  language: python
+  framework: fastapi
+ground_truth:
+  findings: ground-truth/findings.yaml
+  openapi: ground-truth/openapi.yaml
+cases:
+  trace: cases/trace.yaml
+  discovery: cases/discovery.yaml
+  planning: cases/planning.yaml
+tracks:
+- legacy-discovery
+- legacy-planning
+- openapi-from-workspace
+- taint-trace
+- vulnerability-detection
+provenance:
+  fixture_revision: 9c76b56cf7b83377fb1dd5e4a17440fa27b723f3
+  source_revision: 2a729fd05f578869000b1bd4f1691e1c731adaf9
+  legacy_fixture: tests/eval/fixtures/fastapi
+  source_path: python/fastapi

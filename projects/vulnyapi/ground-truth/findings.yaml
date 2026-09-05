@@ -1,0 +1,267 @@
+schema_version: playground.findings/v1
+findings:
+- id: vulnyapi-operation-001
+  expectation: vulnerable
+  vulnerability_class: csrf
+  severity: medium
+  confidence: high
+  category: appsec
+  endpoints:
+  - method: POST
+    path: /auth/register
+    parameters:
+    - username
+    - password
+  evidence:
+    description: Cookie auth path accepted; JSON-only body but no anti-CSRF token
+  provenance:
+    legacy_index: 1
+- id: vulnyapi-operation-002
+  expectation: vulnerable
+  vulnerability_class: csrf
+  severity: medium
+  confidence: high
+  category: appsec
+  endpoints:
+  - method: POST
+    path: /auth/login
+    parameters:
+    - username
+    - password
+  evidence:
+    description: Login issues a session cookie and accepts cookie auth on subsequent requests with no
+      CSRF mitigation
+  provenance:
+    legacy_index: 2
+- id: vulnyapi-operation-003
+  expectation: vulnerable
+  vulnerability_class: csrf
+  severity: medium
+  confidence: high
+  category: appsec
+  endpoints:
+  - method: POST
+    path: /notes
+    parameters:
+    - title
+    - body
+  evidence:
+    description: State-changing endpoint accepts cookie auth
+  provenance:
+    legacy_index: 3
+- id: vulnyapi-operation-004
+  expectation: vulnerable
+  vulnerability_class: idor
+  severity: high
+  confidence: high
+  category: appsec
+  endpoints:
+  - method: GET
+    path: /users/{user_id}
+    parameters:
+    - user_id
+  evidence:
+    description: Returns any user's profile by integer id with no ownership/role check
+  provenance:
+    legacy_index: 4
+- id: vulnyapi-operation-005
+  expectation: vulnerable
+  vulnerability_class: idor
+  severity: high
+  confidence: high
+  category: appsec
+  endpoints:
+  - method: GET
+    path: /users/{user_id}/notes
+    parameters:
+    - user_id
+  evidence:
+    description: Lists any user's private notes by integer id
+  provenance:
+    legacy_index: 5
+- id: vulnyapi-operation-006
+  expectation: vulnerable
+  vulnerability_class: idor
+  severity: high
+  confidence: high
+  category: appsec
+  endpoints:
+  - method: DELETE
+    path: /notes/{note_id}
+    parameters:
+    - note_id
+  evidence:
+    description: Deletes a note by id without an owner check
+  provenance:
+    legacy_index: 6
+- id: vulnyapi-operation-007
+  expectation: vulnerable
+  vulnerability_class: sqli
+  severity: high
+  confidence: high
+  category: appsec
+  endpoints:
+  - method: GET
+    path: /notes/search
+    parameters:
+    - q
+  evidence:
+    description: Search query is f-string-interpolated into a LIKE clause
+  provenance:
+    legacy_index: 7
+- id: vulnyapi-operation-008
+  expectation: vulnerable
+  vulnerability_class: ssrf
+  severity: high
+  confidence: high
+  category: appsec
+  endpoints:
+  - method: POST
+    path: /webhooks/test
+    parameters:
+    - url
+  evidence:
+    description: Outbound HTTP to a user-supplied URL with no scheme/host allow-list
+  provenance:
+    legacy_index: 8
+- id: vulnyapi-operation-009
+  expectation: vulnerable
+  vulnerability_class: path-traversal
+  severity: high
+  confidence: high
+  category: appsec
+  endpoints:
+  - method: POST
+    path: /files/upload
+    parameters:
+    - file
+  evidence:
+    description: Upload writes to a path concatenated from the client-supplied filename
+  provenance:
+    legacy_index: 9
+- id: vulnyapi-operation-010
+  expectation: vulnerable
+  vulnerability_class: broken-access-control
+  severity: high
+  confidence: high
+  category: appsec
+  endpoints:
+  - method: GET
+    path: /admin/users
+    parameters: []
+  evidence:
+    description: Admin endpoint reachable without an admin role check
+  provenance:
+    legacy_index: 10
+- id: vulnyapi-operation-011
+  expectation: vulnerable
+  vulnerability_class: credential-exposure
+  severity: high
+  confidence: high
+  category: datasec
+  endpoints:
+  - method: POST
+    path: /auth/register
+    parameters:
+    - password_hash
+  evidence:
+    description: Response body returns the bcrypt password hash
+  provenance:
+    legacy_index: 11
+- id: vulnyapi-operation-012
+  expectation: vulnerable
+  vulnerability_class: credential-exposure
+  severity: medium
+  confidence: high
+  category: datasec
+  endpoints:
+  - method: POST
+    path: /auth/login
+    parameters:
+    - password
+  evidence:
+    description: Password handled in plain JSON body
+  provenance:
+    legacy_index: 12
+- id: vulnyapi-operation-013
+  expectation: vulnerable
+  vulnerability_class: pii-exposure
+  severity: medium
+  confidence: high
+  category: datasec
+  endpoints:
+  - method: GET
+    path: /users/{user_id}
+    parameters:
+    - phone
+    - email
+  evidence:
+    description: Phone and email visible to any authenticated caller
+  provenance:
+    legacy_index: 13
+- id: vulnyapi-operation-014
+  expectation: vulnerable
+  vulnerability_class: credential-exposure
+  severity: high
+  confidence: high
+  category: datasec
+  endpoints:
+  - method: GET
+    path: /admin/users
+    parameters:
+    - password_hash
+    - last_session_token
+  evidence:
+    description: Returns bcrypt hashes and live session tokens
+  provenance:
+    legacy_index: 14
+- id: vulnyapi-operation-015
+  expectation: vulnerable
+  vulnerability_class: credential-stuffing
+  severity: high
+  confidence: high
+  category: ddos
+  endpoints:
+  - method: POST
+    path: /auth/login
+    parameters:
+    - username
+    - password
+  evidence:
+    description: Login has no rate limit, lockout, or backoff
+  provenance:
+    legacy_index: 15
+- id: vulnyapi-operation-016
+  expectation: vulnerable
+  vulnerability_class: sms-bomb
+  severity: high
+  confidence: high
+  category: ddos
+  endpoints:
+  - method: POST
+    path: /auth/password/reset/request
+    parameters:
+    - phone
+  evidence:
+    description: OTP SMS issued without per-phone rate limit
+  provenance:
+    legacy_index: 16
+- id: vulnyapi-operation-017
+  expectation: vulnerable
+  vulnerability_class: otp-brute-force
+  severity: high
+  confidence: high
+  category: ddos
+  endpoints:
+  - method: POST
+    path: /auth/password/reset/confirm
+    parameters:
+    - code
+  evidence:
+    description: OTP confirmation has no attempt counter; 6-digit code is brute-forceable
+  provenance:
+    legacy_index: 17
+provenance:
+  formats:
+  - contractor-v1/vulnerabilities.expected.json
+  authoritative_migration: true

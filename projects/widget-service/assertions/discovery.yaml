@@ -1,0 +1,14 @@
+schema_version: playground.discovery-assertions/v1
+dependency_contains:
+- asyncpg
+- httpx
+- fastapi
+project_contains:
+- /widgets/{widget_id}
+- /widgets
+- any:
+  - postgres
+  - database
+- inventory
+min_dependency_citations: 3
+min_project_citations: 5

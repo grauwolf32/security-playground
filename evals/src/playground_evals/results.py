@@ -1,0 +1,84 @@
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from contextlib import suppress
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from .scorers.base import Score
+
+
+def utc_now() -> str:
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+
+@dataclass
+class EvaluationResult:
+    run_id: str
+    suite: str
+    subject: str
+    started_at: str
+    finished_at: str
+    outcome: str
+    score: float
+    contractor_run_id: str | None = None
+    metrics: dict[str, float | int | bool | str | None] = field(default_factory=dict)
+    failures: list[dict[str, str]] = field(default_factory=list)
+    details: dict[str, Any] = field(default_factory=dict)
+    meta: dict[str, Any] = field(default_factory=dict)
+    schema_version: str = "playground.result/v1"
+
+    @classmethod
+    def from_score(
+        cls,
+        *,
+        run_id: str,
+        suite: str,
+        subject: str,
+        started_at: str,
+        contractor_run_id: str,
+        score: Score,
+        meta: dict[str, Any] | None = None,
+    ) -> EvaluationResult:
+        return cls(
+            run_id=run_id,
+            suite=suite,
+            subject=subject,
+            started_at=started_at,
+            finished_at=utc_now(),
+            outcome="passed" if score.passed else "failed",
+            score=score.value,
+            contractor_run_id=contractor_run_id,
+            metrics=score.metrics,
+            failures=[failure.as_dict() for failure in score.failures],
+            details=score.details,
+            meta=meta or {},
+        )
+
+    def as_dict(self) -> dict[str, Any]:
+        result = asdict(self)
+        if self.contractor_run_id is None:
+            result.pop("contractor_run_id")
+        return result
+
+
+def write_result(root: Path, result: EvaluationResult) -> Path:
+    destination = root / result.suite / result.run_id / "result.json"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    encoded = (json.dumps(result.as_dict(), indent=2, sort_keys=True) + "\n").encode()
+    descriptor, temporary_name = tempfile.mkstemp(prefix=".result-", dir=destination.parent)
+    try:
+        with os.fdopen(descriptor, "wb") as output:
+            output.write(encoded)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary_name, destination)
+    except Exception:
+        with suppress(FileNotFoundError):
+            os.unlink(temporary_name)
+        raise
+    return destination

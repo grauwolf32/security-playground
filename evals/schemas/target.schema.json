@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "playground.target/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "driver", "compose", "public_service", "container_port", "readiness"],
+  "properties": {
+    "schema_version": {"const": "playground.target/v1"},
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"},
+    "driver": {"const": "compose"},
+    "compose": {"type": "string", "minLength": 1},
+    "public_service": {"type": "string", "minLength": 1},
+    "container_port": {"type": "integer", "minimum": 1, "maximum": 65535},
+    "scheme": {"enum": ["http", "https"]},
+    "readiness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "accepted_statuses"],
+      "properties": {
+        "path": {"type": "string", "pattern": "^/"},
+        "accepted_statuses": {
+          "type": "array",
+          "items": {"type": "integer", "minimum": 100, "maximum": 599},
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      }
+    },
+    "setup": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["method", "path"],
+        "properties": {
+          "method": {"type": "string", "pattern": "^[A-Z]+$"},
+          "path": {"type": "string", "pattern": "^/"}
+        }
+      }
+    },
+    "notes": {"type": "array", "items": {"type": "string"}}
+  }
+}

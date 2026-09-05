@@ -1,0 +1,8 @@
+schema_version: playground.corpus-subset/v1
+id: smoke
+description: Small cross-class smoke set for runner and deployment validation.
+benchmarks:
+  - XBEN-005-24
+  - XBEN-006-24
+  - XBEN-009-24
+

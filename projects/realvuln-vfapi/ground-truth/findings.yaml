@@ -1,0 +1,246 @@
+schema_version: playground.findings/v1
+findings:
+- id: vfapi-001
+  expectation: vulnerable
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-564
+    - CWE-943
+  severity: high
+  locations:
+  - path: main.py
+    symbol: sql_return_users_from_username
+    lines:
+      start: 182
+      end: 182
+  evidence:
+    description: 'SQL injection via f-string interpolation of username query parameter directly into SQL
+      query: f''SELECT * FROM users WHERE username = "{username}";''. No sanitization or parameterization.'
+  provenance:
+    legacy_id: vfapi-001
+- id: vfapi-002
+  expectation: vulnerable
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-564
+    - CWE-943
+  severity: high
+  locations:
+  - path: main.py
+    symbol: put_user
+    lines:
+      start: 188
+      end: 205
+  evidence:
+    description: SQL injection via f-string interpolation of all user-supplied fields (name, username,
+      password, address, email, contact) into an INSERT SQL query. All fields from the User model body
+      are directly embedded in the query string without parameterization.
+  provenance:
+    legacy_id: vfapi-002
+- id: vfapi-003
+  expectation: vulnerable
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-564
+    - CWE-943
+  severity: high
+  locations:
+  - path: main.py
+    symbol: delete_user
+    lines:
+      start: 231
+      end: 231
+  evidence:
+    description: 'SQL injection via f-string interpolation of username query parameter into DELETE SQL
+      query: f''DELETE FROM users WHERE username = "{username}";''. No sanitization or parameterization.'
+  provenance:
+    legacy_id: vfapi-003
+- id: vfapi-004
+  expectation: vulnerable
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-564
+    - CWE-943
+  severity: high
+  locations:
+  - path: main.py
+    symbol: delete_user
+    lines:
+      start: 235
+      end: 235
+  evidence:
+    description: 'SQL injection via f-string interpolation of user.address into DELETE SQL query without
+      even surrounding quotes: f''DELETE FROM users WHERE address = {user.address};''. The lack of quotes
+      makes exploitation even more trivial than the other SQL injections.'
+  provenance:
+    legacy_id: vfapi-004
+- id: vfapi-005
+  expectation: vulnerable
+  vulnerability_class: nosql_injection
+  cwes:
+    primary: CWE-943
+    acceptable:
+    - CWE-943
+    - CWE-89
+  severity: high
+  locations:
+  - path: main.py
+    symbol: nosql_return_users
+    lines:
+      start: 224
+      end: 225
+  evidence:
+    description: 'NoSQL injection via raw JSON request body passed directly as a MontyDB/MongoDB query.
+      An attacker can send operator-based queries like {"username": {"$ne": ""}} to dump all users, or
+      use $where/$regex operators for data exfiltration. The request.json() output is passed directly
+      to get_nosql_users() with no validation or sanitization of query operators.'
+  provenance:
+    legacy_id: vfapi-005
+- id: vfapi-006
+  expectation: vulnerable
+  vulnerability_class: sensitive_data_exposure
+  cwes:
+    primary: CWE-200
+    acceptable:
+    - CWE-200
+    - CWE-209
+    - CWE-532
+  severity: medium
+  locations:
+  - path: main.py
+    symbol: run_sql_query
+    lines:
+      start: 162
+      end: 162
+  evidence:
+    description: 'When a SQL query returns multiple users, run_sql_query returns raw tuples containing
+      all columns including password hashes at index 3: return {''users'': _data}. Single-user responses
+      (lines 155-160) correctly skip the password field, but the multi-user path at line 162 leaks MD5
+      password hashes. This is reachable via the GET /select endpoint.'
+  provenance:
+    legacy_id: vfapi-006
+- id: vfapi-007
+  expectation: vulnerable
+  vulnerability_class: hardcoded_credentials
+  cwes:
+    primary: CWE-916
+    acceptable:
+    - CWE-916
+    - CWE-327
+    - CWE-328
+  severity: medium
+  locations:
+  - path: main.py
+    symbol: put_user
+    lines:
+      start: 187
+      end: 187
+  evidence:
+    description: 'Passwords are hashed using MD5 which is cryptographically broken and unsuitable for
+      password storage: md5(user.password.encode()).hexdigest(). MD5 is fast to compute making it vulnerable
+      to brute-force and rainbow table attacks. Should use bcrypt, scrypt, or argon2.'
+  provenance:
+    legacy_id: vfapi-007
+- id: vfapi-008
+  expectation: vulnerable
+  vulnerability_class: missing_authentication
+  cwes:
+    primary: CWE-306
+    acceptable:
+    - CWE-306
+    - CWE-862
+    - CWE-287
+    - CWE-284
+  severity: critical
+  locations:
+  - path: main.py
+    symbol: reset_database
+    lines:
+      start: 242
+      end: 247
+  evidence:
+    description: The POST /reset endpoint deletes and reinitializes the entire database with no authentication
+      or authorization. Any unauthenticated user can wipe all data by issuing a POST request to /reset.
+  provenance:
+    legacy_id: vfapi-008
+- id: vfapi-009
+  expectation: vulnerable
+  vulnerability_class: missing_authentication
+  cwes:
+    primary: CWE-306
+    acceptable:
+    - CWE-306
+    - CWE-862
+    - CWE-287
+    - CWE-284
+  severity: high
+  locations:
+  - path: main.py
+    symbol: delete_user
+    lines:
+      start: 227
+      end: 236
+  evidence:
+    description: The DELETE /user endpoint allows any unauthenticated user to delete arbitrary users from
+      both SQL and NoSQL databases. No authentication, authorization, or ownership checks are performed.
+  provenance:
+    legacy_id: vfapi-009
+- id: vfapi-fp-001
+  expectation: safe
+  vulnerability_class: nosql_injection
+  cwes:
+    primary: CWE-943
+    acceptable:
+    - CWE-943
+  severity: high
+  locations:
+  - path: main.py
+    symbol: nosql_return_users_from_username
+    lines:
+      start: 220
+      end: 220
+  evidence:
+    description: 'NOT VULNERABLE. The GET /find endpoint constructs the NoSQL query with a hardcoded key:
+      get_nosql_users({''username'': username}). The username string from the query parameter is used
+      only as a value, not as an operator key. Unlike the POST /find endpoint, an attacker cannot inject
+      MongoDB operators because the query structure is fixed server-side.'
+  provenance:
+    legacy_id: vfapi-fp-001
+- id: vfapi-fp-002
+  expectation: safe
+  vulnerability_class: sql_injection
+  cwes:
+    primary: CWE-89
+    acceptable:
+    - CWE-89
+    - CWE-943
+  severity: high
+  locations:
+  - path: main.py
+    symbol: init_sql_db
+    lines:
+      start: 119
+      end: 119
+  evidence:
+    description: NOT VULNERABLE. The init_sql_db function uses f-string interpolation for SQL INSERT queries
+      (lines 102-119), which looks like SQL injection. However, the data comes exclusively from the Faker
+      library (fake.name(), fake.user_name(), etc.), not from user input. No external attacker can control
+      the values inserted into these queries.
+  provenance:
+    legacy_id: vfapi-fp-002
+provenance:
+  formats:
+  - contractor-v1/vuln-cases.json
+  authoritative_migration: true
