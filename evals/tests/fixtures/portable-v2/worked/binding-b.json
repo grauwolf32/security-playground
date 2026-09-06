@@ -1,0 +1,1 @@
+{"capabilities":["source.archive@1","output.trace@1"],"connection":"local-fixtures","id":"recorded-b","input_mapping":{"source":"source"},"normalizers":[],"output_mapping":{"trace":"trace"},"provider":"recorded@1","schema_version":"playground.binding/v1","settings":{"fixture_namespace":"PRIVATE-PROVIDER-SETTINGS-SENTINEL"}}

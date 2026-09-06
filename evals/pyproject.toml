@@ -25,6 +25,9 @@ playground-eval = "playground_evals.cli:main"
 [tool.hatch.build.targets.wheel]
 packages = ["src/playground_evals"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"schemas/portable-v2" = "playground_evals/schemas/portable-v2"
+
 [tool.pytest.ini_options]
 addopts = "-q"
 testpaths = ["tests"]
@@ -35,4 +38,3 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
-

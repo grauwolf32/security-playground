@@ -1,0 +1,219 @@
+{
+  "code": "invalid_document",
+  "document": {
+    "collection": {
+      "gaps": [],
+      "status": "complete"
+    },
+    "diagnostics": [],
+    "evidence": [],
+    "execution": {
+      "finished_at": "2026-09-07T10:00:00Z",
+      "reason": null,
+      "refs": [
+        {
+          "connection_id": "local-fixtures",
+          "id": "execution-5",
+          "kind": "fixture",
+          "provider": "recorded@1"
+        }
+      ],
+      "started_at": "2026-09-07T10:00:00Z",
+      "state": "succeeded"
+    },
+    "experiment_id": "trace-pilot",
+    "member_id": "f1c01492af1ad79f56153c1903c07dcb0d5790a9d4d7548db99f166c33e86bf4",
+    "observed_at": "2026-09-07T10:00:00Z",
+    "outputs": {
+      "trace": {
+        "media_type": "application/json",
+        "resource": "outputs/trace-5.json",
+        "sha256": "sha256:ff93a3bc10749719127c435632e5e0818384b02c1de968d970b75c49f3877c61",
+        "size_bytes": 27
+      }
+    },
+    "plan_sha256": "sha256:0a69534b6419e6a9062204ae037ec78f321ebfa7c17b0aec044ae4c0c4a5e3b0",
+    "previous_result": null,
+    "provenance": {
+      "sources": [
+        {
+          "media_type": "text/plain",
+          "resource": "inputs/source.txt",
+          "sha256": "sha256:1f2b37512e88ca0d3e91727c42a510db701e70b0c755b27494b0fdcf15d61027",
+          "size_bytes": 23
+        }
+      ]
+    },
+    "schema_version": "playground.result/v2",
+    "usage": {
+      "cached_input_tokens": {
+        "completeness": "unavailable",
+        "scope": {
+          "execution_refs": [
+            {
+              "connection_id": "local-fixtures",
+              "id": "execution-5",
+              "kind": "fixture",
+              "provider": "recorded@1"
+            }
+          ],
+          "interval": null,
+          "member_id": "f1c01492af1ad79f56153c1903c07dcb0d5790a9d4d7548db99f166c33e86bf4",
+          "missing": [
+            "not exposed"
+          ]
+        },
+        "source_refs": [],
+        "unit": "tokens",
+        "value": null
+      },
+      "input_tokens": {
+        "completeness": "unavailable",
+        "scope": {
+          "execution_refs": [
+            {
+              "connection_id": "local-fixtures",
+              "id": "execution-5",
+              "kind": "fixture",
+              "provider": "recorded@1"
+            }
+          ],
+          "interval": null,
+          "member_id": "f1c01492af1ad79f56153c1903c07dcb0d5790a9d4d7548db99f166c33e86bf4",
+          "missing": [
+            "not exposed"
+          ]
+        },
+        "source_refs": [],
+        "unit": "tokens",
+        "value": null
+      },
+      "model_calls": {
+        "completeness": "unavailable",
+        "scope": {
+          "execution_refs": [
+            {
+              "connection_id": "local-fixtures",
+              "id": "execution-5",
+              "kind": "fixture",
+              "provider": "recorded@1"
+            }
+          ],
+          "interval": null,
+          "member_id": "f1c01492af1ad79f56153c1903c07dcb0d5790a9d4d7548db99f166c33e86bf4",
+          "missing": [
+            "not exposed"
+          ]
+        },
+        "source_refs": [],
+        "unit": "calls",
+        "value": null
+      },
+      "output_tokens": {
+        "completeness": "unavailable",
+        "scope": {
+          "execution_refs": [
+            {
+              "connection_id": "local-fixtures",
+              "id": "execution-5",
+              "kind": "fixture",
+              "provider": "recorded@1"
+            }
+          ],
+          "interval": null,
+          "member_id": "f1c01492af1ad79f56153c1903c07dcb0d5790a9d4d7548db99f166c33e86bf4",
+          "missing": [
+            "not exposed"
+          ]
+        },
+        "source_refs": [],
+        "unit": "tokens",
+        "value": null
+      },
+      "tool_calls": {
+        "completeness": "unavailable",
+        "scope": {
+          "execution_refs": [
+            {
+              "connection_id": "local-fixtures",
+              "id": "execution-5",
+              "kind": "fixture",
+              "provider": "recorded@1"
+            }
+          ],
+          "interval": null,
+          "member_id": "f1c01492af1ad79f56153c1903c07dcb0d5790a9d4d7548db99f166c33e86bf4",
+          "missing": [
+            "not exposed"
+          ]
+        },
+        "source_refs": [],
+        "unit": "calls",
+        "value": null
+      },
+      "tool_failures": {
+        "completeness": "unavailable",
+        "scope": {
+          "execution_refs": [
+            {
+              "connection_id": "local-fixtures",
+              "id": "execution-5",
+              "kind": "fixture",
+              "provider": "recorded@1"
+            }
+          ],
+          "interval": null,
+          "member_id": "f1c01492af1ad79f56153c1903c07dcb0d5790a9d4d7548db99f166c33e86bf4",
+          "missing": [
+            "not exposed"
+          ]
+        },
+        "source_refs": [],
+        "unit": "calls",
+        "value": null
+      },
+      "total_tokens": {
+        "completeness": "unavailable",
+        "scope": {
+          "execution_refs": [
+            {
+              "connection_id": "local-fixtures",
+              "id": "execution-5",
+              "kind": "fixture",
+              "provider": "recorded@1"
+            }
+          ],
+          "interval": null,
+          "member_id": "f1c01492af1ad79f56153c1903c07dcb0d5790a9d4d7548db99f166c33e86bf4",
+          "missing": [
+            "not exposed"
+          ]
+        },
+        "source_refs": [],
+        "unit": "tokens",
+        "value": 0
+      },
+      "wall_ms": {
+        "completeness": "unavailable",
+        "scope": {
+          "execution_refs": [
+            {
+              "connection_id": "local-fixtures",
+              "id": "execution-5",
+              "kind": "fixture",
+              "provider": "recorded@1"
+            }
+          ],
+          "interval": null,
+          "member_id": "f1c01492af1ad79f56153c1903c07dcb0d5790a9d4d7548db99f166c33e86bf4",
+          "missing": [
+            "not exposed"
+          ]
+        },
+        "source_refs": [],
+        "unit": "milliseconds",
+        "value": null
+      }
+    }
+  }
+}
