@@ -9,6 +9,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .compat import LegacyResult, convert_result
+from .formats import FormatError, FrozenRecord, load_document, parse_bytes
 from .scorers.base import Score
 
 
@@ -82,3 +84,19 @@ def write_result(root: Path, result: EvaluationResult) -> Path:
             os.unlink(temporary_name)
         raise
     return destination
+
+
+def read_result(path: Path, *, connection_id: str | None = None) -> LegacyResult | FrozenRecord:
+    """Read either supported result version, retaining its original bytes.
+
+    v1 stays an explicitly unpaired legacy view; v2 must satisfy the complete
+    portable result schema. Reading never writes or infers a migration version.
+    """
+    raw = path.read_bytes()
+    data = parse_bytes(raw)
+    version = data.get("schema_version") if isinstance(data, dict) else None
+    if version == "playground.result/v1":
+        return convert_result(raw, connection_id=connection_id)
+    if version == "playground.result/v2":
+        return load_document(raw)
+    raise FormatError("schema_version_unsupported", "unsupported result schema identity")

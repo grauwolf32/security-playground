@@ -8,6 +8,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
+from .compat import LegacyDocument, LegacySuite, convert_suite
 from .errors import ValidationError
 from .paths import RepositoryPaths, resolve_inside
 from .yamlio import load_yaml
@@ -98,6 +99,21 @@ class Catalog:
         if not isinstance(data, dict):
             raise ValidationError(f"suite manifest is not an object: {path}")
         return Suite(path, data)
+
+    def legacy_project(self, project_id: str) -> LegacyDocument:
+        """Retain a v1 project without changing its loaders or source packaging rules."""
+        path = resolve_inside(self.paths.projects, f"{project_id}/project.yaml")
+        record = LegacyDocument(path.read_bytes())
+        if record.data["schema_version"] != "playground.project/v1":
+            raise ValidationError("expected a legacy project")
+        return record
+
+    def legacy_suite(
+        self, suite_id: str, *, binding_id: str, connection: str
+    ) -> LegacySuite:
+        """Read exact v1 bytes and split provider binding from private eval selection."""
+        path = resolve_inside(self.paths.suites, f"{suite_id}.yaml")
+        return convert_suite(path.read_bytes(), binding_id=binding_id, connection=connection)
 
     def validate(self) -> list[ValidationIssue]:
         issues: list[ValidationIssue] = []
