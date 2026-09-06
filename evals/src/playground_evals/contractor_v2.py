@@ -10,7 +10,16 @@ import httpx
 from .errors import ContractorError
 
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+MAX_COLLECTION_ITEMS = 10_000
 TERMINAL_STATES = {"succeeded", "failed", "cancelled"}
+
+
+class ContractorRequestError(ContractorError):
+    """Transport/status context for explicit uncertainty handling, without payloads."""
+
+    def __init__(self, message: str, *, status_code: int | None = None):
+        self.status_code = status_code
+        super().__init__(message)
 
 
 class ContractorV2Client:
@@ -101,12 +110,156 @@ class ContractorV2Client:
         if response.status_code == 201:
             payload = self._json_object(response)
             artifact = payload.get("artifact")
-            if not isinstance(artifact, dict):
-                raise ContractorError("Contractor artifact response has no artifact ref")
-            return {str(key): str(value) for key, value in artifact.items() if value is not None}
+            if not isinstance(artifact, dict) or not all(
+                isinstance(artifact.get(key), str) and artifact[key]
+                for key in ("namespace", "name", "revision")
+            ):
+                raise ContractorError("Contractor artifact response has no exact artifact ref")
+            if artifact["namespace"] != namespace or artifact["name"] != name:
+                raise ContractorError("Contractor upload returned a different artifact identity")
+            return {key: artifact[key] for key in ("namespace", "name", "revision")}
         # A content-addressed name is reused. A versionless Project ref resolves
         # to the already-created immutable binding when the Run is created.
         return {"namespace": namespace, "name": name}
+
+    def get_project_artifact_metadata(
+        self,
+        project_id: str,
+        *,
+        namespace: str,
+        name: str,
+    ) -> dict[str, Any]:
+        path = (
+            f"/v1/projects/{_segment(project_id)}/artifacts/"
+            f"{_segment(namespace)}/{_segment(name)}/metadata"
+        )
+        response = self._request("GET", path, expected={200})
+        return self._json_object(response)
+
+    def download_project_artifact(
+        self,
+        project_id: str,
+        *,
+        namespace: str,
+        name: str,
+        revision: str | None = None,
+    ) -> bytes:
+        path = (
+            f"/v1/projects/{_segment(project_id)}/artifacts/{_segment(namespace)}/{_segment(name)}"
+        )
+        params = {"revision": revision} if revision else None
+        response = self._request("GET", path, params=params, expected={200})
+        return self._bounded_content(response)
+
+    def put_exact_project_artifact(
+        self,
+        project_id: str,
+        *,
+        namespace: str,
+        name: str,
+        media_type: str,
+        data: bytes,
+    ) -> dict[str, str]:
+        artifact = self.put_project_artifact(
+            project_id,
+            namespace=namespace,
+            name=name,
+            media_type=media_type,
+            data=data,
+        )
+        if artifact.get("revision"):
+            if artifact.get("namespace") != namespace or artifact.get("name") != name:
+                raise ContractorError("Contractor upload returned a different artifact identity")
+            return artifact
+        # Resolve one immutable revision before reading bytes. A current-content
+        # read followed by current metadata could mix two different revisions.
+        metadata = self.get_project_artifact_metadata(
+            project_id,
+            namespace=namespace,
+            name=name,
+        )
+        exact = metadata.get("artifact")
+        if (
+            not isinstance(exact, dict)
+            or not isinstance(exact.get("revision"), str)
+            or not exact["revision"]
+        ):
+            raise ContractorError("Contractor artifact metadata has no exact artifact ref")
+        if exact.get("namespace") != namespace or exact.get("name") != name:
+            raise ContractorError("Contractor artifact metadata has a different identity")
+        if metadata.get("mediaType") != media_type or metadata.get("size") != len(data):
+            raise ContractorError("content-addressed Project artifact metadata differs")
+        current = self.download_project_artifact(
+            project_id,
+            namespace=namespace,
+            name=name,
+            revision=exact["revision"],
+        )
+        if current != data:
+            raise ContractorError("content-addressed Project artifact name has different bytes")
+        return {str(key): str(value) for key, value in exact.items() if value is not None}
+
+    def get_audit_profile(self, name: str, version: str) -> dict[str, Any]:
+        response = self._request(
+            "GET",
+            f"/v1/audit-profiles/{_segment(name)}/versions/{_segment(version)}",
+            expected={200},
+        )
+        return self._json_object(response)
+
+    def get_audit(self, audit_id: str) -> tuple[dict[str, Any], str]:
+        response = self._request("GET", f"/v1/audits/{_segment(audit_id)}", expected={200})
+        return self._json_object(response), response.headers.get("ETag", "")
+
+    def list_audit_items(self, audit_id: str) -> list[dict[str, Any]]:
+        return self._list_audit_collection(audit_id, "items")
+
+    def list_audit_findings(self, audit_id: str) -> list[dict[str, Any]]:
+        return self._list_audit_collection(audit_id, "findings")
+
+    def get_audit_coverage(self, audit_id: str) -> dict[str, Any]:
+        return {"items": self._list_audit_collection(audit_id, "coverage")}
+
+    def get_audit_report(self, audit_id: str) -> dict[str, Any]:
+        response = self._request(
+            "GET",
+            f"/v1/audits/{_segment(audit_id)}/report",
+            expected={200},
+        )
+        return self._json_object(response)
+
+    def _list_audit_collection(self, audit_id: str, collection: str) -> list[dict[str, Any]]:
+        return self._list_collection(f"/v1/audits/{_segment(audit_id)}/{collection}")
+
+    def _list_collection(self, path: str) -> list[dict[str, Any]]:
+        """Collect every bounded public page; incomplete pagination is an error."""
+        result: list[dict[str, Any]] = []
+        cursor: str | None = None
+        seen: set[str] = set()
+        while True:
+            params: dict[str, str | int] = {"limit": 100}
+            if cursor:
+                params["cursor"] = cursor
+            response = self._request("GET", path, params=params, expected={200})
+            payload = self._json_object(response)
+            items = payload.get("items")
+            if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+                raise ContractorError("Contractor collection page has an invalid shape")
+            result.extend(items)
+            if len(result) > MAX_COLLECTION_ITEMS or len(seen) >= 1024:
+                raise ContractorError("Contractor collection exceeds the evaluator bound")
+            page = payload.get("page")
+            if not isinstance(page, dict):
+                raise ContractorError("Contractor collection has no pagination metadata")
+            next_cursor = page.get("nextCursor") or page.get("next_cursor")
+            if not next_cursor:
+                if page.get("hasMore") is True:
+                    raise ContractorError("Contractor collection has more rows but no cursor")
+                return result
+            if not isinstance(next_cursor, str) or next_cursor in seen:
+                raise ContractorError("Contractor collection pagination repeated or invalid cursor")
+            seen.add(next_cursor)
+            cursor = next_cursor
 
     def create_project_run(
         self,
@@ -172,22 +325,55 @@ class ContractorV2Client:
         return self._bounded_content(response)
 
     def list_run_artifacts(self, run_id: str) -> list[dict[str, Any]]:
-        response = self._request(
-            "GET", f"/v1/runs/{_segment(run_id)}/artifacts?limit=200", expected={200}
-        )
-        payload = self._json_object(response)
-        items = payload.get("items")
-        if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
-            raise ContractorError("Contractor artifact list has an invalid shape")
-        return items
+        return self._list_collection(f"/v1/runs/{_segment(run_id)}/artifacts")
 
-    def download_run_artifact(self, run_id: str, namespace: str, name: str) -> bytes:
+    def get_run_artifact_metadata(
+        self,
+        run_id: str,
+        namespace: str,
+        name: str,
+        *,
+        revision: str | None = None,
+    ) -> dict[str, Any]:
+        response = self._request(
+            "GET",
+            f"/v1/runs/{_segment(run_id)}/artifacts/{_segment(namespace)}/{_segment(name)}/metadata",
+            params={"revision": revision} if revision else None,
+            expected={200},
+        )
+        return self._json_object(response)
+
+    def download_run_artifact(
+        self,
+        run_id: str,
+        namespace: str,
+        name: str,
+        *,
+        revision: str | None = None,
+    ) -> bytes:
         response = self._request(
             "GET",
             f"/v1/runs/{_segment(run_id)}/artifacts/{_segment(namespace)}/{_segment(name)}",
+            params={"revision": revision} if revision else None,
             expected={200},
         )
         return self._bounded_content(response)
+
+    def get_agent_instructions(self, name: str, version: str) -> dict[str, Any]:
+        response = self._request(
+            "GET",
+            f"/v1/configurations/agent-templates/{_segment(name)}/versions/{_segment(version)}/instructions",
+            expected={200},
+        )
+        return self._json_object(response)
+
+    def get_workflow(self, name: str, version: str) -> dict[str, Any]:
+        response = self._request(
+            "GET",
+            f"/v1/workflows/{_segment(name)}/versions/{_segment(version)}",
+            expected={200},
+        )
+        return self._json_object(response)
 
     def collect_agent_evidence(
         self,
@@ -231,7 +417,9 @@ class ContractorV2Client:
         try:
             response = self.client.request(method, path, **kwargs)
         except httpx.HTTPError as error:
-            raise ContractorError(f"Contractor request failed ({type(error).__name__})") from error
+            raise ContractorRequestError(
+                f"Contractor request failed ({type(error).__name__})"
+            ) from error
         if response.status_code not in expected:
             code = "unknown"
             try:
@@ -244,9 +432,10 @@ class ContractorV2Client:
                         code = candidate
             except ValueError:
                 pass
-            raise ContractorError(
+            raise ContractorRequestError(
                 f"Contractor {method} {path.split('?', 1)[0]} returned "
-                f"HTTP {response.status_code} ({code})"
+                f"HTTP {response.status_code} ({code})",
+                status_code=response.status_code,
             )
         return response
 
