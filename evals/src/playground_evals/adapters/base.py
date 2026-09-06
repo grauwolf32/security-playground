@@ -181,6 +181,7 @@ class ExecutionAdapter(Protocol):
         resources: Mapping[str, bytes],
         receipts: Mapping[str, Receipt],
         labels: Mapping[str, str],
+        target_handle: Mapping[str, Any] | None = None,
     ) -> Intent | None: ...
 
     def submit(self, intent: Intent, resources: Mapping[str, bytes]) -> Receipt: ...

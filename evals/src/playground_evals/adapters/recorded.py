@@ -64,7 +64,8 @@ class RecordedAdapter:
         require(
             data["connection"] == self.connection_id, "binding uses another recorded connection"
         )
-        name = data["settings"]["fixture"]
+        settings = data["settings"]
+        name = settings.get("fixture", settings.get("fixtures", {}).get(case["id"]))
         require(name in self.fixtures, "recorded fixture unavailable", "output_missing")
         fixture = self.fixtures[name]
         require(
@@ -78,10 +79,17 @@ class RecordedAdapter:
         name, fixture = self._fixture(case, binding)
         if set(case["requires"]) - CAPABILITIES:
             return Preflight("unsupported", "capability_unsupported")
+        data = binding.data
+        if set(case["inputs"]) - set(data["input_mapping"]):
+            return Preflight("unsupported", "input_mapping_missing")
+        if {role for role, value in case["outputs"].items() if value["required"]} - set(
+            data["output_mapping"]
+        ):
+            return Preflight("unsupported", "output_mapping_missing")
         return Preflight(
             "supported",
             pins=dict(fixture.pins),
-            resources={f"private/recordings/{name}.json": fixture.manifest},
+            resources={f"private/recordings/{self.connection_id}/{name}.json": fixture.manifest},
         )
 
     def prepare(
@@ -93,6 +101,7 @@ class RecordedAdapter:
         resources: Mapping[str, bytes],
         receipts: Mapping[str, Receipt],
         labels: Mapping[str, str],
+        target_handle: Mapping[str, Any] | None = None,
     ) -> Intent | None:
         name, fixture = self._fixture(case, binding)
         intent = intent_for(
@@ -100,7 +109,11 @@ class RecordedAdapter:
             self.connection_id,
             member_id,
             "recorded-run",
-            {"fixture": name, "fixture_sha256": digest(fixture.manifest)},
+            {
+                "fixture": name,
+                "fixture_sha256": digest(fixture.manifest),
+                **({"target_handle": dict(target_handle)} if target_handle is not None else {}),
+            },
         )
         check_replay(intent, receipts.get("recorded-run"))
         return intent if "recorded-run" not in receipts else None
@@ -194,17 +207,21 @@ class RecordedAdapter:
         self, case: ExecutionCase, binding: FrozenRecord, observation: Observation
     ) -> Collection:
         _, fixture = self._fixture(case, binding)
-        outputs, resources, gaps = {}, {}, []
+        outputs, resources, gaps, diagnostics = {}, {}, [], []
         for role, requirement in case["outputs"].items():
-            value = fixture.outputs.get(role)
+            value = fixture.outputs.get(binding.data["output_mapping"].get(role, role))
             if value is None or value[1] not in requirement["media_types"]:
                 if requirement["required"]:
-                    gaps.append(
-                        f"{role}: output_missing" if value is None else f"{role}: output_invalid"
-                    )
+                    gaps.append(role)
+                    diagnostics.append("output_missing" if value is None else "output_invalid")
                 continue
             raw, media = value
             resource = f"outputs/{digest(raw)[7:]}/{role}"
             outputs[role] = retain(resource, raw, media)
             resources[resource] = raw
-        return Collection(outputs=outputs, resources=resources, gaps=tuple(gaps))
+        return Collection(
+            outputs=outputs,
+            resources=resources,
+            gaps=tuple(gaps),
+            diagnostics=tuple(sorted(set(diagnostics))),
+        )

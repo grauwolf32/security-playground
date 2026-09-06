@@ -257,6 +257,7 @@ class ContractorAdapter:
         resources: Mapping[str, bytes],
         receipts: Mapping[str, Receipt],
         labels: Mapping[str, str],
+        target_handle: Mapping[str, Any] | None = None,
     ) -> Intent | None:
         visible_case(case)
         data = self._binding(binding)
@@ -280,6 +281,18 @@ class ContractorAdapter:
         if intent:
             return intent
         project_id = field(receipts["project-create"].private, "projectId")
+        if target_handle is not None:
+            target_url = field(dict(target_handle), "url")
+            intent = pending(
+                "project-target",
+                {
+                    "project_id": project_id,
+                    "etag": field(receipts["project-create"].private, "etag"),
+                    "body": {"httpTarget": {"url": target_url}},
+                },
+            )
+            if intent:
+                return intent
         artifacts = {}
         for index, (role, ref) in enumerate(sorted(case["inputs"].items())):
             raw = resolve_bytes(ref, resources)
@@ -358,7 +371,15 @@ class ContractorAdapter:
                 )
                 return Receipt(intent, "accepted", private={"artifact": exact_artifact(artifact)})
             headers = {"Idempotency-Key": intent.idempotency_key}
-            if operation == "project-create":
+            method = "POST"
+            if operation == "project-target":
+                method, path, expected = (
+                    "PATCH",
+                    f"/v1/projects/{segment(request['project_id'])}",
+                    {200, 409, 412},
+                )
+                headers["If-Match"] = request["etag"]
+            elif operation == "project-create":
                 path, expected = "/v1/projects", {200, 201}
             elif operation in {"run-create", "audit-create"}:
                 suffix = "runs" if operation == "run-create" else "audits"
@@ -379,10 +400,17 @@ class ContractorAdapter:
                 kwargs["content"] = json_bytes(request["body"])
                 headers["Content-Type"] = "application/json"
             response = self.client._request(
-                "POST", path, headers=headers, expected=expected, **kwargs
+                method, path, headers=headers, expected=expected, **kwargs
             )
+            if operation == "project-target" and response.status_code in {409, 412}:
+                project, etag = self.client.get_project(request["project_id"])
+                if project.get("httpTarget") != request["body"]["httpTarget"]:
+                    return Receipt(intent, "rejected", diagnostics=("submission_conflict",))
+                return Receipt(intent, "accepted", private={**project, "etag": etag})
             payload = self.client._json_object(response)
             private = dict(payload)
+            if response.headers.get("ETag"):
+                private["etag"] = response.headers["ETag"]
             if operation == "audit-start":
                 private = dict(payload.get("audit", {}))
             if operation in {"audit-create", "audit-start"}:
@@ -551,6 +579,7 @@ class ContractorAdapter:
         visible_case(case)
         data = self._binding(binding)
         outputs, resources, evidence, gaps = {}, {}, [], []
+        diagnostics = []
         refs = observation.execution["refs"]
         primary = refs[0]
         remote = observation.private.get("remote", {})
@@ -576,7 +605,8 @@ class ContractorAdapter:
             mapping = data["output_mapping"].get(role)
             if mapping is None:
                 if output["required"]:
-                    gaps.append(f"{role}: output_mapping_missing")
+                    gaps.append(role)
+                    diagnostics.append("output_mapping_missing")
                 continue
             try:
                 kind = mapping["kind"]
@@ -624,8 +654,8 @@ class ContractorAdapter:
                 add(role, raw, media_type, provider_ref)
             except (ContractorError, ValueError) as error:
                 if output["required"]:
-                    gaps.append(f"{role}: {getattr(error, 'code', 'output_missing')}")
-        diagnostics = []
+                    gaps.append(role)
+                    diagnostics.append(getattr(error, "code", "output_missing"))
         # Optional supporting evidence has separate availability diagnostics;
         # required evidence belongs in explicit case output roles.
         candidates = []

@@ -22,6 +22,9 @@ def parser() -> argparse.ArgumentParser:
     root.add_argument("--repo", type=Path, help="playground-v2 repository root")
     commands = root.add_subparsers(dest="command", required=True)
 
+    from .experiment_cli import add_commands
+
+    add_commands(commands)
     commands.add_parser("validate", help="validate manifests and cross-references")
 
     list_parser = commands.add_parser("list", help="list catalog entries")
@@ -75,6 +78,10 @@ def _api_arguments(target: argparse.ArgumentParser) -> None:
 def main(argv: list[str] | None = None) -> int:
     arguments = parser().parse_args(argv)
     try:
+        if arguments.command == "experiment":
+            from .experiment_cli import command
+
+            return command(arguments)
         paths = discover_repository(arguments.repo)
         catalog = Catalog(paths)
         if arguments.command == "validate":

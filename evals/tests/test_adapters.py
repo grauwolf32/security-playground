@@ -122,8 +122,8 @@ def recorded_binding():
             "connection": "recorded",
             "capabilities": [],
             "settings": {"fixture": "fixture"},
-            "input_mapping": {},
-            "output_mapping": {},
+            "input_mapping": {"source": "source"},
+            "output_mapping": {"document": "document"},
             "normalizers": [],
         }
     )
@@ -469,9 +469,16 @@ def test_partial_outputs_timeout_and_cancel_never_rewrite_provider_state(state, 
         assert adapter.submit(cancellation, {}).status == "accepted"
         after = adapter.observe(receipt, member_id=MEMBER)
     assert observation.execution["state"] == after.execution["state"] == state
-    assert collection.status == "partial" and collection.gaps == (
-        "missing: output_mapping_missing",
+    portable = result_record(
+        experiment_id="experiment",
+        member_id=MEMBER,
+        plan_sha256=digest(b"plan"),
+        observed_at="2026-01-01T00:00:03Z",
+        observation=observation,
+        collection=collection,
     )
+    assert portable.data["collection"]["gaps"] == ["missing"]
+    assert collection.status == "partial" and collection.gaps == ("missing",)
     assert "document" in collection.outputs
     assert observation.usage["total_tokens"]["completeness"] == (
         "complete" if complete else "partial"
@@ -655,7 +662,7 @@ def test_changed_exact_output_is_an_explicit_gap_and_preserves_execution_state()
         collection = adapter.collect(case, workflow_binding(), observation)
     assert observation.execution["state"] == "succeeded"
     assert collection.status == "unavailable"
-    assert collection.gaps == ("document: pin_mismatch",)
+    assert collection.gaps == ("document",)
 
 
 def test_missing_terminal_timestamp_and_observation_timeout_are_explicit():
@@ -832,3 +839,42 @@ def test_fractional_terminal_timestamp_does_not_look_reversed():
         observation = adapter.observe(receipt, member_id=MEMBER)
     assert observation.execution["state"] == "succeeded"
     assert observation.usage["wall_ms"]["value"] == 200
+
+
+@pytest.mark.parametrize("matching", [True, False])
+def test_target_patch_replay_requires_the_exact_existing_target(matching):
+    from playground_evals.adapters.base import intent_for
+
+    url = "http://member-target.invalid"
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        if request.method == "PATCH":
+            assert request.headers["If-Match"] == '"created"'
+            assert json.loads(request.content) == {"httpTarget": {"url": url}}
+            return httpx.Response(412, json={})
+        assert request.method == "GET" and request.url.path == "/v1/projects/project"
+        return httpx.Response(
+            200,
+            json={
+                "projectId": "project",
+                "httpTarget": {"url": url if matching else "http://different.invalid"},
+            },
+            headers={"ETag": '"updated"'},
+        )
+
+    with ContractorV2Client(
+        "http://contractor.invalid", "", transport=httpx.MockTransport(handle)
+    ) as client:
+        adapter = ContractorAdapter(client, "local")
+        intent = intent_for(
+            "contractor@1",
+            "local",
+            MEMBER,
+            "project-target",
+            {"project_id": "project", "etag": '"created"', "body": {"httpTarget": {"url": url}}},
+        )
+        receipt = adapter.reconcile(intent, {})
+        assert receipt.status == ("accepted" if matching else "rejected")
+        assert len(requests) == 2

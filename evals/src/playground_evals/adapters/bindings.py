@@ -98,9 +98,12 @@ CONTRACTOR_REGISTRATIONS = Registrations(providers={"contractor@1": CONTRACTOR_R
 RECORDED_REGISTRATION = ProviderRegistration(
     obj(
         {
-            "settings": obj({"fixture": ID}, ("fixture",)),
-            "input_mapping": obj({}),
-            "output_mapping": obj({}),
+            "settings": {
+                **obj({"fixture": ID, "fixtures": mapping(ID)}),
+                "oneOf": [{"required": ["fixture"]}, {"required": ["fixtures"]}],
+            },
+            "input_mapping": mapping(ID),
+            "output_mapping": mapping(ID),
         },
         ("settings", "input_mapping", "output_mapping"),
     ),
