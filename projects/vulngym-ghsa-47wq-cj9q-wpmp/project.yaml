@@ -1,0 +1,37 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-47wq-cj9q-wpmp
+name: VulnGym GHSA-47WQ-CJ9Q-WPMP
+description: Human-verified VulnGym trace case for paperclip at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/paperclipai/paperclip
+  revision: 549ef11c14b2b05f89220e80cecc41e78be95439
+  sparse_paths:
+  - server/src/routes/agents.ts
+  - server/src/routes/authz.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-47WQ-CJ9Q-WPMP
+  vulnerability_ids:
+  - GHSA-47WQ-CJ9Q-WPMP
+  upstream_project: paperclip
+  repo_url: https://github.com/paperclipai/paperclip
+  commit_sha: 549ef11c14b2b05f89220e80cecc41e78be95439
+  verified_entries: 3
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 549ef11c14b2b05f89220e80cecc41e78be95439
+  source_path: data/entries.jsonl
+  report_id: GHSA-47WQ-CJ9Q-WPMP
+  entry_ids:
+  - entry-00447
+  - entry-00448
+  - entry-00449
+  license: CC-BY-4.0

@@ -1,0 +1,223 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00362
+  intent: Trace externally influenced data beginning at /src/gateway/server-methods/agent.ts:194 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-methods/agent.ts
+    lines:
+      start: 194
+      end: 194
+    code: '  agent: async ({ params, respond, context, client, isWebchatConnect }) => {'
+  expected_trace:
+  - file: /src/gateway/server-methods/agent.ts
+    lines:
+      start: 194
+      end: 194
+    code: '  agent: async ({ params, respond, context, client, isWebchatConnect }) => {'
+    description: Gateway RPC 处理器的最外层入口，负责接收携带调用方客户端上下文、会话参数及连接类型标识的请求，并统一编排后续处理流程。在权限提升漏洞链路中，所有调用方不论实际持有的权限层级均首先到达此处；由于入口处未对会话重置类操作实施管理员级别的前置授权校验，持有
+      operator.write 权限的调用方可直接流入本应需要 operator.admin 权限才可触达的逻辑分支。
+    roles:
+    - entrypoint
+  - file: /src/gateway/server-methods/agent.ts
+    lines:
+      start: 241
+      end: 241
+    code: '    const senderIsOwner = resolveSenderIsOwnerFromClient(client);'
+    description: 调用 resolveSenderIsOwnerFromClient 从客户端上下文中解析发送方是否为会话所有者，将结果存入 senderIsOwner。此步骤是漏洞链路中最早出现的权限相关信息采集点；然而该标志仅用于后续的所有者敏感操作分流，并不构成对重置指令路径的完整授权拦截，随后的逻辑将继续向下推进而不强制要求管理员角色。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/agent.ts
+    lines:
+      start: 242
+      end: 242
+    code: '    const allowModelOverride = resolveAllowModelOverrideFromClient(client);'
+    description: 随后调用 resolveAllowModelOverrideFromClient 从同一客户端上下文中解析是否允许模型覆盖，结果写入 allowModelOverride。在漏洞链路中，该步骤与
+      senderIsOwner 的采集同属客户端能力枚举阶段，二者均在无管理员权限检验的前提下完成，为后续的低权限调用方打开了继续执行重置路径的通道。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/agent.ts
+    lines:
+      start: 280
+      end: 280
+    code: '    let message = (request.message ?? "").trim();'
+    description: 在调用栈下游，从请求对象中提取消息字符串并去除首尾空白，将规范化结果写入 message。这是重置指令识别的数据准备步骤：原始用户输入在此被整理后将被送入正则匹配逻辑；由于该步骤同样未引入权限校验，任意调用方的消息内容均可在此被无差别处理并流入下游的指令匹配阶段。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/agent.ts
+    lines:
+      start: 379
+      end: 379
+    code: '    const resetCommandMatch = message.match(RESET_COMMAND_RE);'
+    description: 随后对规范化后的消息调用正则匹配方法，以 RESET_COMMAND_RE 检测其是否包含重置指令，匹配结果写入 resetCommandMatch。此步骤是漏洞链路中的触发条件判定点：只要消息格式符合预定模式，低权限调用方同样可使
+      resetCommandMatch 产生有效匹配值，从而推动执行流进入下一个关键条件分支。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/agent.ts
+    lines:
+      start: 380
+      end: 380
+    code: '    if (resetCommandMatch && requestedSessionKey) {'
+    description: 在调用栈中与关键操作节点对应的同一行，resetCommandMatch 匹配成功与 requestedSessionKey 非空两个条件联合成立，触发条件分支体的执行。作为
+      trace 中的路径汇聚点，此处标志着数据流从指令解析阶段正式进入会话重置执行阶段；正是在这一跳变时刻，缺失的管理员权限校验使得越权操作得以延续。
+    roles:
+    - trace
+    - critical_operation
+  - file: /src/gateway/server-methods/agent.ts
+    lines:
+      start: 382
+      end: 382
+    code: '      const resetResult = await runSessionResetFromAgent({'
+    description: 条件分支成立后，立即发起对 runSessionResetFromAgent 的异步调用，将重置请求连同会话键等参数向下传递，结果写入 resetResult。在漏洞链路中，此调用是低权限调用方首次真正触及会话状态变更逻辑的时刻；调用栈在此从指令处理层下沉至会话管理层，越权操作的影响范围随之从消息解析扩展到实际的会话生命周期控制。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/agent.ts
+    lines:
+      start: 89
+      end: 89
+    code: '  const result = await performGatewaySessionReset({'
+    description: 在调用栈最底层，performGatewaySessionReset 被调用，直接执行跨会话的网关级重置操作，结果写入 result。此函数是漏洞链路的最终执行节点：它接收来自上层传递的会话键并执行不可逆的重置动作，而整条调用路径上始终未出现管理员权限的强制校验，使得以
+      operator.write 身份发起的越权重置请求在此得以完全实施。
+    roles:
+    - trace
+  critical_operation:
+    file: /src/gateway/server-methods/agent.ts
+    lines:
+      start: 380
+      end: 380
+    code: '    if (resetCommandMatch && requestedSessionKey) {'
+    description: 漏洞链路的核心判断点：当消息内容匹配到重置指令模式且同时提供了目标会话键时，条件分支成立，随即触发跨会话的重置操作。此处的根本缺陷在于，分支成立的唯一判据是消息格式与会话键的存在性，而非调用方是否持有
+      operator.admin 权限；任何通过了上游宽松校验的 operator.write 调用方均可使该条件成立，从而以低权限身份越权重置任意管理员会话。
+  vulnerability:
+    title: openclaw Gateway Agent RPC Missing Authorization (CWE-862)
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-35660
+    - GHSA-WQ58-2PVG-5H4F
+    source_link: https://github.com/advisories/GHSA-wq58-2pvg-5h4f
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00363
+  intent: Trace externally influenced data beginning at /src/gateway/server-methods/agent.ts:194 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-methods/agent.ts
+    lines:
+      start: 194
+      end: 194
+    code: '  agent: async ({ params, respond, context, client, isWebchatConnect }) => {'
+  expected_trace:
+  - file: /src/gateway/server-methods/agent.ts
+    lines:
+      start: 194
+      end: 194
+    code: '  agent: async ({ params, respond, context, client, isWebchatConnect }) => {'
+    description: agent 是 Gateway 层注册的异步 RPC 入口函数，通过参数列表接收 client（含调用者权限范围）、params（含 sessionKey 等请求字段）和
+      respond 回调。持有 operator.write 凭据的外部调用者即可抵达此函数，无需更高权限。这是漏洞链路的起点——后续的重置命令解析与会话删除操作均从此函数发起，而函数内部对 reset
+      路径缺乏 admin 级别的前置守卫。
+    roles:
+    - entrypoint
+  - file: /src/gateway/server-methods/agent.ts
+    lines:
+      start: 241
+      end: 241
+    code: '    const senderIsOwner = resolveSenderIsOwnerFromClient(client);'
+    description: resolveSenderIsOwnerFromClient 从 client 对象解析当前调用者是否为 owner 角色，并将结果赋给 senderIsOwner。对于
+      write 权限的调用者，该值将被解析为 false。然而在调用栈下游的 reset 分支中，senderIsOwner 始终未被读取或用作守卫条件，使其无法阻止低权限调用者触发会话重置，暴露了权限解析与权限执行之间的断联。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/agent.ts
+    lines:
+      start: 242
+      end: 242
+    code: '    const allowModelOverride = resolveAllowModelOverrideFromClient(client);'
+    description: 随后，resolveAllowModelOverrideFromClient 从 client 对象解析调用者的模型覆盖权限并赋给 allowModelOverride。这一步展示了代码中针对特定操作逐项解析权限的既有模式；然而对比可见，模型覆盖操作拥有对应的权限解析变量，而会话重置操作却没有类似的变量被声明与使用，揭示了
+      reset 路径授权检查的结构性缺失。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/agent.ts
+    lines:
+      start: 280
+      end: 280
+    code: '    let message = (request.message ?? "").trim();'
+    description: request.message 字段经空值兜底与 trim 处理后被赋给 message 变量，这是调用者可完全控制的输入来源。message 的内容将在调用栈下游被 RESET_COMMAND_RE
+      正则匹配，决定是否进入重置分支；此处完成的是将外部可控输入引入后续控制流判断的关键转换，是漏洞触发链路中的数据注入节点。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/agent.ts
+    lines:
+      start: 379
+      end: 379
+    code: '    const resetCommandMatch = message.match(RESET_COMMAND_RE);'
+    description: message.match(RESET_COMMAND_RE) 对已清洗的消息字符串执行正则匹配，检测其是否以 /reset 或 /new 开头，并将匹配结果赋给 resetCommandMatch。当调用者构造符合该正则的消息时，此步骤返回非空匹配对象，满足紧接其后条件语句的第一个子条件，推动控制流向
+      reset 执行分支推进，连通了用户输入与特权操作的触发路径。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/agent.ts
+    lines:
+      start: 380
+      end: 380
+    code: '    if (resetCommandMatch && requestedSessionKey) {'
+    description: 在调用栈内，此条件分支的两个子条件——命令格式匹配与 requestedSessionKey 存在——均由上游步骤填充完毕后，控制流顺势进入 reset 执行块。这一步在链路中充当无授权门槛的跳板：越过此处意味着后续的会话重置将被无条件执行，而进入所需的全部前提均为功能性条件而非权限性条件。
+    roles:
+    - trace
+    - critical_operation
+  - file: /src/gateway/server-methods/agent.ts
+    lines:
+      start: 382
+      end: 382
+    code: '      const resetResult = await runSessionResetFromAgent({'
+    description: runSessionResetFromAgent 以 requestedSessionKey 和 resetReason 为参数被异步调用，这是从 agent 消息处理层流向实际会话重置实现层的跨层节点。至此，调用者的
+      write 权限在整个调用栈中未经任何 admin 级别校验，该调用直接触发针对指定会话键的重置逻辑，是漏洞利用路径中执行特权操作的直接触发点。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/agent.ts
+    lines:
+      start: 89
+      end: 89
+    code: '  const result = await performGatewaySessionReset({'
+    description: performGatewaySessionReset 以 key、reason 和 commandSource 为参数在调用栈最底层被执行，负责实际清除会话历史与上下文状态。该函数自身不包含权限验证逻辑，依赖上层调用者完成校验；然而上游整条
+      agent 路径均未施加 admin 作用域约束，导致此处的特权重置操作以低权限身份被成功完成，漏洞利用链路在此闭合。
+    roles:
+    - trace
+  critical_operation:
+    file: /src/gateway/server-methods/agent.ts
+    lines:
+      start: 380
+      end: 380
+    code: '    if (resetCommandMatch && requestedSessionKey) {'
+    description: 此条件语句仅验证 resetCommandMatch（消息是否匹配重置命令正则）和 requestedSessionKey（请求中是否携带会话键）两个条件，不包含任何权限范围校验。write
+      权限调用者在满足这两个条件后即可进入 reset 执行分支，这正是授权缺口所在：原本应在此处检查调用者是否持有 admin 作用域，但对应的守卫逻辑完全缺失，导致低权限路径直通特权操作。
+  vulnerability:
+    title: openclaw Gateway Agent RPC Missing Authorization (CWE-862)
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-35660
+    - GHSA-WQ58-2PVG-5H4F
+    source_link: https://github.com/advisories/GHSA-wq58-2pvg-5h4f
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 041c47419f5a821fd4adcd46dfc7d85a7eda340e
+    entry_ids:
+    - entry-00362
+    - entry-00363
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-WQ58-2PVG-5H4F
+    source_link: https://github.com/advisories/GHSA-wq58-2pvg-5h4f
+    vuln_ids:
+    - CVE-2026-35660
+    - GHSA-WQ58-2PVG-5H4F
+    vuln_title: openclaw Gateway Agent RPC Missing Authorization (CWE-862)
+  filter: verify == 1

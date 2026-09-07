@@ -1,0 +1,38 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-4rj2-gpmh-qq5x
+name: VulnGym GHSA-4RJ2-GPMH-QQ5X
+description: Human-verified VulnGym trace case for openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: fc40ba8e7eb1345afdb1c8d274219cd702b73354
+  sparse_paths:
+  - extensions/voice-call/src/manager.ts
+  - extensions/voice-call/src/providers/twilio.ts
+  - extensions/voice-call/src/webhook.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-4RJ2-GPMH-QQ5X
+  vulnerability_ids:
+  - CVE-2026-28446
+  - GHSA-4RJ2-GPMH-QQ5X
+  upstream_project: openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: fc40ba8e7eb1345afdb1c8d274219cd702b73354
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: fc40ba8e7eb1345afdb1c8d274219cd702b73354
+  source_path: data/entries.jsonl
+  report_id: GHSA-4RJ2-GPMH-QQ5X
+  entry_ids:
+  - entry-00143
+  - entry-00144
+  license: CC-BY-4.0

@@ -1,0 +1,103 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00145
+  intent: Trace externally influenced data beginning at /extensions/voice-call/src/webhook.ts:226 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /extensions/voice-call/src/webhook.ts
+    lines:
+      start: 226
+      end: 226
+    code: '  private async handleRequest('
+  expected_trace:
+  - file: /extensions/voice-call/src/webhook.ts
+    lines:
+      start: 226
+      end: 226
+    code: '  private async handleRequest('
+    description: WebhookServer 的私有核心方法，异步处理入站 HTTP 请求的完整生命周期：读取请求体、封装上下文、调用 provider 的签名验证，并根据验证结果决定是否将事件分发给业务处理器。在漏洞路径中，此处是外部请求进入系统后首先触及的代码边界，后续验证逻辑能否有效拦截未签名请求，取决于从这里向下延伸的调用链是否得到正确执行。
+    roles:
+    - entrypoint
+    - trace
+  - file: /extensions/voice-call/src/webhook.ts
+    lines:
+      start: 266
+      end: 273
+    code: "    const ctx: WebhookContext = {\n      headers: req.headers as Record<string, string | string[]\
+      \ | undefined>,\n      rawBody: body,\n      url: `http://${req.headers.host}${req.url}`,\n    \
+      \  method: \"POST\",\n      query: Object.fromEntries(url.searchParams),\n      remoteAddress: req.socket.remoteAddress\
+      \ ?? undefined,\n    };"
+    description: 随后，handleRequest 将入站请求的 headers、原始请求体、完整 URL、HTTP 方法、查询参数以及客户端 IP 收集并封装为 WebhookContext
+      对象，作为传给 verifyWebhook 的统一数据载体；在调用栈下游，签名校验能否获取原始字节取决于 rawBody 是否完整，此步骤为后续验证逻辑提供了必要的输入，但本身不执行任何安全判断。
+    roles:
+    - trace
+  - file: /extensions/voice-call/src/webhook.ts
+    lines:
+      start: 276
+      end: 276
+    code: '    const verification = this.provider.verifyWebhook(ctx);'
+    description: 在调用栈下游，此处将封装完成的 ctx 对象作为参数，通过 provider 接口抽象跨越模块边界，把控制权移交给具体的 TelnyxProvider 实现；返回值 verification.ok
+      将决定请求能否继续流转，正是这次跨模块调用的返回结果在公钥缺失且放行标志激活时会被错误地置为 true，从而使后续业务逻辑误以为签名已得到验证。
+    roles:
+    - trace
+  - file: /extensions/voice-call/src/providers/telnyx.ts
+    lines:
+      start: 84
+      end: 93
+    code: "  verifyWebhook(ctx: WebhookContext): WebhookVerificationResult {\n    if (!this.publicKey)\
+      \ {\n      if (this.options.allowUnsignedWebhooks) {\n        console.warn(\"[telnyx] Webhook verification\
+      \ skipped (no public key configured)\");\n        return { ok: true, reason: \"verification skipped\
+      \ (no public key configured)\" };\n      }\n      return {\n        ok: false,\n        reason:\
+      \ \"Missing telnyx.publicKey (configure to verify webhooks)\",\n      };"
+    description: 作为本次调用链的最终执行环节，verifyWebhook 优先检查 this.publicKey 是否存在：若公钥缺失且 allowUnsignedWebhooks 标志为真，则仅输出一条警告日志并以
+      ok:true 结束，签名路径被完全绕过；若标志为假则以 ok:false 拒绝请求；只有在公钥存在时才会进入实际的 Ed25519 签名验证分支。这与 critical_operation
+      处的条件判断直接对应，在 inboundPolicy 为 open 时两个前提同时成立，使得整个签名校验机制失效并形成 Fail Open 的最终结果。
+    roles:
+    - trace
+  - file: /extensions/voice-call/src/providers/telnyx.ts
+    lines:
+      start: 86
+      end: 86
+    code: '      if (this.options.allowUnsignedWebhooks) {'
+    description: 当 publicKey 缺失时，该条件分支决定系统是硬失败还是静默放行：若 allowUnsignedWebhooks 为真则立即返回成功结果，完全省略 Ed25519
+      签名校验步骤；若为假则拒绝请求。在漏洞链路中，这是整个 Fail Open 逻辑的核心判断节点，当 inboundPolicy 设为 open 或 disabled 时运行时会将该标志置真，而此时又恰好未要求配置公钥，两者叠加导致校验被彻底跳过，成为权限绕过的决定性环节。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /extensions/voice-call/src/providers/telnyx.ts
+    lines:
+      start: 86
+      end: 86
+    code: '      if (this.options.allowUnsignedWebhooks) {'
+    description: 当 publicKey 缺失时，该条件分支决定系统是硬失败还是静默放行：若 allowUnsignedWebhooks 为真则立即返回成功结果，完全省略 Ed25519
+      签名校验步骤；若为假则拒绝请求。在漏洞链路中，这是整个 Fail Open 逻辑的核心判断节点，当 inboundPolicy 设为 open 或 disabled 时运行时会将该标志置真，而此时又恰好未要求配置公钥，两者叠加导致校验被彻底跳过，成为权限绕过的决定性环节。
+  vulnerability:
+    title: openclaw @openclaw/voice-call TelnyxProvider.verifyWebhook() 未配置公钥时 Fail Open（CVE-2026-26319）
+    category_l1: 业务逻辑
+    category_l2: BL-ORIGIN-INTEGRITY(来源/签名/完整性校验缺失)
+    ids:
+    - CVE-2026-26319
+    - GHSA-4HG8-92X6-H2F3
+    source_link: https://github.com/advisories/GHSA-4hg8-92x6-h2f3
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: ff11d8793b90c52f8d84dae3fbb99307da51b5c9
+    entry_ids:
+    - entry-00145
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-4HG8-92X6-H2F3
+    source_link: https://github.com/advisories/GHSA-4hg8-92x6-h2f3
+    vuln_ids:
+    - CVE-2026-26319
+    - GHSA-4HG8-92X6-H2F3
+    vuln_title: openclaw @openclaw/voice-call TelnyxProvider.verifyWebhook() 未配置公钥时 Fail Open（CVE-2026-26319）
+  filter: verify == 1

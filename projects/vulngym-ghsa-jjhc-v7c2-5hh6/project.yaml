@@ -1,0 +1,36 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-jjhc-v7c2-5hh6
+name: VulnGym GHSA-JJHC-V7C2-5HH6
+description: Human-verified VulnGym trace case for litellm at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/BerriAI/litellm
+  revision: 24f847b84c947e13b765edaf172f646fd1b06297
+  sparse_paths:
+  - litellm/proxy/auth/handle_jwt.py
+  - litellm/proxy/auth/user_api_key_auth.py
+metadata:
+  language: python
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-JJHC-V7C2-5HH6
+  vulnerability_ids:
+  - CVE-2026-35030
+  - GHSA-JJHC-V7C2-5HH6
+  upstream_project: litellm
+  repo_url: https://github.com/BerriAI/litellm
+  commit_sha: 24f847b84c947e13b765edaf172f646fd1b06297
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 24f847b84c947e13b765edaf172f646fd1b06297
+  source_path: data/entries.jsonl
+  report_id: GHSA-JJHC-V7C2-5HH6
+  entry_ids:
+  - entry-00419
+  license: CC-BY-4.0

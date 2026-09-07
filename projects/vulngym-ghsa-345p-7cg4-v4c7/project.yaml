@@ -1,0 +1,37 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-345p-7cg4-v4c7
+name: VulnGym GHSA-345P-7CG4-V4C7
+description: Human-verified VulnGym trace case for typescript-sdk at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/modelcontextprotocol/typescript-sdk
+  revision: 50d9fa3cd12e807e7963bcb9e1548786d3d5d941
+  sparse_paths:
+  - src/server/webStandardStreamableHttp.ts
+  - src/shared/protocol.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-345P-7CG4-V4C7
+  vulnerability_ids:
+  - CVE-2026-25536
+  - GHSA-345P-7CG4-V4C7
+  upstream_project: typescript-sdk
+  repo_url: https://github.com/modelcontextprotocol/typescript-sdk
+  commit_sha: 50d9fa3cd12e807e7963bcb9e1548786d3d5d941
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 50d9fa3cd12e807e7963bcb9e1548786d3d5d941
+  source_path: data/entries.jsonl
+  report_id: GHSA-345P-7CG4-V4C7
+  entry_ids:
+  - entry-00114
+  - entry-00115
+  license: CC-BY-4.0

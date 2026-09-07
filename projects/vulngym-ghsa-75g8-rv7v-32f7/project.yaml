@@ -1,0 +1,37 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-75g8-rv7v-32f7
+name: VulnGym GHSA-75G8-RV7V-32F7
+description: Human-verified VulnGym trace case for n8n at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/n8n-io/n8n
+  revision: 3f02194f6d17bc2b8c682e38a891413e48cbd0c1
+  sparse_paths:
+  - packages/nodes-base/nodes/Form/Form.node.ts
+  - packages/nodes-base/nodes/Form/utils/utils.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-75G8-RV7V-32F7
+  vulnerability_ids:
+  - CVE-2026-27493
+  - GHSA-75G8-RV7V-32F7
+  upstream_project: n8n
+  repo_url: https://github.com/n8n-io/n8n
+  commit_sha: 3f02194f6d17bc2b8c682e38a891413e48cbd0c1
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 3f02194f6d17bc2b8c682e38a891413e48cbd0c1
+  source_path: data/entries.jsonl
+  report_id: GHSA-75G8-RV7V-32F7
+  entry_ids:
+  - entry-00172
+  - entry-00173
+  license: CC-BY-4.0

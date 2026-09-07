@@ -1,0 +1,34 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-qj22-xqjr-v83v
+name: VulnGym GHSA-QJ22-XQJR-V83V
+description: Human-verified VulnGym trace case for openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: c6dfa26f037977b82e91648bee47d99360d604d4
+  sparse_paths:
+  - src/telegram/bot-handlers.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-QJ22-XQJR-V83V
+  vulnerability_ids:
+  - GHSA-QJ22-XQJR-V83V
+  upstream_project: openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: c6dfa26f037977b82e91648bee47d99360d604d4
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: c6dfa26f037977b82e91648bee47d99360d604d4
+  source_path: data/entries.jsonl
+  report_id: GHSA-QJ22-XQJR-V83V
+  entry_ids:
+  - entry-00212
+  license: CC-BY-4.0

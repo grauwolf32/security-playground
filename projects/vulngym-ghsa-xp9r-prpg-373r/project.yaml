@@ -1,0 +1,41 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-xp9r-prpg-373r
+name: VulnGym GHSA-XP9R-PRPG-373R
+description: Human-verified VulnGym trace case for openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: 4797bbc5b96e2cca5532e43b58915c051746fe37
+  sparse_paths:
+  - src/browser/request-policy.ts
+  - src/browser/routes/basic.ts
+  - src/browser/server-context.reset.ts
+  - src/gateway/method-scopes.ts
+  - src/gateway/server-methods/browser.ts
+  - src/node-host/invoke-browser.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-XP9R-PRPG-373R
+  vulnerability_ids:
+  - CVE-2026-35653
+  - GHSA-XP9R-PRPG-373R
+  upstream_project: openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: 4797bbc5b96e2cca5532e43b58915c051746fe37
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 4797bbc5b96e2cca5532e43b58915c051746fe37
+  source_path: data/entries.jsonl
+  report_id: GHSA-XP9R-PRPG-373R
+  entry_ids:
+  - entry-00383
+  - entry-00384
+  license: CC-BY-4.0

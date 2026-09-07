@@ -1,0 +1,139 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00500
+  intent: Trace externally influenced data beginning at /src/gateway/mcp-http.ts:43 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/mcp-http.ts
+    lines:
+      start: 43
+      end: 43
+    code: const requestContext = resolveMcpRequestContext(req, cfg);
+  expected_trace:
+  - file: /src/gateway/mcp-http.ts
+    lines:
+      start: 43
+      end: 43
+    code: const requestContext = resolveMcpRequestContext(req, cfg);
+    description: resolveMcpRequestContext 在 MCP HTTP 网关入口处将传入请求与配置组装为 McpRequestContext 对象，但返回的上下文不含调用方是否持有
+      owner 身份的标志位。这一缺失使写权限调用者与 owner 调用者在整条工具链中无从区分，是权限绕过漏洞的起始节点。
+    roles:
+    - entrypoint
+  - file: /src/gateway/mcp-http.request.ts
+    lines:
+      start: 91
+      end: 91
+    code: export function resolveMcpRequestContext(
+    description: resolveMcpRequestContext 函数由网关入口调用，负责从 HTTP 请求中提取会话密钥、消息提供者及账号 ID，构造并返回 McpRequestContext。函数未从请求头中读取调用方的
+      owner 标志，是整条调用链中第一个应当提取但实际遗漏该字段的位置，下游所有依赖此上下文的调用从此无法感知调用方权限级别。
+    roles:
+    - trace
+  - file: /src/gateway/mcp-http.ts
+    lines:
+      start: 44
+      end: 44
+    code: const scopedTools = toolCache.resolve({
+    description: 随后，网关入口将 requestContext 中的字段解构后传入 toolCache.resolve()，获取当前会话可用的工具集合。由于 requestContext
+      中不含 owner 标志，传入 resolve 的参数集合同样缺少该字段，工具缓存在构建作用域工具列表时无法携带调用方的 owner 状态，缺失沿调用链向下延续。
+    roles:
+    - trace
+  - file: /src/gateway/mcp-http.runtime.ts
+    lines:
+      start: 43
+      end: 43
+    code: const next = resolveGatewayScopedTools({
+    description: 在调用栈下游，runtime 层调用 resolveGatewayScopedTools，以 cfg、sessionKey、messageProvider、accountId
+      等字段组装网关作用域工具列表。senderIsOwner 同样不在传入的参数集合中，owner 标志的缺失经此节点继续向工具解析层传递，未在此处得到补充或检查。
+    roles:
+    - trace
+  - file: /src/gateway/tool-resolution.ts
+    lines:
+      start: 71
+      end: 71
+    code: const allTools = createOpenClawTools({
+    description: 随后，工具解析层调用 createOpenClawTools，将会话密钥、消息通道、账号 ID 等属性作为初始化参数。senderIsOwner 字段在此参数对象中依然缺席，工具实例化过程自始便不持有调用方的
+      owner 上下文，为后续 message-tool 无法感知调用方权限级别埋下根源。
+    roles:
+    - trace
+  - file: /src/agents/openclaw-tools.ts
+    lines:
+      start: 195
+      end: 195
+    code: ': createMessageTool({'
+    description: 在调用栈下游，createMessageTool 在工具集组装阶段被实例化，接收账号 ID、会话密钥、发送者 ID 等选项，但 senderIsOwner 始终未被列入实例化参数。由此产生的
+      message-tool 实例不携带任何 owner 身份信息，所有经由该实例触发的 action 在执行时均无法区分调用方权限级别。
+    roles:
+    - trace
+  - file: /src/agents/tools/message-tool.ts
+    lines:
+      start: 807
+      end: 807
+    code: const result = await runMessageActionForTool({
+    description: 随后，message-tool 被调用时通过 runMessageActionForTool 将 action 名称、参数及上下文分发到 action 执行层。senderIsOwner
+      未被传入该函数，ChannelMessageActionContext 在此阶段构造时同样不会包含 owner 标志，owner 身份的缺失随调用链延续到 infra 层。
+    roles:
+    - trace
+  - file: /src/infra/outbound/message-action-runner.ts
+    lines:
+      start: 695
+      end: 695
+    code: const handled = await dispatchChannelMessageAction({
+    description: 在调用栈下游，dispatchChannelMessageAction 接收渠道、action 名称、账号 ID 及 requesterSenderId 等字段，构造最终传递给渠道插件的
+      ChannelMessageActionContext。senderIsOwner 依然不在构造参数中，ctx 对象抵达 Matrix 插件时该字段为 undefined，权限信息的缺口在此处已无法弥补。
+    roles:
+    - trace
+  - file: /src/channels/plugins/message-action-dispatch.ts
+    lines:
+      start: 30
+      end: 30
+    code: return await plugin.actions.handleAction(ctx);
+    description: 最终，消息动作分发层将 ctx 对象（senderIsOwner 为 undefined）传入 Matrix 渠道插件的 handleAction，完成从 caller（分发层）到
+      callee（Matrix 插件动作处理器）的最后一跳。handleAction 随即进入 set-profile 分支执行持久化写入，在无任何 owner 身份核验的情况下触发漏洞，与 critical_operation
+      处的缺失检查直接对应。
+    roles:
+    - trace
+  - file: /extensions/matrix/src/actions.ts
+    lines:
+      start: 261
+      end: 261
+    code: if (action === "set-profile") {
+    description: handleAction 在接收到 action 参数后进入 set-profile 分支，直接执行 Matrix 用户资料的持久化写入。分支入口缺少对调用方 owner
+      身份的核验——由于上游传递的 ctx 中 senderIsOwner 始终为 undefined，任何持有写权限的非 owner 调用者均可到达此处并完成原本仅限 owner 的资料修改操作，是漏洞在执行层的触发点。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /extensions/matrix/src/actions.ts
+    lines:
+      start: 261
+      end: 261
+    code: if (action === "set-profile") {
+    description: handleAction 在接收到 action 参数后进入 set-profile 分支，直接执行 Matrix 用户资料的持久化写入。分支入口缺少对调用方 owner
+      身份的核验——由于上游传递的 ctx 中 senderIsOwner 始终为 undefined，任何持有写权限的非 owner 调用者均可到达此处并完成原本仅限 owner 的资料修改操作，是漏洞在执行层的触发点。
+  vulnerability:
+    title: openclaw write-scoped caller authorization bypass in Matrix set-profile action (GHSA-7jp6-r74r-995q)
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - GHSA-7JP6-R74R-995Q
+    source_link: https://github.com/advisories/GHSA-7jp6-r74r-995q
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 1c1fe8a4059102fef6e738d6ec3b096c7eb5ae19
+    entry_ids:
+    - entry-00500
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-7JP6-R74R-995Q
+    source_link: https://github.com/advisories/GHSA-7jp6-r74r-995q
+    vuln_ids:
+    - GHSA-7JP6-R74R-995Q
+    vuln_title: openclaw write-scoped caller authorization bypass in Matrix set-profile action (GHSA-7jp6-r74r-995q)
+  filter: verify == 1

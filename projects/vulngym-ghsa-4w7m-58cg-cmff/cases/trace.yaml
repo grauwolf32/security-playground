@@ -1,0 +1,214 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00292
+  intent: Trace externally influenced data beginning at /src/agents/tools/subagents-tool.ts:349 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/tools/subagents-tool.ts
+    lines:
+      start: 349
+      end: 349
+    code: 'export function createSubagentsTool(opts?: { agentSessionKey?: string }): AnyAgentTool {'
+  expected_trace:
+  - file: /src/agents/tools/subagents-tool.ts
+    lines:
+      start: 349
+      end: 349
+    code: 'export function createSubagentsTool(opts?: { agentSessionKey?: string }): AnyAgentTool {'
+    description: createSubagentsTool 注册 subagents 工具并挂载 execute 回调；因 SUBAGENT_TOOL_DENY_LEAF 未将 subagents
+      列入禁止项，叶节点可合法持有该工具并触发后续鉴权逻辑，是整条漏洞链路的起点。
+    roles:
+    - entrypoint
+  - file: /src/agents/pi-tools.policy.ts
+    lines:
+      start: 67
+      end: 67
+    code: const SUBAGENT_TOOL_DENY_LEAF = ["sessions_list", "sessions_history", "sessions_spawn"];
+    description: SUBAGENT_TOOL_DENY_LEAF 仅列出 sessions_list、sessions_history、sessions_spawn 三项，未包含 subagents；叶节点的工具策略因此不过滤
+      subagents 工具，为下游鉴权逻辑的缺陷留下可利用的策略缺口。
+    roles:
+    - trace
+  - file: /src/agents/pi-tools.policy.ts
+    lines:
+      start: 77
+      end: 77
+    code: 'function resolveSubagentDenyList(depth: number, maxSpawnDepth: number): string[] {'
+    description: resolveSubagentDenyList 在 isLeaf 分支中合并 SUBAGENT_TOOL_DENY_LEAF 构建最终拒绝列表；由于 subagents
+      未在该列表中，叶节点工具策略允许 subagents 通过；随后 filterToolsByPolicy 以此策略向叶节点暴露 subagents 控制面。
+    roles:
+    - trace
+  - file: /src/agents/tools/subagents-tool.ts
+    lines:
+      start: 360
+      end: 360
+    code: '      const requester = resolveRequesterKey({'
+    description: execute 回调接收叶节点工具调用后，首先通过 resolveRequesterKey 解析请求者会话 key；该返回值决定后续枚举和操控哪些 subagent runs，是作用域鉴权的入口点，调用链在此进入存在缺陷的授权判断路径。
+    roles:
+    - trace
+  - file: /src/agents/tools/subagents-tool.ts
+    lines:
+      start: 199
+      end: 199
+    code: '  if (!isSubagentSessionKey(callerSessionKey)) {'
+    description: isSubagentSessionKey 条件分支将调用者分为主会话与 subagent 两条执行路径；叶节点满足条件进入 subagent 分支，随后依据 callerDepth
+      与 maxSpawnDepth 的大小关系判断是否为叶节点，引导进入叶节点专属的作用域解析逻辑。
+    roles:
+    - trace
+  - file: /src/agents/tools/subagents-tool.ts
+    lines:
+      start: 209
+      end: 209
+    code: '  const callerDepth = getSubagentDepthFromSessionStore(callerSessionKey, { cfg: params.cfg
+      });'
+    description: getSubagentDepthFromSessionStore 读取叶节点调用深度；当 callerDepth >= maxSpawnDepth 时判定为叶节点，代码转入叶节点专属分支，读取
+      session store 中的 spawnedBy 字段以确定父会话 key，为后续作用域提升做准备。
+    roles:
+    - trace
+  - file: /src/agents/tools/subagents-tool.ts
+    lines:
+      start: 224
+      end: 224
+    code: '  const callerEntry = resolveSessionEntryForKey({'
+    description: resolveSessionEntryForKey 从 session store 取出叶节点自身的会话条目；所得 callerEntry 将用于提取 spawnedBy
+      字段（即叶节点的父会话 key），该字段是后续 requesterSessionKey 被错误提升的数据来源，是漏洞触发的直接前驱。
+    roles:
+    - trace
+  - file: /src/agents/tools/subagents-tool.ts
+    lines:
+      start: 231
+      end: 231
+    code: '    requesterSessionKey: spawnedBy || callerSessionKey,'
+    description: requesterSessionKey 最终赋值为父会话 key，使叶节点获得父级别的枚举权限；后续 listSubagentRunsForRequester 以此 key
+      列出所有兄弟 subagent，steer/kill 操作在此作用域下绕过所有权校验，漏洞在此处完成权限穿越并危及同级进程。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/agents/tools/subagents-tool.ts
+    lines:
+      start: 231
+      end: 231
+    code: '    requesterSessionKey: spawnedBy || callerSessionKey,'
+    description: requesterSessionKey 被赋值为 spawnedBy || callerSessionKey，使叶节点的请求作用域悄然提升为父会话的 key；后续对 sibling
+      subagent 的枚举与 steer/kill 操作均以此错误 key 作为权限边界，是权限提升的核心触发点。
+  vulnerability:
+    title: openclaw Leaf Subagent Cross-Sibling Steering via Improper Privilege Management - subagents-tool.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - GHSA-4W7M-58CG-CMFF
+    source_link: https://github.com/advisories/GHSA-4w7m-58cg-cmff
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00293
+  intent: Trace externally influenced data beginning at /src/agents/tools/subagents-tool.ts:349 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/tools/subagents-tool.ts
+    lines:
+      start: 349
+      end: 349
+    code: 'export function createSubagentsTool(opts?: { agentSessionKey?: string }): AnyAgentTool {'
+  expected_trace:
+  - file: /src/agents/tools/subagents-tool.ts
+    lines:
+      start: 349
+      end: 349
+    code: 'export function createSubagentsTool(opts?: { agentSessionKey?: string }): AnyAgentTool {'
+    description: createSubagentsTool 构造并返回暴露 subagent 枚举与操控能力的工具对象；在漏洞链路中，该函数对叶节点 subagent 同样可用，未在初始化阶段按调用方是否已达
+      maxSpawnDepth 进行访问收窄，从而使后续的 steer 和 kill 操作对叶节点全面开放。
+    roles:
+    - entrypoint
+  - file: /src/agents/tools/subagents-tool.ts
+    lines:
+      start: 230
+      end: 230
+    code: '  return {'
+    description: resolveRequesterKey 在此处构造并返回调用方上下文对象，其中 requesterSessionKey 字段对叶节点取值为 spawnedBy（父会话 key），而非叶节点自身的
+      callerSessionKey；随后该对象被传入 steer/kill 逻辑，使叶节点以父级作用域枚举兄弟 subagent，是跨兄弟操控的权限提升起点。
+    roles:
+    - trace
+  - file: /src/agents/tools/subagents-tool.ts
+    lines:
+      start: 559
+      end: 559
+    code: '        const resolved = resolveSubagentTarget(runs, target, {'
+    description: resolveSubagentTarget 在 steer 操作的调用栈中层接收 runs 列表与调用方提供的 target 参数，从已提升作用域的父级 runs 集合中定位目标
+      subagent 并返回含 runId 与 childSessionKey 的 resolved 对象；随后流程以该对象为基础推进至权限判断分支，而此时 runs 已包含兄弟节点，缺乏所有权过滤。
+    roles:
+    - trace
+  - file: /src/agents/tools/subagents-tool.ts
+    lines:
+      start: 581
+      end: 581
+    code: '        if ('
+    description: 该条件分支是 steer 路径中唯一的权限拦截点，仅在 requester.callerSessionKey 与 resolved.entry.childSessionKey
+      相等时拒绝请求，防止 subagent 自我指向；由于缺少对调用方是否为目标节点所有者的校验，跨兄弟 steer 请求在此处直接放行，漏洞链路在此通过最后一道屏障。
+    roles:
+    - trace
+  - file: /src/agents/tools/subagents-tool.ts
+    lines:
+      start: 612
+      end: 612
+    code: '        markSubagentRunForSteerRestart(resolved.entry.runId);'
+    description: markSubagentRunForSteerRestart 以 resolved.entry.runId 为参数将目标 subagent 标记为 steer 重启状态，抑制其在被中止前可能产生的
+      announce 输出；在调用栈下游，该调用是越权 steer 通过所有检查点后的第一个对目标状态产生不可逆影响的副作用，标志着跨兄弟劫持进入执行阶段。
+    roles:
+    - trace
+  - file: /src/agents/tools/subagents-tool.ts
+    lines:
+      start: 625
+      end: 625
+    code: '        if (sessionId) {'
+    description: sessionId 非空时，abortEmbeddedPiRun 被调用以强制中断目标兄弟 subagent 当前正在执行的工作，随后 clearSessionQueues
+      清空其会话队列；该步骤在 markSubagentRunForSteerRestart 之后、callGateway 调用之前执行，确保目标执行上下文被清空以接受后续注入的 steer 消息，是漏洞链路中主动破坏目标运行状态的关键节点。
+    roles:
+    - trace
+  - file: /src/agents/tools/subagents-tool.ts
+    lines:
+      start: 653
+      end: 653
+    code: '          const response = await callGateway<{ runId: string }>({'
+    description: callGateway 在 abortEmbeddedPiRun 与 clearSessionQueues 完成后由 steer 处理逻辑发起调用，将 message 与
+      resolved.entry.childSessionKey 作为参数传入网关层，完成从 steer 路径向底层执行通道的跨层流转；此处是兄弟 subagent 会话接收被注入指令的最终落点，在权限校验缺失的前提下实现跨兄弟消息投递。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/agents/tools/subagents-tool.ts
+    lines:
+      start: 653
+      end: 653
+    code: '          const response = await callGateway<{ runId: string }>({'
+    description: callGateway 以异步方式向 resolved.entry.childSessionKey 标识的目标 subagent 会话投递 steer 消息，是漏洞链路的最终触发点；在权限校验缺失的情况下，该调用可向任意兄弟
+      subagent 注入指令，使其以自身持有的会话权限继续执行被植入的工作内容。
+  vulnerability:
+    title: openclaw Leaf Subagent Cross-Sibling Steering via Improper Privilege Management - subagents-tool.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - GHSA-4W7M-58CG-CMFF
+    source_link: https://github.com/advisories/GHSA-4w7m-58cg-cmff
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 3ba64916599b57978c42aafd2857d4e4fdb44d9c
+    entry_ids:
+    - entry-00292
+    - entry-00293
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-4W7M-58CG-CMFF
+    source_link: https://github.com/advisories/GHSA-4w7m-58cg-cmff
+    vuln_ids:
+    - GHSA-4W7M-58CG-CMFF
+    vuln_title: openclaw Leaf Subagent Cross-Sibling Steering via Improper Privilege Management
+  filter: verify == 1

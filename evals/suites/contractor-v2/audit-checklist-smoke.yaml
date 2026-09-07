@@ -1,0 +1,31 @@
+schema_version: playground.suite/v1
+id: audit-checklist-smoke
+adapter: contractor-v2-audit
+profile:
+  name: source-checklist
+  version: "1"
+requires:
+  - inputs.audit_checklist
+  - ground_truth.audit_checklist
+audit:
+  inputs:
+    checklist:
+      from: project.inputs.audit_checklist
+      namespace: eval-inputs
+      media_type: application/yaml
+    source:
+      from: project.source
+      namespace: sources
+      media_type: application/zip
+  scope:
+    objective: Verify the checklist against the supplied source evidence.
+    target: widget-service
+scoring:
+  scorer: audit-coverage@1
+  expected: project.ground_truth.audit_checklist
+  thresholds:
+    item_precision: 1
+    item_recall: 1
+    verdict_accuracy: 1
+    evidence_recall: 1
+    expected_gap_recall: 1

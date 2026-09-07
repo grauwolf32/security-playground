@@ -1,0 +1,148 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00375
+  intent: Trace externally influenced data beginning at /src/gateway/server-http.ts:853 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-http.ts
+    lines:
+      start: 853
+      end: 853
+    code: '  name: "sessions-kill",'
+  expected_trace:
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 853
+      end: 853
+    code: '  name: "sessions-kill",'
+    description: 路由表中名为 sessions-kill 的条目将 POST /sessions/:sessionKey/kill 的入站请求调度至 handleSessionKillHttpRequest，并携带
+      resolvedAuth 上下文向下传递。该节点是漏洞链路的起始面：任何通过 bearer 认证的用户均可触达此路由，路由层本身不做会话归属预检。
+    roles:
+    - entrypoint
+  - file: /src/gateway/session-kill-http.ts
+    lines:
+      start: 68
+      end: 68
+    code: '  const token = getBearerToken(req);'
+    description: getBearerToken 从请求的 Authorization 头中提取 bearer token 字符串，将原始凭据传入后续授权判定流程。这是权限评估链路的第一步：token
+      此后将被传入 canBearerTokenKillSessions，其有效性是后续管理员权限提升的前提。
+    roles:
+    - trace
+  - file: /src/gateway/session-kill-http.ts
+    lines:
+      start: 69
+      end: 69
+    code: '  const ok = await authorizeGatewayBearerRequestOrReply({'
+    description: authorizeGatewayBearerRequestOrReply 对入站 bearer token 执行合法性验证，仅确认 token 本身是否有效，通过则继续，否则提前返回错误。该步骤只做认证而不做授权，任何持有合法
+      token 的用户均可通过，随后流程进入权限判定阶段。
+    roles:
+    - trace
+  - file: /src/gateway/session-kill-http.ts
+    lines:
+      start: 97
+      end: 97
+    code: '  const allowBearerOperatorKill = canBearerTokenKillSessions(token, true);'
+    description: 'canBearerTokenKillSessions 以硬编码参数 true 作为 authOk 调用，其返回值被赋给 allowBearerOperatorKill。此处传入
+      true 意味着只要 token 非空，函数内部的权限构造逻辑必然执行，在调用栈下游无条件产出 allowed: true，为后续跳过所有权校验埋下根因。'
+    roles:
+    - trace
+  - file: /src/gateway/session-kill-http.ts
+    lines:
+      start: 19
+      end: 19
+    code: 'function canBearerTokenKillSessions(token: string | undefined, authOk: boolean): boolean {'
+    description: canBearerTokenKillSessions 函数内部无条件构造包含 ADMIN_SCOPE 和 WRITE_SCOPE 的权限集合 bearerScopes，再调用
+      authorizeOperatorScopesForMethod 对 sessions.delete 或 sessions.abort 进行授权判定。由于 bearerScopes 始终含有
+      ADMIN_SCOPE，该函数对任意已认证 token 均返回 true，实质上将所有 bearer 用户提升为管理员。
+    roles:
+    - trace
+  - file: /src/gateway/method-scopes.ts
+    lines:
+      start: 206
+      end: 206
+    code: '  if (scopes.includes(ADMIN_SCOPE)) {'
+    description: 'authorizeOperatorScopesForMethod 在检查入参 scopes 时，若其中包含 ADMIN_SCOPE 则立即短路返回 allowed: true，不再验证具体方法所需的最小权限。在调用栈上游，canBearerTokenKillSessions
+      传入的 bearerScopes 始终含 ADMIN_SCOPE，因此该短路分支必然命中，授权判定形同虚设。'
+    roles:
+    - trace
+  - file: /src/gateway/session-kill-http.ts
+    lines:
+      start: 99
+      end: 99
+    code: '  if (!requesterSessionKey && !allowLocalAdminKill && !allowBearerOperatorKill) {'
+    description: 此处的三重条件守卫用于在缺少合法身份时拒绝请求并返回 403，但由于 allowBearerOperatorKill 此时已为 true，整个条件表达式求值为 false，守卫被跳过。随后流程继续向下进入权限合并阶段，bearer
+      用户因此规避了应有的拒绝分支。
+    roles:
+    - trace
+  - file: /src/gateway/session-kill-http.ts
+    lines:
+      start: 111
+      end: 111
+    code: '  const allowAdminKill = allowLocalAdminKill || allowBearerOperatorKill;'
+    description: allowAdminKill 由 allowLocalAdminKill 与 allowBearerOperatorKill 逻辑或合并而成，反映最终的管理员级权限判定结果。由于
+      allowBearerOperatorKill 已为 true，此处 allowAdminKill 被置为 true，随后在所有权校验分支中起到决定性作用，使 bearer 用户与本地管理员在权限上等同。
+    roles:
+    - trace
+  - file: /src/gateway/session-kill-http.ts
+    lines:
+      start: 114
+      end: 114
+    code: '  if (!allowAdminKill && requesterSessionKey) {'
+    description: 此条件分支负责将请求导向所有权校验路径：仅当请求者不具备管理员权限且提供了 requesterSessionKey 时才进入该分支执行 killControlledSubagentRun。由于
+      allowAdminKill 为 true，条件为 false，所有权校验分支被完全跳过，执行流直接落入 else 的管理员 kill 路径。
+    roles:
+    - trace
+  - file: /src/gateway/session-kill-http.ts
+    lines:
+      start: 134
+      end: 134
+    code: '  } else {'
+    description: else 分支是所有权校验被跳过后的执行落点，内部随即调用 killSubagentRunAdmin 以管理员身份终止目标会话。到达此处意味着整条权限判定链路已全部绕过，在调用栈下游
+      critical_operation 处将对任意 canonicalKey 执行不受限制的会话终止操作。
+    roles:
+    - trace
+  - file: /src/gateway/session-kill-http.ts
+    lines:
+      start: 135
+      end: 135
+    code: '    const result = await killSubagentRunAdmin({'
+    description: killSubagentRunAdmin 以管理员权限强制终止 canonicalKey 对应的目标会话，是整条链路的漏洞触发点。由于上游 allowBearerOperatorKill
+      被错误置为 true，执行流在未经所有权验证的情况下直接到达此处，导致任意已认证用户可借此终止他人会话。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/session-kill-http.ts
+    lines:
+      start: 135
+      end: 135
+    code: '    const result = await killSubagentRunAdmin({'
+    description: killSubagentRunAdmin 以管理员权限强制终止 canonicalKey 对应的目标会话，是整条链路的漏洞触发点。由于上游 allowBearerOperatorKill
+      被错误置为 true，执行流在未经所有权验证的情况下直接到达此处，导致任意已认证用户可借此终止他人会话。
+  vulnerability:
+    title: openclaw /sessions/:sessionKey/kill 端点越权会话终止 (GHSA-9p93-7j67-5pc2)
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - GHSA-9P93-7J67-5PC2
+    source_link: https://github.com/advisories/GHSA-9p93-7j67-5pc2
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: f29c1206cde7121f3632d6bc3386ab9e92263bde
+    entry_ids:
+    - entry-00375
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-9P93-7J67-5PC2
+    source_link: https://github.com/advisories/GHSA-9p93-7j67-5pc2
+    vuln_ids:
+    - GHSA-9P93-7J67-5PC2
+    vuln_title: openclaw /sessions/:sessionKey/kill 端点越权会话终止 (GHSA-9p93-7j67-5pc2)
+  filter: verify == 1

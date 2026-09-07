@@ -1,0 +1,381 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00438
+  intent: Trace externally influenced data beginning at /server/src/routes/activity.ts:83 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /server/src/routes/activity.ts
+    lines:
+      start: 83
+      end: 83
+    code: '  router.get("/heartbeat-runs/:runId/issues", async (req, res) => {'
+  expected_trace:
+  - file: /server/src/routes/activity.ts
+    lines:
+      start: 83
+      end: 83
+    code: '  router.get("/heartbeat-runs/:runId/issues", async (req, res) => {'
+    description: router.get 注册了路径 /heartbeat-runs/:runId/issues 的异步处理器，作为该端点的入口。全局中间件 actorMiddleware
+      虽已挂载，但始终调用 next() 放行，路由自身未在处理器顶层调用 assertAuthenticated，使得未认证请求得以直接进入后续业务逻辑。
+    roles:
+    - entrypoint
+  - file: /server/src/routes/activity.ts
+    lines:
+      start: 83
+      end: 84
+    code: "  router.get(\"/heartbeat-runs/:runId/issues\", async (req, res) => {\n    const runId = req.params.runId\
+      \ as string;"
+    description: handler 入口首先通过 req.params.runId 提取路径参数 runId 并转型为字符串；此步骤在身份校验调用缺失的情况下直接开始处理请求参数，为后续业务分支的提前返回埋下隐患，是漏洞触发路径的起点。
+    roles:
+    - trace
+  - file: /server/src/routes/activity.ts
+    lines:
+      start: 85
+      end: 89
+    code: "    const run = await heartbeat.getRun(runId);\n    if (!run) {\n      res.json([]);\n    \
+      \  return;\n    }"
+    description: heartbeat.getRun(runId) 随即查询目标运行记录；若返回值为假值，条件分支立即执行 res.json([]) 提前终止，绕过了应在其后的 assertCompanyAccess
+      权限校验，使未经认证的请求以空数组响应结束，构成完整的认证绕过链路。
+    roles:
+    - trace
+  - file: /server/src/routes/activity.ts
+    lines:
+      start: 87
+      end: 87
+    code: '      res.json([]);'
+    description: res.json([]) 在 run 不存在时立即向客户端发送空数组并终止请求处理流程，跳过了本应位于其后的 assertCompanyAccess 权限校验调用。该提前返回路径使未认证请求在未经任何身份核验的情况下获得合法格式的响应，是漏洞链路中的关键泄漏节点。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /server/src/routes/activity.ts
+    lines:
+      start: 87
+      end: 87
+    code: '      res.json([]);'
+    description: res.json([]) 在 run 不存在时立即向客户端发送空数组并终止请求处理流程，跳过了本应位于其后的 assertCompanyAccess 权限校验调用。该提前返回路径使未认证请求在未经任何身份核验的情况下获得合法格式的响应，是漏洞链路中的关键泄漏节点。
+  vulnerability:
+    title: '@paperclipai/server 多个 API 端点缺失身份认证 (GHSA-xfqj-r5qw-8g4j) - activity.ts'
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - GHSA-XFQJ-R5QW-8G4J
+    source_link: https://github.com/advisories/GHSA-xfqj-r5qw-8g4j
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00439
+  intent: Trace externally influenced data beginning at /server/src/routes/access.ts:1638 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /server/src/routes/access.ts
+    lines:
+      start: 1638
+      end: 1641
+    code: "  router.post(\n    \"/cli-auth/challenges\",\n    validate(createCliAuthChallengeSchema),\n\
+      \    async (req, res) => {"
+  expected_trace:
+  - file: /server/src/routes/access.ts
+    lines:
+      start: 1638
+      end: 1641
+    code: "  router.post(\n    \"/cli-auth/challenges\",\n    validate(createCliAuthChallengeSchema),\n\
+      \    async (req, res) => {"
+    description: router.post 在此将 /cli-auth/challenges 路由注册为仅经过结构校验（validate(createCliAuthChallengeSchema)）的
+      POST 端点，handler 前既无 assertAuthenticated 也无 assertCompanyAccess 拦截。这一步是漏洞链路的入口：匿名请求只要通过请求体格式检查便可直接进入路由处理逻辑。
+    roles:
+    - entrypoint
+    - trace
+  - file: /server/src/routes/access.ts
+    lines:
+      start: 1642
+      end: 1642
+    code: '      const created = await boardAuth.createCliAuthChallenge(req.body);'
+    description: boardAuth.createCliAuthChallenge(req.body) 随后被无条件调用：req.body 中的请求参数未经身份核查便直接传入业务层，触发
+      challenge 的创建流程并将结果（含 challengeSecret 和 pendingBoardToken）存入 created。这一步是调用栈从路由层流向业务层的中间节点，也是高权限凭证被实例化并可被后续步骤读取的关键跳转。
+    roles:
+    - trace
+  - file: /server/src/routes/access.ts
+    lines:
+      start: 1648
+      end: 1657
+    code: "      res.status(201).json({\n        id: created.challenge.id,\n        token: created.challengeSecret,\n\
+      \        boardApiToken: created.pendingBoardToken,\n        approvalPath,\n        approvalUrl:\
+      \ baseUrl ? `${baseUrl}${approvalPath}` : null,\n        pollPath: `/cli-auth/challenges/${created.challenge.id}`,\n\
+      \        expiresAt: created.challenge.expiresAt.toISOString(),\n        suggestedPollIntervalMs:\
+      \ 1000,\n      });"
+    description: res.status(201).json 在调用栈下游将 created 对象中的 boardApiToken（即 pendingBoardToken）连同 challenge
+      id、token 等字段一并序列化并返回给请求方。这是漏洞链路的终止步：由 boardAuth.createCliAuthChallenge 生成的 board 级密钥经此响应出口泄露，任何匿名调用者均可从响应体中直接读取到该高权限凭证。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /server/src/routes/access.ts
+    lines:
+      start: 1648
+      end: 1657
+    code: "      res.status(201).json({\n        id: created.challenge.id,\n        token: created.challengeSecret,\n\
+      \        boardApiToken: created.pendingBoardToken,\n        approvalPath,\n        approvalUrl:\
+      \ baseUrl ? `${baseUrl}${approvalPath}` : null,\n        pollPath: `/cli-auth/challenges/${created.challenge.id}`,\n\
+      \        expiresAt: created.challenge.expiresAt.toISOString(),\n        suggestedPollIntervalMs:\
+      \ 1000,\n      });"
+    description: res.status(201).json 构造了包含 boardApiToken 字段（即 created.pendingBoardToken）的 201 响应体，并将其直接发送给请求方。pendingBoardToken
+      是具有 board 级别权限的 API 密钥，随同 challenge 凭证一并暴露在响应中。这一步是漏洞链路的最终环节：凭证经响应体明文返回，使任何抵达此处的匿名请求均可获取高权限令牌。
+  vulnerability:
+    title: '@paperclipai/server 多个 API 端点缺失身份认证 (GHSA-xfqj-r5qw-8g4j) - access.ts'
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - GHSA-XFQJ-R5QW-8G4J
+    source_link: https://github.com/advisories/GHSA-xfqj-r5qw-8g4j
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00440
+  intent: Trace externally influenced data beginning at /server/src/routes/access.ts:1909 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /server/src/routes/access.ts
+    lines:
+      start: 1909
+      end: 1909
+    code: '  router.get("/skills/available", (_req, res) => {'
+  expected_trace:
+  - file: /server/src/routes/access.ts
+    lines:
+      start: 1909
+      end: 1909
+    code: '  router.get("/skills/available", (_req, res) => {'
+    description: 该行在 Express 路由器上注册 GET /skills/available 端点，但未绑定任何认证中间件或访问守卫。由于此注册点是请求进入处理链的起始位置，任何网络可达的匿名调用者均可直接触达后续处理逻辑，构成漏洞链路的入口节点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /server/src/middleware/auth.ts
+    lines:
+      start: 74
+      end: 75
+    code: "      if (runIdHeader) req.actor.runId = runIdHeader;\n      next();"
+    description: 随后，actorMiddleware 作为 caller 在此处完成身份上下文设置：若请求携带 runId 头部则写入 req.actor.runId，随即无条件调用 next()
+      将控制权移交下游 callee（路由处理函数）。该中间件从不验证凭证有效性、也不调用任何认证断言，匿名请求因此得以无阻穿透认证层，为信息泄露创造条件。
+    roles:
+    - trace
+  - file: /server/src/routes/access.ts
+    lines:
+      start: 1909
+      end: 1911
+    code: "  router.get(\"/skills/available\", (_req, res) => {\n    res.json({ skills: listAvailableSkills()\
+      \ });\n  });"
+    description: 在调用栈下游，路由处理函数作为最终 callee 接收来自中间件链的控制权，执行完整的请求-响应周期：注册块内直接调用 listAvailableSkills() 并通过
+      res.json 输出结果，整个闭合代码段不含任何认证守卫。至此，匿名请求已完整穿越中间件放行层（trace[1]），直达数据输出节点，漏洞链路在此处闭合。
+    roles:
+    - trace
+  - file: /server/src/routes/access.ts
+    lines:
+      start: 1910
+      end: 1910
+    code: '    res.json({ skills: listAvailableSkills() });'
+    description: 调用 listAvailableSkills() 并将结果以 JSON 格式直接写入响应，整个处理路径中不存在任何认证断言拦截。此处是危害实际发生的节点：可用技能列表在未经身份验证的情况下完整暴露给请求方，完成信息泄露的最终动作。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /server/src/routes/access.ts
+    lines:
+      start: 1910
+      end: 1910
+    code: '    res.json({ skills: listAvailableSkills() });'
+    description: 调用 listAvailableSkills() 并将结果以 JSON 格式直接写入响应，整个处理路径中不存在任何认证断言拦截。此处是危害实际发生的节点：可用技能列表在未经身份验证的情况下完整暴露给请求方，完成信息泄露的最终动作。
+  vulnerability:
+    title: '@paperclipai/server 多个 API 端点缺失身份认证 (GHSA-xfqj-r5qw-8g4j) - access.ts'
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - GHSA-XFQJ-R5QW-8G4J
+    source_link: https://github.com/advisories/GHSA-xfqj-r5qw-8g4j
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00441
+  intent: Trace externally influenced data beginning at /server/src/routes/access.ts:1913 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /server/src/routes/access.ts
+    lines:
+      start: 1913
+      end: 1913
+    code: '  router.get("/skills/index", (_req, res) => {'
+  expected_trace:
+  - file: /server/src/routes/access.ts
+    lines:
+      start: 1913
+      end: 1913
+    code: '  router.get("/skills/index", (_req, res) => {'
+    description: router.get 将路径 /skills/index 注册为 GET 端点，处理闭包的首个参数命名为 _req，这是源码层约定“该参数不会被用到”的语义信号；注册语句未追加路由级中间件，闭包体内也没有任何凭证校验调用，致使整条处理链从起点就缺少身份门控，是认证缺失漏洞的路由级入口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /server/src/routes/access.ts
+    lines:
+      start: 1914
+      end: 1914
+    code: '    res.json({'
+    description: 随后在调用链末端，前一步零校验进入的请求流在此处被 res.json 消费并转化为完整的 HTTP JSON 响应；从路由注册点到本行的整条执行路径中，既无 assertAuthenticated
+      分支也无 assertCompanyAccess 分支，匿名调用者可完整取得技能路由索引，是漏洞链路的末端汇聚点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /server/src/routes/access.ts
+    lines:
+      start: 1914
+      end: 1914
+    code: '    res.json({'
+    description: res.json 以同步调用将技能路由索引对象序列化并写入 HTTP 响应体：该对象枚举了系统内部多条 /api/skills/* 子路由的映射关系，属于 API 拓扑结构信息。此语句执行前整个处理路径中没有任何身份验证分支，导致
+      JSON 载荷直接流向任意调用方，是敏感数据离开服务端边界的关键触发点。
+  vulnerability:
+    title: '@paperclipai/server 多个 API 端点缺失身份认证 (GHSA-xfqj-r5qw-8g4j) - access.ts'
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - GHSA-XFQJ-R5QW-8G4J
+    source_link: https://github.com/advisories/GHSA-xfqj-r5qw-8g4j
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00442
+  intent: Trace externally influenced data beginning at /server/src/routes/access.ts:1929 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /server/src/routes/access.ts
+    lines:
+      start: 1929
+      end: 1929
+    code: '  router.get("/skills/:skillName", (req, res) => {'
+  expected_trace:
+  - file: /server/src/routes/access.ts
+    lines:
+      start: 1929
+      end: 1929
+    code: '  router.get("/skills/:skillName", (req, res) => {'
+    description: router.get 注册 /skills/:skillName 路由处理器，将携带技能名称的 GET 请求接入处理逻辑。处理器入口缺少 assertAuthenticated
+      等认证调用，导致全局中间件放行的匿名请求可直接到达处理器主体，构成漏洞链路的入口节点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /server/src/routes/access.ts
+    lines:
+      start: 1933
+      end: 1933
+    code: '    res.type("text/markdown").send(markdown);'
+    description: 在调用栈下游，send(markdown) 是路由回调的最终执行步骤：由上一步路由匹配将控制权传入处理器后，处理器完成技能文件读取并调用 res.send 将内容写入响应，完成从匿名请求接入到技能指令外泄的完整链路，是敏感数据实际送达调用方的终点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /server/src/routes/access.ts
+    lines:
+      start: 1933
+      end: 1933
+    code: '    res.type("text/markdown").send(markdown);'
+    description: res.type 指定响应类型为 text/markdown，随后 send(markdown) 将读取到的技能文件内容直接写入 HTTP 响应体，向调用方返回完整的代理指令文本。由于调用栈上游的路由注册处缺少认证守卫，此语句成为匿名请求者获取敏感技能指令文件的直接泄露点。
+  vulnerability:
+    title: '@paperclipai/server 多个 API 端点缺失身份认证 (GHSA-xfqj-r5qw-8g4j) - access.ts'
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - GHSA-XFQJ-R5QW-8G4J
+    source_link: https://github.com/advisories/GHSA-xfqj-r5qw-8g4j
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00443
+  intent: Trace externally influenced data beginning at /server/src/routes/health.ts:26 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /server/src/routes/health.ts
+    lines:
+      start: 26
+      end: 26
+    code: '  router.get("/", async (_req, res) => {'
+  expected_trace:
+  - file: /server/src/routes/health.ts
+    lines:
+      start: 26
+      end: 26
+    code: '  router.get("/", async (_req, res) => {'
+    description: router.get 在 health.ts 中为 GET /api/health 路径注册异步处理函数；处理函数形参以下划线命名（_req），表明请求对象在整个处理流程中未被用于任何身份校验。这一注册点是漏洞链路的起点：任何匿名
+      HTTP 请求均可直接进入此处理函数，无需经过认证守卫即可触发后续的配置信息读取与响应构造。
+    roles:
+    - entrypoint
+    - trace
+  - file: /server/src/routes/health.ts
+    lines:
+      start: 32
+      end: 41
+    code: "    try {\n      await db.execute(sql`SELECT 1`);\n    } catch {\n      res.status(503).json({\n\
+      \        status: \"unhealthy\",\n        version: serverVersion,\n        error: \"database_unreachable\"\
+      ,\n      });\n      return;\n    }"
+    description: 此 try/catch 块从 handler 主体流向 db.execute，向数据库发送探活查询以检测连通性。随后，若数据库不可达则经 catch 分支以 503 提前终止响应，若数据库正常则
+      try 块正常结束、控制流继续向下传递。在漏洞链路中，这一段是入口与敏感响应之间唯一的中间检查点，但其判断依据仅为数据库可用性，而非请求方的身份凭证，因此不构成任何认证屏障。
+    roles:
+    - trace
+  - file: /server/src/routes/health.ts
+    lines:
+      start: 88
+      end: 97
+    code: "    res.json({\n      status: \"ok\",\n      version: serverVersion,\n      deploymentMode:\
+      \ opts.deploymentMode,\n      deploymentExposure: opts.deploymentExposure,\n      authReady: opts.authReady,\n\
+      \      bootstrapStatus,\n      bootstrapInviteActive,\n      features: {\n        companyDeletionEnabled:\
+      \ opts.companyDeletionEnabled,"
+    description: 在调用栈下游，handler 在通过数据库探活检查后将控制流交至此 res.json 调用，构造并发送包含 deploymentMode、deploymentExposure、authReady、bootstrapStatus
+      等字段的完整 JSON 响应。这是 trace 链路的终点，也是信息泄露最终落地的位置：所有敏感配置字段在此处被序列化并直接返回给调用方，由于前序步骤全程未验证身份，匿名请求者同样会在此收到完整响应内容。
+    roles:
+    - trace
+  - file: /server/src/routes/health.ts
+    lines:
+      start: 88
+      end: 88
+    code: '    res.json({'
+    description: res.json 在处理函数末端将完整的部署配置对象序列化并写入 HTTP 响应体。响应内容涵盖 deploymentMode、deploymentExposure、authReady、bootstrapStatus、serverVersion
+      及 features 等字段，这些信息可揭示服务的认证状态与基础设施布局。在漏洞链路中，这是信息泄露实际发生的位置：由于入口处未执行认证守卫，匿名调用者在抵达此处时已无任何阻拦，得以获取完整的服务端敏感配置。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /server/src/routes/health.ts
+    lines:
+      start: 88
+      end: 88
+    code: '    res.json({'
+    description: res.json 在处理函数末端将完整的部署配置对象序列化并写入 HTTP 响应体。响应内容涵盖 deploymentMode、deploymentExposure、authReady、bootstrapStatus、serverVersion
+      及 features 等字段，这些信息可揭示服务的认证状态与基础设施布局。在漏洞链路中，这是信息泄露实际发生的位置：由于入口处未执行认证守卫，匿名调用者在抵达此处时已无任何阻拦，得以获取完整的服务端敏感配置。
+  vulnerability:
+    title: '@paperclipai/server 多个 API 端点缺失身份认证 (GHSA-xfqj-r5qw-8g4j) - health.ts'
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - GHSA-XFQJ-R5QW-8G4J
+    source_link: https://github.com/advisories/GHSA-xfqj-r5qw-8g4j
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 50cd76d8a3f2fc06d1a5af63840abd3d7a1bcd02
+    entry_ids:
+    - entry-00438
+    - entry-00439
+    - entry-00440
+    - entry-00441
+    - entry-00442
+    - entry-00443
+    num_entries: 6
+    origin: GitHub Advisory Database (reviewed)
+    project: paperclip
+    repo_url: https://github.com/paperclipai/paperclip
+    report_id: GHSA-XFQJ-R5QW-8G4J
+    source_link: https://github.com/advisories/GHSA-xfqj-r5qw-8g4j
+    vuln_ids:
+    - GHSA-XFQJ-R5QW-8G4J
+    vuln_title: '@paperclipai/server 多个 API 端点缺失身份认证 (GHSA-xfqj-r5qw-8g4j)'
+  filter: verify == 1

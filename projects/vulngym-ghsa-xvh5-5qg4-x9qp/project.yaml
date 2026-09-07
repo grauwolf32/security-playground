@@ -1,0 +1,38 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-xvh5-5qg4-x9qp
+name: VulnGym GHSA-XVH5-5QG4-X9QP
+description: Human-verified VulnGym trace case for n8n at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/n8n-io/n8n
+  revision: 4c6b0180bd62b4ec79ae752975398a377b59c204
+  sparse_paths:
+  - packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+  - packages/nodes-base/nodes/Code/Code.node.ts
+  - packages/nodes-base/nodes/Code/JsTaskRunnerSandbox.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-XVH5-5QG4-X9QP
+  vulnerability_ids:
+  - CVE-2026-27496
+  - GHSA-XVH5-5QG4-X9QP
+  upstream_project: n8n
+  repo_url: https://github.com/n8n-io/n8n
+  commit_sha: 4c6b0180bd62b4ec79ae752975398a377b59c204
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 4c6b0180bd62b4ec79ae752975398a377b59c204
+  source_path: data/entries.jsonl
+  report_id: GHSA-XVH5-5QG4-X9QP
+  entry_ids:
+  - entry-00351
+  - entry-00352
+  license: CC-BY-4.0

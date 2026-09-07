@@ -1,0 +1,123 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00410
+  intent: Trace externally influenced data beginning at /src/agents/pi-tools.ts:379 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/pi-tools.ts
+    lines:
+      start: 379
+      end: 386
+    code: "    if (tool.name === readTool.name) {\n      if (sandboxRoot) {\n        const sandboxed =\
+      \ createSandboxedReadTool({\n          root: sandboxRoot,\n          bridge: sandboxFsBridge!,\n\
+      \          modelContextWindowTokens: options?.modelContextWindowTokens,\n          imageSanitization,\n\
+      \        });"
+  expected_trace:
+  - file: /src/agents/pi-tools.ts
+    lines:
+      start: 379
+      end: 386
+    code: "    if (tool.name === readTool.name) {\n      if (sandboxRoot) {\n        const sandboxed =\
+      \ createSandboxedReadTool({\n          root: sandboxRoot,\n          bridge: sandboxFsBridge!,\n\
+      \          modelContextWindowTokens: options?.modelContextWindowTokens,\n          imageSanitization,\n\
+      \        });"
+    description: pi-tools.ts 匹配到 readTool 并检测到 sandboxRoot 后，调用 createSandboxedReadTool 将 sandboxFsBridge
+      和沙箱根路径传入，把所有沙箱内文件读取请求路由至桥接层。此处是漏洞链路的入口节点，后续路径校验与文件读取两步分离的不安全结构由此向下游传递。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/agents/pi-tools.read.ts
+    lines:
+      start: 670
+      end: 671
+    code: "    readFile: (absolutePath: string) =>\n      params.bridge.readFile({ filePath: absolutePath,\
+      \ cwd: params.root }),"
+    description: 随后进入 pi-tools.read.ts，readFile 闭包接收上层传入的 absolutePath，将其与沙箱根路径 params.root 打包后转发至 params.bridge.readFile。这是从工具层
+      caller 流向 RemoteShellSandboxFsBridge callee 的中间传递节点，absolutePath 以 filePath 形式进入桥接层，触发后续的路径解析与文件读取序列。
+    roles:
+    - trace
+  - file: /src/agents/sandbox/remote-fs-bridge.ts
+    lines:
+      start: 58
+      end: 67
+    code: "    filePath: string;\n    cwd?: string;\n    signal?: AbortSignal;\n  }): Promise<Buffer>\
+      \ {\n    const target = this.resolveTarget(params);\n    const canonical = await this.resolveCanonicalPath({\n\
+      \      containerPath: target.containerPath,\n      action: \"read files\",\n      signal: params.signal,\n\
+      \    });"
+    description: RemoteShellSandboxFsBridge.readFile 是由 pi-tools.read.ts 调用的 callee，接收传入的 filePath 与 cwd
+      后，先通过 resolveTarget 合成容器内绝对路径，随即调用 resolveCanonicalPath 启动路径校验子流程。这一步是竞态链路中校验阶段的起点：canonical 以字符串形式返回，不绑定文件描述符，为后续竞态窗口埋下隐患。
+    roles:
+    - trace
+  - file: /src/agents/sandbox/remote-fs-bridge.ts
+    lines:
+      start: 391
+      end: 400
+    code: "      args: [params.containerPath, params.allowFinalSymlinkForUnlink ? \"1\" : \"0\"],\n  \
+      \    signal: params.signal,\n    });\n    const canonical = normalizeContainerPath(result.stdout.toString(\"\
+      utf8\").trim());\n    if (!this.resolveMountByContainerPath(this.getMounts(), canonical)) {\n  \
+      \    throw new Error(\n        `Sandbox path escapes allowed mounts; cannot ${params.action}: ${params.containerPath}`,\n\
+      \      );\n    }\n    return canonical;"
+    description: 进入 resolveCanonicalPath 内部：normalizeContainerPath 规整远程路径解析输出，随后 resolveMountByContainerPath
+      核验 canonical 是否落在允许挂载点范围内，越界则抛出错误并中断流程。校验通过后 canonical 字符串返回调用方，此时路径仅以字符串快照存在，未被原子持有，竞态窗口正式开启，外部可趁此替换路径组件。
+    roles:
+    - trace
+  - file: /src/agents/sandbox/remote-fs-bridge.ts
+    lines:
+      start: 68
+      end: 72
+    code: "    await this.assertNoHardlinkedFile({\n      containerPath: canonical,\n      action: \"\
+      read files\",\n      signal: params.signal,\n    });"
+    description: resolveCanonicalPath 返回后，控制流回到 readFile，随即调用 assertNoHardlinkedFile 对 canonical 执行硬链接检测，防止路径指向沙箱外的硬链接文件。此检测同样仅操作字符串形式的
+      canonical，不持有文件描述符；检测通过至后续 cat 执行之间的窗口期内，路径仍可被并发替换为符号链接，竞态漏洞在此步后依然敞开。
+    roles:
+    - trace
+  - file: /src/agents/sandbox/remote-fs-bridge.ts
+    lines:
+      start: 73
+      end: 77
+    code: "    const result = await this.runRemoteScript({\n      script: 'set -eu\\ncat -- \"$1\"',\n\
+      \      args: [canonical],\n      signal: params.signal,\n    });"
+    description: 在调用栈末端，readFile 通过 runRemoteScript 将 canonical 字符串传入 shell 脚本并执行 cat 读取文件。这是调用链的终点，也是竞态漏洞的触发点：若上游
+      assertNoHardlinkedFile 通过后路径已被并发替换为指向沙箱边界之外的符号链接，cat 将跟随该链接读取宿主机上的任意文件，沙箱逃逸在此处完成。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/agents/sandbox/remote-fs-bridge.ts
+    lines:
+      start: 73
+      end: 77
+    code: "    const result = await this.runRemoteScript({\n      script: 'set -eu\\ncat -- \"$1\"',\n\
+      \      args: [canonical],\n      signal: params.signal,\n    });"
+    description: runRemoteScript 以 canonical 字符串为参数向容器派发 shell 脚本，执行 cat 读取文件内容。这是漏洞链路中「使用」阶段的关键节点：canonical
+      此时仅凭字符串传入 cat，不持有任何文件描述符绑定；若路径在上游校验后已被替换为指向沙箱外的符号链接，cat 将穿透边界读取宿主机文件，完成沙箱逃逸。
+  vulnerability:
+    title: openclaw 远程文件系统桥接 readFile TOCTOU 竞态条件沙箱逃逸
+    category_l1: 沙箱逃逸
+    category_l2: 文件系统竞态条件
+    ids:
+    - CVE-2026-41296
+    - GHSA-9P3R-HH9G-5CMG
+    source_link: https://github.com/advisories/GHSA-9p3r-hh9g-5cmg
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 7ae1bb0c7799fd0cbd2d4de7b0f5b8039837ab8d
+    entry_ids:
+    - entry-00410
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-9P3R-HH9G-5CMG
+    source_link: https://github.com/advisories/GHSA-9p3r-hh9g-5cmg
+    vuln_ids:
+    - CVE-2026-41296
+    - GHSA-9P3R-HH9G-5CMG
+    vuln_title: openclaw 远程文件系统桥接 readFile TOCTOU 竞态条件沙箱逃逸
+  filter: verify == 1

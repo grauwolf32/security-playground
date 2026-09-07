@@ -1,0 +1,265 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00450
+  intent: Trace externally influenced data beginning at /src/gateway/server/ws-connection/message-handler.ts:344
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 344
+      end: 344
+    code: '        const connectParams = frame.params as ConnectParams;'
+  expected_trace:
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 344
+      end: 344
+    code: '        const connectParams = frame.params as ConnectParams;'
+    description: connectParams 将 frame.params 强制转型为 ConnectParams 类型，提取 WebSocket 握手帧中客户端上报的原始负载。该操作不附带任何服务端绑定校验，使
+      client.id、client.mode、client.displayName、client.version 四个字段以客户端自声明值进入后续处理管线，构成身份伪造链路的源头。
+    roles:
+    - entrypoint
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 344
+      end: 351
+    code: "        const connectParams = frame.params as ConnectParams;\n        const clientLabel = connectParams.client.displayName\
+      \ ?? connectParams.client.id;\n        const clientMeta = {\n          client: connectParams.client.id,\n\
+      \          clientDisplayName: connectParams.client.displayName,\n          mode: connectParams.client.mode,\n\
+      \          version: connectParams.client.version,\n        };"
+    description: trace 起点：message-handler.ts 的 connect 处理器将 connectParams.client 中的 id、displayName、mode、version
+      原样展开至 clientMeta，clientLabel 亦由 displayName 或 id 衍生，全部字段均直接取自客户端 connect 帧负载，未执行任何格式校验或授权绑定。这一段完成了入口帧到结构化元数据的映射，使伪造的身份值得以进入后续握手状态构造流程。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 1051
+      end: 1060
+    code: "          connect: connectParams,\n          connId,\n          presenceKey,\n          clientIp:\
+      \ reportedClientIp,\n          canvasHostUrl,\n          canvasCapability,\n          canvasCapabilityExpiresAtMs,\n\
+      \        };\n        setSocketMaxPayload(socket, MAX_PAYLOAD_BYTES);\n        setClient(nextClient);"
+    description: 紧接上一步，握手确认阶段将 connectParams（含未经验证的客户端身份字段）以 connect 属性嵌入 GatewayWsClient 结构体，随后 setClient(nextClient)
+      把该对象持久化到当前 WebSocket 连接状态。这一段从结构体字段赋值到 setClient 调用，完成了自声明元数据从握手临时变量到连接级 client 对象的固化，使其在连接生命周期内对所有后续请求保持可见。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 1188
+      end: 1195
+    code: "        await handleGatewayRequest({\n          req,\n          respond,\n          client,\n\
+      \          isWebchatConnect,\n          extraHandlers,\n          context: buildRequestContext(),\n\
+      \        });"
+    description: 随后，消息循环调用 handleGatewayRequest 并将持久化的 client 对象作为参数传入下游业务处理器。这一段跨越 ws-connection 层与 server-methods
+      层的边界，client.connect.client 中的自声明字段随 client 参数从 WebSocket 处理器流向 chat.send 等方法，为 isAcpBridgeClient
+      在 caller-callee 边界读取该元数据做出错误判断提供了传递路径。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 292
+      end: 299
+    code: "function isAcpBridgeClient(client: GatewayRequestHandlerOptions[\"client\"]): boolean {\n \
+      \ const info = client?.connect?.client;\n  return (\n    info?.id === GATEWAY_CLIENT_NAMES.CLI &&\n\
+      \    info?.mode === GATEWAY_CLIENT_MODES.CLI &&\n    info?.displayName === \"ACP\" &&\n    info?.version\
+      \ === \"acp\"\n  );"
+    description: isAcpBridgeClient 函数接收 handleGatewayRequest 传递的 client 参数，从 client.connect.client 读取
+      info.id、info.mode、info.displayName、info.version 并逐一与固定字面量比对，以布尔值返回身份判断结果。这一段从函数入口到 return 表达式，完全依赖握手阶段写入的自声明字段，未引用任何服务端授权状态，使其返回值可被伪造的元数据直接操控，进而决定上层守卫的通过与否。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 1268
+      end: 1277
+    code: "    if ((p.systemInputProvenance || p.systemProvenanceReceipt) && !isAcpBridgeClient(client))\
+      \ {\n      respond(\n        false,\n        undefined,\n        errorShape(\n          ErrorCodes.INVALID_REQUEST,\n\
+      \          \"system provenance fields are reserved for the ACP bridge\",\n        ),\n      );\n\
+      \      return;"
+    description: 此后，chat.send 处理器在此段对 ACP 独占溯源字段执行访问控制：当 isAcpBridgeClient(client) 返回 false 时，respond
+      以 INVALID_REQUEST 拒绝并提前返回。由于前一步 isAcpBridgeClient 的判断依赖自声明元数据，伪造了合适身份标签的调用方令该函数返回 true，整个拒绝分支被跳过，溯源字段得以继续向下流转，守卫失效在此处完整呈现。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 1294
+      end: 1295
+    code: "    const systemInputProvenance = normalizeInputProvenance(p.systemInputProvenance);\n    const\
+      \ systemProvenanceReceipt = systemReceiptResult.receipt;"
+    description: 守卫被绕过后，normalizeInputProvenance 对 p.systemInputProvenance 进行规范化并赋值给 systemInputProvenance，systemProvenanceReceipt
+      从 systemReceiptResult 中提取，两个变量此后将被纳入消息上下文并传递给下游分发与 AI agent 流程。这一步是整条链路的终点：未经授权注入的溯源字段在此以合法路径进入业务处理，形成越权来源标注或会话转录污染的实际效果。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 1268
+      end: 1268
+    code: '    if ((p.systemInputProvenance || p.systemProvenanceReceipt) && !isAcpBridgeClient(client))
+      {'
+    description: chat.send 方法中的访问控制条件以 isAcpBridgeClient(client) 作为唯一门控逻辑，判断请求方是否有权使用 ACP 独占溯源字段，并在结果为否时通过
+      respond 返回 INVALID_REQUEST。该守卫是整条链路的核心失效点：isAcpBridgeClient 仅比对握手阶段写入的自声明元数据，任何能够在连接帧中伪造四元组身份标签的调用方均可绕过此检查，直接注入保留溯源字段。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 1268
+      end: 1268
+    code: '    if ((p.systemInputProvenance || p.systemProvenanceReceipt) && !isAcpBridgeClient(client))
+      {'
+    description: chat.send 方法中的访问控制条件以 isAcpBridgeClient(client) 作为唯一门控逻辑，判断请求方是否有权使用 ACP 独占溯源字段，并在结果为否时通过
+      respond 返回 INVALID_REQUEST。该守卫是整条链路的核心失效点：isAcpBridgeClient 仅比对握手阶段写入的自声明元数据，任何能够在连接帧中伪造四元组身份标签的调用方均可绕过此检查，直接注入保留溯源字段。
+  vulnerability:
+    title: openclaw ACP 身份伪造导致认证绕过 (CVE-2026-41299)
+    category_l1: 业务逻辑
+    category_l2: BL-AUTH-BYPASS(身份认证绕过)
+    ids:
+    - CVE-2026-41299
+    - GHSA-6XG4-82HV-CP6F
+    source_link: https://github.com/advisories/GHSA-6xg4-82hv-cp6f
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00451
+  intent: Trace externally influenced data beginning at /src/gateway/server/ws-connection/message-handler.ts:344
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 344
+      end: 344
+    code: '        const connectParams = frame.params as ConnectParams;'
+  expected_trace:
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 344
+      end: 344
+    code: '        const connectParams = frame.params as ConnectParams;'
+    description: connectParams 在此处直接从 WebSocket connect 帧的 frame.params 中提取，将客户端负载强制转型为 ConnectParams
+      结构。这是整条漏洞链路的起点：客户端可随意填写 id、mode、displayName、version 四个字段，服务端不在此阶段进行任何权限绑定或授权状态校验，导致后续依赖这些字段作为安全决策依据的守卫可被绕过。
+    roles:
+    - entrypoint
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 344
+      end: 351
+    code: "        const connectParams = frame.params as ConnectParams;\n        const clientLabel = connectParams.client.displayName\
+      \ ?? connectParams.client.id;\n        const clientMeta = {\n          client: connectParams.client.id,\n\
+      \          clientDisplayName: connectParams.client.displayName,\n          mode: connectParams.client.mode,\n\
+      \          version: connectParams.client.version,\n        };"
+    description: connect 帧处理器从 frame.params 中提取 connectParams 后，随即将 connectParams.client 的 id、displayName、mode、version
+      四个字段填入 clientMeta 对象。这是漏洞链路的第一环：四个字段完全由客户端请求帧自由指定，握手阶段无服务端权威绑定；clientMeta 将随 connectParams 一并向下游传递，最终成为
+      isAcpBridgeClient 判断的数据来源。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 1049
+      end: 1058
+    code: "        const nextClient: GatewayWsClient = {\n          socket,\n          connect: connectParams,\n\
+      \          connId,\n          presenceKey,\n          clientIp: reportedClientIp,\n          canvasHostUrl,\n\
+      \          canvasCapability,\n          canvasCapabilityExpiresAtMs,\n        };"
+    description: 随后，在连接建立流程的持久化阶段，nextClient 对象将 connectParams 整体存入 connect 字段并通过 setClient 写入连接状态。从 caller
+      到 callee 的这一段传递意味着：connectParams 中所有未经服务端校验的客户端自声明字段，以 GatewayWsClient.connect 的形式被持久化保存，后续每一个引用
+      client.connect.client 的访问控制函数均将直接读取这批可伪造数据。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 1188
+      end: 1195
+    code: "        await handleGatewayRequest({\n          req,\n          respond,\n          client,\n\
+      \          isWebchatConnect,\n          extraHandlers,\n          context: buildRequestContext(),\n\
+      \        });"
+    description: 在调用栈下游，handleGatewayRequest 以包含 connect 字段的 client 对象为参数被调用，完成从 WebSocket 连接层向业务处理层的跨越。此处
+      caller 是连接帧处理器，callee 是网关请求路由器；client.connect 携带的全部自声明元数据由此进入业务方法处理链，为 chat.send 等服务端方法后续使用 isAcpBridgeClient
+      做身份判断提供了可控输入。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 292
+      end: 299
+    code: "function isAcpBridgeClient(client: GatewayRequestHandlerOptions[\"client\"]): boolean {\n \
+      \ const info = client?.connect?.client;\n  return (\n    info?.id === GATEWAY_CLIENT_NAMES.CLI &&\n\
+      \    info?.mode === GATEWAY_CLIENT_MODES.CLI &&\n    info?.displayName === \"ACP\" &&\n    info?.version\
+      \ === \"acp\"\n  );"
+    description: isAcpBridgeClient 函数从调用链上游接收 client 参数，读取 client.connect.client 路径下的 id、mode、displayName、version
+      四元组，将其与 ACP bridge 预期常量逐一比对后返回布尔结果。函数设计上未访问任何服务端授权状态，仅依赖调用方连接握手时自填的字段，因此其返回值可被任意伪造了这四个字段的已认证客户端完全操控。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 1268
+      end: 1277
+    code: "    if ((p.systemInputProvenance || p.systemProvenanceReceipt) && !isAcpBridgeClient(client))\
+      \ {\n      respond(\n        false,\n        undefined,\n        errorShape(\n          ErrorCodes.INVALID_REQUEST,\n\
+      \          \"system provenance fields are reserved for the ACP bridge\",\n        ),\n      );\n\
+      \      return;"
+    description: chat.send 方法的守卫逻辑在收到含 systemInputProvenance 或 systemProvenanceReceipt 的请求时，将 client 传入
+      isAcpBridgeClient 进行身份核验；若函数返回 false，则以 INVALID_REQUEST 错误拒绝并提前返回。从调用链角度看，此处是链路汇聚点：自 trace[0] 起源的自声明元数据经
+      client.connect 字段传抵此处，守卫的成败完全取决于这批可控数据的内容。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 1294
+      end: 1295
+    code: "    const systemInputProvenance = normalizeInputProvenance(p.systemInputProvenance);\n    const\
+      \ systemProvenanceReceipt = systemReceiptResult.receipt;"
+    description: 守卫通过后，normalizeInputProvenance 对 systemInputProvenance 执行标准化处理，并从 systemReceiptResult
+      中读取 systemProvenanceReceipt；两个溯源字段随即进入后续会话转录与 AI agent 传递流程。这是调用链的终端节点：一旦 isAcpBridgeClient 被伪造成功，未经授权的溯源数据将在此处以合法身份写入，完成整个伪造身份绕过流程的最终一步。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 1268
+      end: 1268
+    code: '    if ((p.systemInputProvenance || p.systemProvenanceReceipt) && !isAcpBridgeClient(client))
+      {'
+    description: chat.send 在此处对 systemInputProvenance 和 systemProvenanceReceipt 字段执行访问控制守卫，通过调用 isAcpBridgeClient(client)
+      判断调用方身份。该守卫是整条漏洞链路的关键失守节点：isAcpBridgeClient 仅依据客户端握手时自声明的元数据四元组做出判断，而非校验服务端授权 scope，因此任何持有合法连接的
+      operator 均可伪造元数据以通过此处检查，进而向受保护字段注入任意溯源信息。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 1268
+      end: 1268
+    code: '    if ((p.systemInputProvenance || p.systemProvenanceReceipt) && !isAcpBridgeClient(client))
+      {'
+    description: chat.send 在此处对 systemInputProvenance 和 systemProvenanceReceipt 字段执行访问控制守卫，通过调用 isAcpBridgeClient(client)
+      判断调用方身份。该守卫是整条漏洞链路的关键失守节点：isAcpBridgeClient 仅依据客户端握手时自声明的元数据四元组做出判断，而非校验服务端授权 scope，因此任何持有合法连接的
+      operator 均可伪造元数据以通过此处检查，进而向受保护字段注入任意溯源信息。
+  vulnerability:
+    title: openclaw ACP 身份伪造导致认证绕过 (CVE-2026-41299)
+    category_l1: 业务逻辑
+    category_l2: BL-AUTH-BYPASS(身份认证绕过)
+    ids:
+    - CVE-2026-41299
+    - GHSA-6XG4-82HV-CP6F
+    source_link: https://github.com/advisories/GHSA-6xg4-82hv-cp6f
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 83da3cfe31f016841e1deedda1a604696f4c488d
+    entry_ids:
+    - entry-00450
+    - entry-00451
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-6XG4-82HV-CP6F
+    source_link: https://github.com/advisories/GHSA-6xg4-82hv-cp6f
+    vuln_ids:
+    - CVE-2026-41299
+    - GHSA-6XG4-82HV-CP6F
+    vuln_title: openclaw ACP 身份伪造导致认证绕过 (CVE-2026-41299)
+  filter: verify == 1

@@ -1,0 +1,220 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00208
+  intent: Trace externally influenced data beginning at /src/gateway/node-invoke-system-run-approval.ts:119
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/gateway/node-invoke-system-run-approval.ts
+    lines:
+      start: 119
+      end: 119
+    code: 'export function sanitizeSystemRunParamsForForwarding(opts: {'
+  expected_trace:
+  - file: /src/gateway/node-invoke-system-run-approval.ts
+    lines:
+      start: 119
+      end: 119
+    code: 'export function sanitizeSystemRunParamsForForwarding(opts: {'
+    description: 网关侧公开导出函数，负责在请求转发前对操作员提供的 system.run 参数进行清理与规范化。该函数是整条漏洞攻击链路的起始入口：原始命令数组（含攻击者可能追加的额外尾部参数）在此进入审批前处理流水线，随后流向命令文本提取和审批比对逻辑，而那些下游逻辑存在截断缺陷，最终导致审批所见命令与实际执行命令之间产生语义偏差。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/node-invoke-system-run-approval.ts
+    lines:
+      start: 133
+      end: 133
+    code: '  const argv = Array.isArray(p.command) ? p.command.map((v) => String(v)) : [];'
+    description: 随后，在 sanitizeSystemRunParamsForForwarding 内部，调用流从参数接收阶段流向 argv 构建步骤：p.command 中的每个元素被逐一转换为字符串并收集进
+      argv 数组。此步骤原封不动地保留了攻击者追加在合法命令之后的所有尾部字符串，构成后续注入内容传播的基础，也是用于审批比对的截断提取与用于实际执行的完整参数共用同一来源的证据。
+    roles:
+    - trace
+  - file: /src/infra/system-run-command.ts
+    lines:
+      start: 63
+      end: 63
+    code: '  if (base0 === "cmd.exe" || base0 === "cmd") {'
+    description: 在调用栈下游的 system-run-command.ts 中，此条件分支检测 argv 首元素是否为 cmd.exe 或 cmd，若匹配则将请求路由至 Windows
+      shell 专属解析路径。此节点是漏洞触发的前提性分叉：只有在 caller 传入 cmd.exe 调用的情况下，后续的 extractShellCommandFromArgv 才会被执行，而正是该函数的截断行为造成审批文本与执行参数之间的语义差异。
+    roles:
+    - trace
+  - file: /src/infra/system-run-command.ts
+    lines:
+      start: 83
+      end: 83
+    code: '  const shellCommand = extractShellCommandFromArgv(params.argv);'
+    description: 随后，在 cmd.exe 分支内部，extractShellCommandFromArgv 被调用并将结果赋给 shellCommand。从 caller（cmd.exe
+      识别逻辑）到此 callee 的数据流携带的是完整的 params.argv，但函数内部仅提取 /c 标志之后的第一个参数作为命令规范文本，静默丢弃其后所有尾部参数，这正是造成审批比对只能看到合法命令前缀、而无法感知注入内容的根因所在。
+    roles:
+    - trace
+  - file: /src/gateway/node-invoke-system-run-approval.ts
+    lines:
+      start: 47
+      end: 47
+    code: 'function getCmdText(params: SystemRunParamsLike): string {'
+    description: 在调用栈上游的网关层，getCmdText 函数接收 SystemRunParamsLike 参数，调用下游 infra 层（包括 cmd.exe 检测分支与 extractShellCommandFromArgv）并将其返回的截断
+      shellCommand 文本组装为命令可读字符串。此函数充当从 infra 提取逻辑到审批比对层的中间角色，其返回值携带的是已丢失尾部注入内容的不完整命令表示，向上层 approvalMatchesRequest
+      传递了错误的比对基础。
+    roles:
+    - trace
+  - file: /src/gateway/node-invoke-system-run-approval.ts
+    lines:
+      start: 61
+      end: 61
+    code: 'function approvalMatchesRequest(params: SystemRunParamsLike, record: ExecApprovalRecord): boolean
+      {'
+    description: 随后进入 approvalMatchesRequest 函数，该函数以 SystemRunParamsLike 和已存储的 ExecApprovalRecord 为参数，将
+      getCmdText 产出的截断命令文本与审批记录进行逐字段比对。从 getCmdText 到此 callee 的数据流传递的是不完整的命令表示，使得该函数在语义层面对注入的尾部参数完全不可见，形成审批验证逻辑中的结构性盲区，直接为后续门控判断误放行提供了条件。
+    roles:
+    - trace
+  - file: /src/gateway/node-invoke-system-run-approval.ts
+    lines:
+      start: 224
+      end: 224
+    code: '  if (!approvalMatchesRequest(p, snapshot)) {'
+    description: 在调用栈中，此条件分支是运行时审批门控的实际判断点：若 approvalMatchesRequest 返回 false 则拒绝执行请求。由于上游传入的命令文本已经过截断，攻击者精心构造的请求与审批快照的比对结果为通过，门控在此放行。此步骤是漏洞链路中授权绕过具体发生的位置，放行后执行流将继续向下游
+      invoke.ts 传递，注入内容随之获得被执行的资格。
+    roles:
+    - trace
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 486
+      end: 486
+    code: '  const argv = params.command.map((item) => String(item));'
+    description: 执行流随后转移至 invoke.ts 的命令执行准备阶段，此处将 params.command 中的每个元素重新映射为字符串并填入本地 argv。此步骤与 trace 序列前段的
+      argv 构建操作在数据形式上对称，但语义角色截然不同：这是面向实际 OS 进程创建的参数重组，完整保留了攻击者注入的所有尾部内容，在审批已通过的前提下构成执行侧与审批侧命令表示分叉的另一端。
+    roles:
+    - trace
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 663
+      end: 663
+    code: '  const approvedByAsk = approvalDecision !== null || params.approved === true;'
+    description: 随后，approvedByAsk 标志根据 approvalDecision 非空或 params.approved 为 true 的条件被赋值。由于上游审批门控已误判通过（基于截断命令文本的比对），此处标志被设为
+      true，作为向下游执行路径传递已获授权语义的凭证。此步骤将错误的审批结论具象化为一个布尔标志，为后续跳过二次校验直接进入执行路径提供了依据。
+    roles:
+    - trace
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 748
+      end: 748
+    code: '  let execArgv = argv;'
+    description: 在调用栈下游，execArgv 被初始化为当前 argv 的值，作为最终传递给底层执行函数的参数列表。此步骤是从审批结论到命令发起的最后准备阶段：execArgv 完整继承了包含注入尾部参数的
+      argv，而上游 approvedByAsk 为 true 的结论确保此后不再触发任何命令文本的二次审查，注入内容在此完成进入执行环节前的最后装载。
+    roles:
+    - trace
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 181
+      end: 181
+    code: '    const child = spawn(argv[0], argv.slice(1), {'
+    description: 随后，spawn 调用将 execArgv 的首元素作为可执行程序路径、其余元素作为进程参数，跨越 Node.js 运行时边界向操作系统发起子进程创建请求。此节点是从 invoke.ts
+      高层调度逻辑流向 OS 进程接口的关键边界：注入的尾部参数在此以真实的进程级参数形式传递给 Windows cmd.exe，由 cmd.exe 将其与前置合法命令拼接后执行。
+    roles:
+    - trace
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 762
+      end: 762
+    code: '  const result = await runCommand('
+    description: 整条调用链在此处闭合：await runCommand 封装了包括 spawn 在内的子进程创建过程，以完整的 execArgv（含注入尾部内容）触发最终的命令执行，与
+      critical_operation 所指向的节点重合。此步骤是漏洞从设计缺陷到实际危害的兑现点：注入命令在目标节点上以进程账户权限被执行，而审计日志所记录的仍是审批阶段见到的截断命令文本。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/node-host/invoke.ts
+    lines:
+      start: 762
+      end: 762
+    code: '  const result = await runCommand('
+    description: invoke.ts 内负责将最终参数列表转交底层执行层的异步调用点，是整条攻击链路在代码执行层面的终点。此处传入的 execArgv 完整保留了所有原始参数（含注入的尾部内容），而上游审批门控因仅对截断后的命令文本进行比对已宣告通过。随着此调用执行，注入的额外命令在目标节点上以进程账户权限被实际运行，审批授权判断与命令执行结果之间的语义鸿沟在此处全面兑现。
+  vulnerability:
+    title: openclaw system.run Windows 参数注入绕过审批 (CVE-2026-22168) - invoke.ts
+    category_l1: 业务逻辑
+    category_l2: BL-WORKFLOW-VIOLATION(业务流程/状态机违规)
+    ids:
+    - CVE-2026-22168
+    - GHSA-5V6X-RFC3-7QFR
+    source_link: https://github.com/advisories/GHSA-5v6x-rfc3-7qfr
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00209
+  intent: Trace externally influenced data beginning at /src/node-host/invoke.ts:488 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/node-host/invoke.ts
+    lines:
+      start: 488
+      end: 488
+    code: '  const consistency = validateSystemRunCommandConsistency({'
+  expected_trace:
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 488
+      end: 488
+    code: '  const consistency = validateSystemRunCommandConsistency({'
+    description: 节点主机执行路径的安全校验入口，handleInvoke 在此调用 validateSystemRunCommandConsistency 对传入的命令参数做一致性检查。内部通过
+      extractShellCommandFromArgv 解析 Windows cmd.exe /c 参数时，只取 /c 后第一个参数作为规范文本，忽略其余尾部参数，导致含恶意追加参数的请求在此关卡顺利通过，构成漏洞利用链的起始节点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 498
+      end: 498
+    code: '  const cmdText = consistency.cmdText;'
+    description: 调用链第二步，自 validateSystemRunCommandConsistency 返回值流向后续执行逻辑：此处将 consistency.cmdText 赋给局部变量，即把已截断的无害命令前缀绑定为后续审计与对比所用的文本。此后
+      cmdText 与实际执行所用的完整 argv 走向不同分支——前者流入上报与审计路径，后者进入 runCommand，两者语义脱节是漏洞可被利用的核心条件。
+    roles:
+    - trace
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 624
+      end: 624
+    code: '      await sendExecFinishedEvent({ client, sessionKey, runId, cmdText, result });'
+    description: 调用链终点，自命令执行层回溯至事件上报层：runCommand 以完整 argv 在 Windows 节点执行（含攻击者追加的恶意参数）后，流程流向 sendExecFinishedEvent，以
+      cmdText 作为日志字段写入执行完成事件。至此注入命令已在节点进程权限下运行完毕，审计日志仅呈现前两步流转所得的无害前缀，漏洞链在此闭合。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/node-host/invoke.ts
+    lines:
+      start: 624
+      end: 624
+    code: '      await sendExecFinishedEvent({ client, sessionKey, runId, cmdText, result });'
+    description: 命令已实际执行后，此处调用 sendExecFinishedEvent 将执行结果连同 cmdText 一并写入审计事件。由于 cmdText 仅是经截断校验得到的无害命令前缀，并非
+      Windows 实际执行的完整参数序列，审计记录因此只呈现攻击者提交的合法外表，使入侵行为无法从日志中溯源，是整条漏洞利用链的终点与审计欺骗的落点。
+  vulnerability:
+    title: openclaw system.run Windows 参数注入绕过审批 (CVE-2026-22168) - invoke.ts
+    category_l1: 业务逻辑
+    category_l2: BL-WORKFLOW-VIOLATION(业务流程/状态机违规)
+    ids:
+    - CVE-2026-22168
+    - GHSA-5V6X-RFC3-7QFR
+    source_link: https://github.com/advisories/GHSA-5v6x-rfc3-7qfr
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 5cc631cc9cd14b123918c673f1580a35b78d16ff
+    entry_ids:
+    - entry-00208
+    - entry-00209
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-5V6X-RFC3-7QFR
+    source_link: https://github.com/advisories/GHSA-5v6x-rfc3-7qfr
+    vuln_ids:
+    - CVE-2026-22168
+    - GHSA-5V6X-RFC3-7QFR
+    vuln_title: openclaw system.run Windows 参数注入绕过审批 (CVE-2026-22168)
+  filter: verify == 1

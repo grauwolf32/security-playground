@@ -1,0 +1,168 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00301
+  intent: Trace externally influenced data beginning at /src/agents/sandbox/fs-bridge.ts:103 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/sandbox/fs-bridge.ts
+    lines:
+      start: 103
+      end: 103
+    code: '  }'
+  expected_trace:
+  - file: /src/agents/sandbox/fs-bridge.ts
+    lines:
+      start: 103
+      end: 103
+    code: '  }'
+    description: readFile 方法的闭合括号，标志着只读安全路径的终结；紧随其后的 writeFile 方法正是含 TOCTOU 漏洞的写入入口，调用链从此处开始步入危险区域。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/agents/sandbox/fs-bridge.ts
+    lines:
+      start: 111
+      end: 111
+    code: '    signal?: AbortSignal;'
+    description: writeFile 参数接口中 signal 字段的声明，标记外部调用者可通过 AbortSignal 干预写入过程；随后该参数连同 filePath、data、mkdir
+      一并向下传递给 writeFileToTempPath，使调用者对写入时序保持部分控制，在竞争利用中可被用于精准把握注入窗口。
+    roles:
+    - trace
+  - file: /src/agents/sandbox/fs-bridge.ts
+    lines:
+      start: 117
+      end: 117
+    code: '      ? params.data'
+    description: 对调用方传入的写入内容执行类型适配：若已是 Buffer 则直接使用，否则依据 encoding 参数将字符串转码封装；随后 buffer 变量即携带完整攻击载荷进入 writeFileToTempPath
+      调用，此后的写入动作将在尚未经过规范路径再验证的临时目标上展开。
+    roles:
+    - trace
+  - file: /src/agents/sandbox/fs-bridge.ts
+    lines:
+      start: 121
+      end: 121
+    code: '      mkdir: params.mkdir !== false,'
+    description: 组装 writeFileToTempPath 的调用参数，将目标容器路径、是否自动创建目录（默认为 true）、已封装的数据缓冲区及中止信号一并传入；此后的临时文件物化操作尚未持有经过规范化再确认的父目录句柄，TOCTOU
+      竞争窗口在此节点之后正式敞开，攻击者可在临时写入完成前替换父目录符号链接。
+    roles:
+    - trace
+  - file: /src/agents/sandbox/fs-bridge-path-safety.ts
+    lines:
+      start: 137
+      end: 137
+    code: '    const canonicalParentPath = await this.resolveCanonicalContainerPath({'
+    description: 调用链的收敛终点，也是修复补丁的实际着陆位置；在调用栈下游的 resolveAnchoredSandboxEntry 中，此处对父目录发起异步规范化解析，将控制流从 writeFile
+      入口传导至真正能感知符号链接状态的路径验证器，由此关闭了前序步骤积累的竞争攻击面。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/agents/sandbox/fs-bridge-path-safety.ts
+    lines:
+      start: 137
+      end: 137
+    code: '    const canonicalParentPath = await this.resolveCanonicalContainerPath({'
+    description: 在 resolveAnchoredSandboxEntry 中对父目录执行异步规范化解析，通过跟随符号链接获得真实容器路径后再次验证其是否仍处于沙盒挂载根内；此调用是修复后补入的二次边界检查，消除了首次路径安全断言通过后父目录可被符号链接悄换的竞争间隙。
+  vulnerability:
+    title: openclaw Sandbox fs-bridge TOCTOU 竞争条件导致沙盒逃逸越权写入 - fs-bridge-path-safety.ts
+    category_l1: 路径遍历 / 越权写入
+    category_l2: TOCTOU 竞争条件导致的沙盒逃逸
+    ids:
+    - GHSA-MJ4P-RC52-M843
+    source_link: https://github.com/advisories/GHSA-mj4p-rc52-m843
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00302
+  intent: Trace externally influenced data beginning at /src/agents/sandbox/fs-bridge.ts:188 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/sandbox/fs-bridge.ts
+    lines:
+      start: 188
+      end: 188
+    code: '  async stat(params: {'
+  expected_trace:
+  - file: /src/agents/sandbox/fs-bridge.ts
+    lines:
+      start: 188
+      end: 188
+    code: '  async stat(params: {'
+    description: stat() 是 SandboxFsBridgeImpl 对外暴露的文件元信息查询接口，外部 agent 携带路径参数在此处进入沙盒文件桥。这是攻击者可控路径字符串首次进入内部处理流程的边界，后续对该路径的纯词法封装而非规范化解析，构成路径穿越漏洞链路的起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/agents/sandbox/fs-bridge.ts
+    lines:
+      start: 193
+      end: 193
+    code: '    const target = this.resolveResolvedPath(params);'
+    description: 随后，此步骤从 stat() 方法（caller）流向 resolveResolvedPath() 辅助函数（callee），将 params 封装为 SandboxResolvedFsPath
+      类型的 target。该封装仅做纯词法路径提取，不经过文件系统接口，不跟随符号链接，因此路径中若已含有符号链接分量，此处不会消除，漏洞窗口随之保留。
+    roles:
+    - trace
+  - file: /src/agents/sandbox/fs-bridge.ts
+    lines:
+      start: 194
+      end: 194
+    code: '    const result = await this.runPlannedCommand(buildStatPlan(target), params.signal);'
+    description: 在调用栈下游，stat() 方法作为 caller，在此单行内同时调用 buildStatPlan(target)（嵌套 callee）和 runPlannedCommand（外层
+      callee）。路径从 stat 上下文流向命令构造函数与执行函数，两次调用在同一表达式中内联耦合，不存在对已封装路径进行规范化的中间节点。
+    roles:
+    - trace
+  - file: /src/agents/sandbox/fs-bridge.ts
+    lines:
+      start: 273
+      end: 273
+    code: '  }): Promise<string> {'
+    description: 随后，调用栈从 stat() 内的 runPlannedCommand 调用处（caller）流向 runPlannedCommand 方法签名（callee），进入异步执行阶段。此节点接收由
+      buildStatPlan 生成的命令计划对象，这是命令构造与实际运行之间最后的代码边界；携带未规范化路径的 shell 命令在越过此处后即进入底层派发逻辑，无再次拦截机会。
+    roles:
+    - trace
+  - file: /src/agents/sandbox/fs-bridge-shell-command-plans.ts
+    lines:
+      start: 105
+      end: 105
+    code: 'export function buildStatPlan(target: SandboxResolvedFsPath): SandboxFsCommandPlan {'
+    description: 在调用栈下游的 buildStatPlan() 函数定义处，这是从 stat() 方法内同一行的内联调用（caller）流向 buildStatPlan 函数体（callee）的入口。containerPath
+      在此直接嵌入 stat shell 命令字符串，函数体不执行规范路径验证，不跟随符号链接，是漏洞链路的最终汇聚点：符号链接分量将被直接交给 shell 执行，导致 stat 操作穿越沙盒边界。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/agents/sandbox/fs-bridge-shell-command-plans.ts
+    lines:
+      start: 105
+      end: 105
+    code: 'export function buildStatPlan(target: SandboxResolvedFsPath): SandboxFsCommandPlan {'
+    description: buildStatPlan() 接收 SandboxResolvedFsPath 类型的 target 并将其 containerPath 字段直接嵌入 stat shell
+      命令字符串，函数本身不对路径进行规范化校验、不跟随符号链接。这是漏洞链路的关键操作点：若 containerPath 包含符号链接分量，shell 命令将忠实执行遍历，使 stat 操作越出沙盒挂载边界。
+  vulnerability:
+    title: openclaw Sandbox fs-bridge TOCTOU 竞争条件导致沙盒逃逸越权写入 - fs-bridge-shell-command-plans.ts
+    category_l1: 路径遍历 / 越权写入
+    category_l2: TOCTOU 竞争条件导致的沙盒逃逸
+    ids:
+    - GHSA-MJ4P-RC52-M843
+    source_link: https://github.com/advisories/GHSA-mj4p-rc52-m843
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 3caab9260cb0a0064e6a37b2de3bedc8a547e599
+    entry_ids:
+    - entry-00301
+    - entry-00302
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-MJ4P-RC52-M843
+    source_link: https://github.com/advisories/GHSA-mj4p-rc52-m843
+    vuln_ids:
+    - GHSA-MJ4P-RC52-M843
+    vuln_title: openclaw Sandbox fs-bridge TOCTOU 竞争条件导致沙盒逃逸越权写入
+  filter: verify == 1

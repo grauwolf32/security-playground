@@ -1,0 +1,193 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00125
+  intent: Trace externally influenced data beginning at /src/gateway/server-http.ts:187 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-http.ts
+    lines:
+      start: 187
+      end: 187
+    code: '    const body = await readJsonBody(req, hooksConfig.maxBodyBytes);'
+  expected_trace:
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 187
+      end: 187
+    code: '    const body = await readJsonBody(req, hooksConfig.maxBodyBytes);'
+    description: readJsonBody 在 POST /hooks/agent 处理器中被调用，将请求体原始字节解析为 JSON 并写入变量 body；hooksConfig.maxBodyBytes
+      仅约束载荷字节上限，不过滤任何字段内容。此行是外部可控数据进入服务端处理链路的起点，请求体中携带的 sessionKey 字段由此被引入，为后续无约束的会话路由注入奠定基础。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 194
+      end: 194
+    code: '    const payload = typeof body.value === "object" && body.value !== null ? body.value : {};'
+    description: 随后，payload 被从 body.value 中提取：仅执行非空对象类型检查后直接赋值，不对任何键名或字段值做过滤或转换。这一步将包含外部可控 sessionKey
+      的原始对象原样保留，并以 Record<string, unknown> 类型传入下游的 normalizeAgentPayload，延续了对请求体字段无约束的传播路径。
+    roles:
+    - trace
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 209
+      end: 209
+    code: '      const normalized = normalizeAgentPayload(payload as Record<string, unknown>);'
+    description: 在调用栈下游，normalizeAgentPayload 以 payload 为实参被调用，返回值赋给变量 normalized；这是从 server-http.ts 流向
+      hooks.ts 的跨文件关键转手节点。payload 中携带的 sessionKey 字段由此进入该函数的解析逻辑，对其不加任何约束的处理就发生在该调用的内部，构成漏洞核心缺陷的所在。
+    roles:
+    - trace
+  - file: /src/gateway/hooks.ts
+    lines:
+      start: 276
+      end: 276
+    code: '  const sessionKeyRaw = payload.sessionKey;'
+    description: 由前一步传入的 payload 进入 normalizeAgentPayload 函数体后，sessionKeyRaw 被直接赋值为 payload.sessionKey，不做任何格式验证或安全断言。这一步将外部可控值绑定到具名局部变量，是
+      sessionKey 污点在函数内部得以显式化的节点，为后续不加校验地直接采纳该值提供了前提。
+    roles:
+    - trace
+  - file: /src/gateway/hooks.ts
+    lines:
+      start: 278
+      end: 278
+    code: "  const sessionKey =\n    typeof sessionKeyRaw === \"string\" && sessionKeyRaw.trim()\n   \
+      \   ? sessionKeyRaw.trim()\n      : `hook:${idFactory()}`;"
+    description: 随后，sessionKey 的最终值在此确定：若 sessionKeyRaw 为非空字符串则直接采用其 trim() 结果，否则退回到自动生成的 hook:${idFactory()}
+      格式。此处缺失的 allowRequestSessionKey 配置门控和 allowedSessionKeyPrefixes 前缀白名单使得外部传入的任意字符串均可成为合法路由键，是整条漏洞链路中权限缺失最集中的位置。
+    roles:
+    - trace
+  - file: /src/gateway/hooks.ts
+    lines:
+      start: 302
+      end: 302
+    code: "  return {\n    ok: true,\n    value: {\n      message,\n      name,\n      agentId,\n    \
+      \  wakeMode,\n      sessionKey,\n      deliver,\n      channel,\n      to,\n      model,\n     \
+      \ thinking,\n      timeoutSeconds,\n    },"
+    description: '该返回值流入 server-http.ts 中的 normalized 变量，normalizeAgentPayload 将含有外部可控 sessionKey 的各字段一并打包进
+      ok: true 的结构化结果并返回。此时 sessionKey 的污染路径已完整，其值原样暴露在 normalized.value.sessionKey，等待被 dispatchAgentHook
+      直接用于会话路由。'
+    roles:
+    - trace
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 214
+      end: 214
+    code: '      if (!isHookAgentAllowed(hooksConfig, normalized.value.agentId)) {'
+    description: 在调用栈回到 server-http.ts 后，isHookAgentAllowed 对 normalized.value.agentId 执行访问控制检查，但同一流程中
+      normalized.value.sessionKey 没有任何对应的校验分支。这一行揭示了授权逻辑的不对称性，agentId 受配置策略约束，而 sessionKey 不受任何限制，直接通过此节点流入
+      dispatchAgentHook，是漏洞链路中校验缺口的直接体现。
+    roles:
+    - trace
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 218
+      end: 218
+    code: "      const runId = dispatchAgentHook({\n        ...normalized.value,\n        agentId: resolveHookTargetAgentId(hooksConfig,\
+      \ normalized.value.agentId),\n      });"
+    description: dispatchAgentHook 以展开的 normalized.value 为参数被调用，其中 sessionKey 字段源自请求体，未经前缀白名单或配置门控校验，直接作为会话路由键使用。resolveHookTargetAgentId
+      仅对 agentId 做进一步解析，对 sessionKey 毫无约束。该调用是漏洞链路的终点，污点 sessionKey 在此被用于路由，消息因此得以被注入任意目标会话。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/server-http.ts
+    lines:
+      start: 218
+      end: 218
+    code: "      const runId = dispatchAgentHook({\n        ...normalized.value,\n        agentId: resolveHookTargetAgentId(hooksConfig,\
+      \ normalized.value.agentId),\n      });"
+    description: dispatchAgentHook 以展开的 normalized.value 为参数被调用，其中 sessionKey 字段源自请求体，未经前缀白名单或配置门控校验，直接作为会话路由键使用。resolveHookTargetAgentId
+      仅对 agentId 做进一步解析，对 sessionKey 毫无约束。该调用是漏洞链路的终点，污点 sessionKey 在此被用于路由，消息因此得以被注入任意目标会话。
+  vulnerability:
+    title: OpenClaw POST /hooks/agent 端点 sessionKey 覆盖导致跨会话消息注入 - server-http.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - GHSA-HV93-R4J3-Q65F
+    source_link: https://github.com/advisories/GHSA-hv93-r4j3-q65f
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00126
+  intent: Trace externally influenced data beginning at /src/gateway/server-http.ts:163 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-http.ts
+    lines:
+      start: 163
+      end: 163
+    code: const token = extractHookToken(req);
+  expected_trace:
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 163
+      end: 163
+    code: const token = extractHookToken(req);
+    description: extractHookToken 从入站 HTTP 请求中提取 hook token，其返回值直接赋给局部变量 token。此处是 POST /hooks/agent 鉴权流程的入口：token
+      的值完全由请求方控制，后续的身份验证逻辑将完全依赖该值的正确性；若该值可被枚举或绕过，整条鉴权链均失效。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/hooks.ts
+    lines:
+      start: 93
+      end: 93
+    code: const auth =
+    description: extractHookToken 函数体内，const auth 变量在此处被赋值，承接从 IncomingMessage 对象中读取请求头的操作，是从请求原始数据向 token
+      返回值流转的起点。此处位于 callee 内部，负责解析凭证原材料，其结果将被上游 server-http.ts 调用方接收并用于鉴权比较。
+    roles:
+    - trace
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 164
+      end: 164
+    code: if (!token || token !== hooksConfig.token) {
+    description: 在调用栈下游，条件表达式对 token 进行两阶段判断：首先检测 token 是否为假值（undefined 或空串），随后以非恒定时间的 !== 操作符与配置值比较。此处作为鉴权链路的最终裁决节点，同时也是计时侧信道的根源，缺乏速率限制令时序枚举具备可行性。
+    roles:
+    - trace
+    - critical_operation
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 165
+      end: 165
+    code: res.statusCode = 401;
+    description: res.statusCode 被设置为 401 并立即终止响应，是鉴权失败分支的出口节点。在漏洞链路中，该拒绝响应的返回时刻因 !== 比较的短路特性而携带时序信息，通过测量大量请求的响应延迟可逐字节推断
+      hooksConfig.token 的内容。
+    roles:
+    - trace
+  critical_operation:
+    file: /src/gateway/server-http.ts
+    lines:
+      start: 164
+      end: 164
+    code: if (!token || token !== hooksConfig.token) {
+    description: 该条件分支使用 JavaScript 原生 !== 运算符对 token 与 hooksConfig.token 进行字符串比较，属于非恒定时间操作：比较在首个不匹配字节处即短路返回，响应时延随匹配前缀长度线性变化。漏洞链路中，此处是唯一鉴权门控，但缺乏速率限制，使得基于时序信号的暴力枚举具备可行性。
+  vulnerability:
+    title: OpenClaw POST /hooks/agent 端点 sessionKey 覆盖导致跨会话消息注入 - server-http.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - GHSA-HV93-R4J3-Q65F
+    source_link: https://github.com/advisories/GHSA-hv93-r4j3-q65f
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 54513f4240661eb2e1bec49fbea1b7eb009a863e
+    entry_ids:
+    - entry-00125
+    - entry-00126
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-HV93-R4J3-Q65F
+    source_link: https://github.com/advisories/GHSA-hv93-r4j3-q65f
+    vuln_ids:
+    - GHSA-HV93-R4J3-Q65F
+    vuln_title: OpenClaw POST /hooks/agent 端点 sessionKey 覆盖导致跨会话消息注入
+  filter: verify == 1

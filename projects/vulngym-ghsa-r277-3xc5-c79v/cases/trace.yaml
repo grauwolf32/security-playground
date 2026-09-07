@@ -1,0 +1,134 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00097
+  intent: Trace externally influenced data beginning at /autogpt_platform/backend/backend/api/features/v1.py:361
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /autogpt_platform/backend/backend/api/features/v1.py
+    lines:
+      start: 361
+      end: 361
+    code: async def execute_graph_block(
+  expected_trace:
+  - file: /autogpt_platform/backend/backend/api/features/v1.py
+    lines:
+      start: 361
+      end: 361
+    code: async def execute_graph_block(
+    description: 该函数是 Web API 中 POST /blocks/{block_id}/execute 路由的异步处理函数，接收 block_id 与用户输入数据。函数只校验请求用户的存在性，未对
+      block 的 disabled 状态进行任何检查；漏洞利用链路由此起始，任何通过认证的用户均可将执行请求导入后续调用流程。
+    roles:
+    - entrypoint
+    - trace
+  - file: /autogpt_platform/backend/backend/api/features/v1.py
+    lines:
+      start: 364
+      end: 364
+    code: '    obj = get_block(block_id)'
+    description: 随后，execute_graph_block 调用 get_block(block_id)，以 block_id 从全局注册表中实例化对应的 block 对象；该函数仅执行
+      ID 查找，不过滤 disabled=True 的条目。返回的 obj 已携带 disabled 属性却未经拦截，控制流继续向下流向最终的 execute 调用。
+    roles:
+    - trace
+  - file: /autogpt_platform/backend/backend/api/features/v1.py
+    lines:
+      start: 375
+      end: 375
+    code: '        async for name, data in obj.execute('
+    description: 在调用栈下游，obj.execute 被异步迭代调用，用户提交的输入数据作为参数传入 block 实例的执行逻辑，是调用链中用户数据与危险操作的汇合点。由 execute_graph_block
+      发起、经 get_block 取得的 block 对象在此处完成实际执行，disabled 标志校验的缺失在此处最终导致代码注入。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /autogpt_platform/backend/backend/api/features/v1.py
+    lines:
+      start: 375
+      end: 375
+    code: '        async for name, data in obj.execute('
+    description: 该语句以异步迭代方式调用 block 实例的 execute 方法，将用户控制的输入数据直接传入 block 内部执行逻辑，是整条漏洞链路的最终 sink。此处 obj
+      的 disabled 属性从未被校验，使得危险 block 的 run 方法可以服务进程权限执行调用方提供的任意代码，RCE 在此处实现。
+  vulnerability:
+    title: AutoGPT BlockInstallationBlock 禁用绕过导致远程代码执行 - v1.py
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - CVE-2026-24780
+    - GHSA-R277-3XC5-C79V
+    source_link: https://github.com/advisories/GHSA-r277-3xc5-c79v
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00098
+  intent: Trace externally influenced data beginning at /autogpt_platform/backend/backend/api/external/v1/routes.py:74
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /autogpt_platform/backend/backend/api/external/v1/routes.py
+    lines:
+      start: 74
+      end: 74
+    code: '@v1_router.post('
+  expected_trace:
+  - file: /autogpt_platform/backend/backend/api/external/v1/routes.py
+    lines:
+      start: 74
+      end: 74
+    code: '@v1_router.post('
+    description: 此装饰器将 POST /blocks/{block_id}/execute 注册为外部 API v1 的 block 执行端点，要求调用方持有 APIKeyPermission.EXECUTE_BLOCK
+      权限。该路由是漏洞链路的唯一网络入口：认证通过后，handler 直接进入执行流程，但全程未对 block 的 disabled 状态做任何检查，使攻击者得以通过构造合法 API Key 请求激活本应被禁用的危险
+      block。
+    roles:
+    - entrypoint
+    - trace
+  - file: /autogpt_platform/backend/backend/api/external/v1/routes.py
+    lines:
+      start: 86
+      end: 86
+    code: '    obj = backend.data.block.get_block(block_id)'
+    description: caller（execute_graph_block）将 block_id 传入 get_block，跨越 handler 与 block 注册层边界；get_block
+      按 ID 实例化 block 对象后将控制流返回 handler，obj 随即被赋值。此调用是 disabled 检查在整条链路中唯一可能的拦截点，而 caller 与 callee 双侧均未执行该校验，致使禁用
+      block 被顺利实例化并在紧随其后的 obj.execute() 调用中被执行。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /autogpt_platform/backend/backend/api/external/v1/routes.py
+    lines:
+      start: 86
+      end: 86
+    code: '    obj = backend.data.block.get_block(block_id)'
+    description: 此行以外部传入的 block_id 为键，从全局 block 注册表中实例化并返回对应 block 对象，赋值给 obj。get_block 不检查目标 block 是否标记为
+      disabled；handler 取到 obj 后仅判断是否为 None，随即调用 obj.execute()，跳过任何禁用状态校验。这是权限控制缺失的核心节点：BlockInstallationBlock
+      等高危 block 虽已被禁用，仍能在此处被实例化，为后续动态执行任意 Python 代码埋下祸根。
+  vulnerability:
+    title: AutoGPT BlockInstallationBlock 禁用绕过导致远程代码执行 - routes.py
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - CVE-2026-24780
+    - GHSA-R277-3XC5-C79V
+    source_link: https://github.com/advisories/GHSA-r277-3xc5-c79v
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: f0c25036082a5e53650ae7230bcfcf9309bbb5d5
+    entry_ids:
+    - entry-00097
+    - entry-00098
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: AutoGPT
+    repo_url: https://github.com/Significant-Gravitas/AutoGPT
+    report_id: GHSA-R277-3XC5-C79V
+    source_link: https://github.com/advisories/GHSA-r277-3xc5-c79v
+    vuln_ids:
+    - CVE-2026-24780
+    - GHSA-R277-3XC5-C79V
+    vuln_title: AutoGPT BlockInstallationBlock 禁用绕过导致远程代码执行
+  filter: verify == 1

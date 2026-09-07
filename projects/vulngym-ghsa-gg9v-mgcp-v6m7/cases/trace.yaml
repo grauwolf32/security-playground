@@ -1,0 +1,141 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00459
+  intent: Trace externally influenced data beginning at /extensions/device-pair/index.ts:518 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /extensions/device-pair/index.ts
+    lines:
+      start: 518
+      end: 518
+    code: const issuedBootstrap = await issueDeviceBootstrapToken();
+  expected_trace:
+  - file: /extensions/device-pair/index.ts
+    lines:
+      start: 518
+      end: 518
+    code: const issuedBootstrap = await issueDeviceBootstrapToken();
+    description: 设备配对扩展在此处以无参数形式调用 issueDeviceBootstrapToken()，发起 bootstrap token 的生成流程。由于调用侧未传入任何 role
+      或 scopes 约束，生成的 token 从一开始就不携带权限绑定信息，为下游 verifyDeviceBootstrapToken() 无法执行 role/scopes 比对埋下结构性根因。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/infra/device-bootstrap.ts
+    lines:
+      start: 63
+      end: 63
+    code: export async function issueDeviceBootstrapToken(
+    description: 控制流从调用方进入 issueDeviceBootstrapToken() 函数体的入口。函数签名仅声明可选的 baseDir 参数，不接受 role 或 scopes
+      输入，从设计层面决定了此函数无法将任何权限约束写入 token 记录；随后函数将生成 token 并写入全局 state，为下游验证环节无法执行权限绑定比对埋下结构性缺口。
+    roles:
+    - trace
+  - file: /src/infra/device-bootstrap.ts
+    lines:
+      start: 72
+      end: 72
+    code: state[token] = {
+    description: issueDeviceBootstrapToken() 将新生成的 token 以其值为键写入全局内存状态 state。由于函数入参不含 role 或 scopes，此处持久化的条目仅包含
+      token 标识符与时间戳字段，不携带任何权限绑定信息；随后这条无绑定记录将成为 verifyDeviceBootstrapToken() 执行查找时的唯一参照，而该函数也不会从记录中读取权限字段进行比对。
+    roles:
+    - trace
+  - file: /extensions/device-pair/index.ts
+    lines:
+      start: 519
+      end: 519
+    code: return {
+    description: issueDeviceBootstrapToken() 调用完成后，控制流返回至设备配对扩展，此处将 issuedBootstrap.token 与 expiresAtMs
+      组装进响应对象并返还给外部调用方。这一步将无权限绑定的 bootstrap token 暴露给客户端，为攻击者在后续配对验证请求中自行指定任意 role 字段提供了合法且可复用的凭证材料。
+    roles:
+    - trace
+  - file: /src/pairing/setup-code.ts
+    lines:
+      start: 383
+      end: 383
+    code: 'url: urlResult.url,'
+    description: setup-code.ts 中构造配对响应对象的环节，此行与同一对象字面量中对 issueDeviceBootstrapToken() 的调用共处同一作用域。在调用栈下游，该路径同样以不传递
+      role/scopes 的方式签发 bootstrap token 并将其嵌入配对 URL，证明无绑定 token 的发放行为存在于多个调用入口，进一步扩大了漏洞的暴露面。
+    roles:
+    - trace
+  - file: /src/infra/device-bootstrap.ts
+    lines:
+      start: 117
+      end: 117
+    code: 'export async function verifyDeviceBootstrapToken(params: {'
+    description: 验证流程从 verifyDeviceBootstrapToken() 函数入口开始，控制流由配对请求处理层传入此处。函数签名声明接收 token、deviceId、publicKey、role
+      及 scopes 参数，外观上具备执行完整权限比对的能力；然而函数体内并不会将 role 与 scopes 同 state 中存储的绑定值进行集合比对，这一实现缺失是整个验证逻辑可被绕过的核心所在。
+    roles:
+    - trace
+  - file: /src/infra/device-bootstrap.ts
+    lines:
+      start: 131
+      end: 131
+    code: const found = Object.entries(state).find(([, candidate]) =>
+    description: 在调用栈下游，verifyDeviceBootstrapToken() 遍历全局 state 并调用 verifyPairingToken 对请求携带的 token 进行密码学匹配，将命中结果赋值给
+      found。此步骤仅证明该 token 曾被合法签发，函数随后既不从 found 记录中提取 roles 或 scopes 字段，也不将其与 params 中的同名参数进行比对，使得 token
+      持有者可在请求中自由填写任意角色。
+    roles:
+    - trace
+  - file: /src/infra/device-bootstrap.ts
+    lines:
+      start: 139
+      end: 139
+    code: const deviceId = params.deviceId.trim();
+    description: token 查找成功后，函数从请求参数中提取并修剪 deviceId、publicKey、role 等字段的字符串值。这些值完全来自调用方的输入，至此仍未与 state
+      中的 token 记录进行任何内容比对；随后的校验逻辑仅对这些已修剪的值执行非空判断，为攻击者传入任意非空 role 字符串提供了通过条件。
+    roles:
+    - trace
+  - file: /src/infra/device-bootstrap.ts
+    lines:
+      start: 142
+      end: 142
+    code: if (!deviceId || !publicKey || !role) {
+    description: 此处是 verifyDeviceBootstrapToken() 在返回成功前唯一的条件守卫：仅检查 deviceId、publicKey、role 三个已修剪字段是否非空，任一为空则返回失败。攻击者只需确保
+      role 为非空字符串（如 'admin'）即可绕过该检查，而函数从未将 role 值与 token 记录中允许的角色集合进行比对；这道守卫是整个验证逻辑唯一的拦截点，却对越权角色请求毫无约束力。
+    roles:
+    - trace
+  - file: /src/infra/device-bootstrap.ts
+    lines:
+      start: 150
+      end: 150
+    code: 'return { ok: true };'
+    description: 调用链的终点：经过 token 存在性查找与字段非空验证后，verifyDeviceBootstrapToken() 无条件向上游返回 ok:true。此处缺失的逻辑是将
+      params.role 与 params.scopes 同 token 记录中绑定的角色与权限范围进行完整集合比对；该返回值告知配对流程验证通过，使攻击者得以用任意合法 token 携带高权限角色完成设备注册，是权限提升漏洞的最终触发点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/infra/device-bootstrap.ts
+    lines:
+      start: 150
+      end: 150
+    code: 'return { ok: true };'
+    description: verifyDeviceBootstrapToken() 在完成 token 存在性查找与字段非空检查后直接返回成功，是漏洞链路的最终触发点。此处缺少将 params.role
+      与 params.scopes 同 token 记录中绑定值进行集合比对的逻辑，导致携带任意高权限角色的配对请求均可通过验证，完成以攻击者指定角色的设备注册。
+  vulnerability:
+    title: openclaw 设备配对 bootstrap token 未绑定 roles/scopes 导致权限提升
+    category_l1: 业务逻辑
+    category_l2: BL-PRIV-ESC(特权提升)
+    ids:
+    - GHSA-GG9V-MGCP-V6M7
+    source_link: https://github.com/advisories/GHSA-gg9v-mgcp-v6m7
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 4580d585ffa43d8b3fc2b71ead902f07db38f513
+    entry_ids:
+    - entry-00459
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-GG9V-MGCP-V6M7
+    source_link: https://github.com/advisories/GHSA-gg9v-mgcp-v6m7
+    vuln_ids:
+    - GHSA-GG9V-MGCP-V6M7
+    vuln_title: openclaw 设备配对 bootstrap token 未绑定 roles/scopes 导致权限提升
+  filter: verify == 1

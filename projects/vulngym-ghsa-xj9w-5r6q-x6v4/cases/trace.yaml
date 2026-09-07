@@ -1,0 +1,106 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00409
+  intent: Trace externally influenced data beginning at /src/gateway/server/ws-connection/message-handler.ts:265
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 265
+      end: 265
+    code: '  socket.on("message", async (data) => {'
+  expected_trace:
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 265
+      end: 265
+    code: '  socket.on("message", async (data) => {'
+    description: socket.on 在 WebSocket 连接上注册异步消息监听回调，负责接收客户端发送的所有原始数据帧并启动 message-handler 的主处理流程。该回调是授权绕过漏洞链路的起点：任何已建立连接（包括仅完成设备配对、未完成节点配对的客户端）均可通过此入口触发后续
+      role 分支与命令过滤逻辑。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 964
+      end: 964
+    code: '        if (role === "node") {'
+    description: 随后在消息处理流程的分支判断中，role 字段与字面量 node 进行严格相等比对，仅当连接声明自身角色为 node 时才进入该代码块。该条件分支是从通用消息处理 caller
+      流向 node 专属命令暴露 callee 逻辑的分岔点，绕过漏洞的前提是触发此分支。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 966
+      end: 966
+    code: '          const nodeId = connectParams.device?.id ?? connectParams.client.id;'
+    description: 随后 nodeId 从 connectParams 中提取节点标识符：优先取 device.id，若缺失则退回 client.id。该变量作为 caller 侧传入 getPairedNode
+      的关键参数，nodeId 的来源直接由客户端上传的 connectParams 决定，在调用栈下游将被用于查询配对记录。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 967
+      end: 967
+    code: '          const pairedNode = await getPairedNode(nodeId);'
+    description: 在调用栈下游，getPairedNode 以 nodeId 为参数异步查询数据库中的节点配对记录，将结果写入 pairedNode。若该节点尚未完成 node pairing，此调用返回
+      null；这一结果随后作为 pairedCommands 赋值逻辑的输入，是空值绕过漏洞得以触发的关键数据流节点。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 972
+      end: 972
+    code: '          const declared = Array.isArray(connectParams.commands) ? connectParams.commands :
+      [];'
+    description: 随后 declared 变量从 connectParams.commands 中读取客户端自行声明的命令列表，以 Array.isArray 做类型保护确保其为数组。该赋值步骤与
+      pairedCommands 构成并列输入：当 pairedCommands 因空值缺陷被置为 null 时，declared 中的任意命令均可绕过过滤，直接暴露给下游调用方。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 973
+      end: 973
+    code: '          const pairedCommands = pairedNode ? new Set(pairedNode.commands ?? []) : null;'
+    description: 在调用栈最终环节，pairedCommands 由三元条件对 pairedNode 的空值进行检测后赋值：pairedNode 有效则构建 commands 集合，否则置为
+      null。该步骤从上游 getPairedNode 的返回值流至命令过滤器入口，null 结果在过滤条件中被解释为无限制，使 declared 列表内全部命令得以通过，授权门控于此处完全失效。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 973
+      end: 973
+    code: '          const pairedCommands = pairedNode ? new Set(pairedNode.commands ?? []) : null;'
+    description: pairedCommands 的赋值语句以三元运算符对 pairedNode 进行空值检测：若 pairedNode 存在则构建其 commands 的 Set 集合，否则赋为
+      null。这是漏洞的核心缺陷所在：当节点未完成 node pairing 时 pairedNode 为 null，pairedCommands 被置为 null，下游命令过滤器因 null 被解释为无约束而放行全部命令，最终导致授权门控失效。
+  vulnerability:
+    title: openclaw node pairing 授权绕过导致 RCE（GHSA-xj9w-5r6q-x6v4）
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - GHSA-XJ9W-5R6Q-X6V4
+    source_link: https://github.com/advisories/GHSA-xj9w-5r6q-x6v4
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 6b38815f86d8d58e29745fe212d95650e13a936c
+    entry_ids:
+    - entry-00409
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-XJ9W-5R6Q-X6V4
+    source_link: https://github.com/advisories/GHSA-xj9w-5r6q-x6v4
+    vuln_ids:
+    - GHSA-XJ9W-5R6Q-X6V4
+    vuln_title: openclaw node pairing 授权绕过导致 RCE（GHSA-xj9w-5r6q-x6v4）
+  filter: verify == 1

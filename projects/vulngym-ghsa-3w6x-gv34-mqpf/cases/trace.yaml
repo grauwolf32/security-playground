@@ -1,0 +1,242 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00368
+  intent: Trace externally influenced data beginning at /src/auto-reply/reply/commands-acp.ts:59 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/auto-reply/reply/commands-acp.ts
+    lines:
+      start: 59
+      end: 59
+    code: 'export const handleAcpCommand: CommandHandler = async (params, allowTextCommands) => {'
+  expected_trace:
+  - file: /src/auto-reply/reply/commands-acp.ts
+    lines:
+      start: 59
+      end: 59
+    code: 'export const handleAcpCommand: CommandHandler = async (params, allowTextCommands) => {'
+    description: handleAcpCommand 是 /acp 命令在 internal channel 上的总处理入口，接收含命令体的 params 与文本命令开关 allowTextCommands，负责对传入命令完成合法性筛查并最终将控制权分发至各子
+      handler。在漏洞链路中，所有变更类 ACP 操作均从此函数开始流转，而该函数仅实施了粗粒度的发送方合法性校验，未对操作类型施加管理级 scope 约束，构成权限绕过的根源起点。
+    roles:
+    - entrypoint
+  - file: /src/auto-reply/reply/commands-acp.ts
+    lines:
+      start: 69
+      end: 69
+    code: if (!params.command.isAuthorizedSender) {
+    description: 从 handleAcpCommand 入口向下、进入参数解析阶段之前，控制流首先流经 isAuthorizedSender 校验分支。该条件检查 params.command.isAuthorizedSender
+      布尔标志，对未知发送方直接返回 shouldContinue:false，是此函数内唯一的授权门控。问题在于：该检查仅区分是否为已知来源，并不区分发送方持有的权限层级，所有通过此检查的调用方在后续流程中均被视为具备相同能力。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/commands-acp.ts
+    lines:
+      start: 74
+      end: 74
+    code: '  const rest = normalized.slice(COMMAND.length).trim();'
+    description: 随后，rest 变量通过对 normalized 字符串截取 COMMAND 前缀后修剪空白得到纯参数文本，tokens 数组与 resolveAcpAction 进一步将其转换为具体
+      action 标识。这一段数据流从 caller 传入的原始命令文本流向 callee（ACP_ACTION_HANDLERS 路由层）所需的结构化 action，是漏洞链路中连接输入解析与权限缺失分发的中间传递步骤。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/commands-acp.ts
+    lines:
+      start: 77
+      end: 77
+    code: '  if (action === "help") {'
+    description: 在调用栈下游，help 分支通过对 action 取值与字符串 help 进行等值判断来执行短路返回，将只读的帮助文本响应提前终止。然而其他所有 action（包括 spawn、cancel、steer
+      等变更类操作）均不被此分支拦截，控制流直接向下传递至 ACP_ACTION_HANDLERS 路由。这一节点是插入 operator.admin scope 校验的最后有效位点，但实际代码中该门控缺席。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/commands-acp.ts
+    lines:
+      start: 81
+      end: 81
+    code: const handler = ACP_ACTION_HANDLERS[action];
+    description: 最终，ACP_ACTION_HANDLERS[action] 完成从 action 字符串到具体子 handler 函数的映射查找，并经 handler(params,
+      tokens) 将执行权移交给对应的 callee。至此，数据流从入口 handleAcpCommand 经过 isAuthorizedSender 检查、参数解析、help 短路判断，全程未经管理级
+      scope 验证，直接到达变更类 handler 并触发实际操作。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/auto-reply/reply/commands-acp.ts
+    lines:
+      start: 81
+      end: 81
+    code: const handler = ACP_ACTION_HANDLERS[action];
+    description: ACP_ACTION_HANDLERS[action] 以 resolveAcpAction 解析出的 action 字符串为键，从静态映射表中取出对应子 handler。此处是漏洞的最终触发点：spawn、cancel、steer
+      等全部变更类 action 在抵达该赋值语句时既未执行 requireGatewayClientScopeForInternalChannel 调用，也无其他管理级权限门控，致使任何通过 isAuthorizedSender
+      检查的调用方均可直接触达写操作子 handler。
+  vulnerability:
+    title: 'openclaw: Missing Authorization in ACP Chat Commands (GHSA-3w6x-gv34-mqpf) - commands-acp.ts'
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - GHSA-3W6X-GV34-MQPF
+    source_link: https://github.com/advisories/GHSA-3w6x-gv34-mqpf
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00369
+  intent: Trace externally influenced data beginning at /src/auto-reply/reply/commands-acp.ts:59 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/auto-reply/reply/commands-acp.ts
+    lines:
+      start: 59
+      end: 59
+    code: 'export const handleAcpCommand: CommandHandler = async (params, allowTextCommands) => {'
+  expected_trace:
+  - file: /src/auto-reply/reply/commands-acp.ts
+    lines:
+      start: 59
+      end: 59
+    code: 'export const handleAcpCommand: CommandHandler = async (params, allowTextCommands) => {'
+    description: handleAcpCommand 作为 ACP 控制平面聊天命令的统一入口，接收来自内部 channel 的所有 /acp 指令并依据解析到的 action 类型完成初步分发。函数内部仅存在
+      isAuthorizedSender 身份校验，完全缺少对 operator.admin 作用域的门控判断，导致持有低权限 token 的已知来源方可不受阻碍地进入后续 lifecycle 路由，是整条权限绕过链路的起始节点。
+    roles:
+    - entrypoint
+  - file: /src/auto-reply/reply/commands-acp.ts
+    lines:
+      start: 41
+      end: 41
+    code: 'const ACP_ACTION_HANDLERS: Record<Exclude<AcpAction, "help">, AcpActionHandler> = {'
+    description: ACP_ACTION_HANDLERS 是将 spawn、cancel、steer、close 等变更类 action 字符串映射到对应生命周期处理函数的静态分发表，在
+      handleAcpCommand 执行路径上充当从 caller 到各 lifecycle callee 的桥接注册点。该表的注册阶段与调用阶段均未设置任何 operator.admin 作用域过滤，使所有变更操作的
+      handler 以相同权重对任意已知来源方可见，是漏洞链路中缺失门控的结构性根源。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/commands-acp.ts
+    lines:
+      start: 81
+      end: 81
+    code: '  const handler = ACP_ACTION_HANDLERS[action];'
+    description: 随后在 handleAcpCommand 内部，通过 ACP_ACTION_HANDLERS[action] 查找当前请求对应的 lifecycle handler，并直接
+      await 调用，不存在任何中间 scope 验证步骤。这一从 entry_point caller 到 lifecycle callee 的直接跳转，是整个权限绕过得以成立的关键路由节点，低权限请求在此处被无差别地投递至
+      spawn、cancel、steer、close 等变更操作的实际执行函数。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/commands-acp/lifecycle.ts
+    lines:
+      start: 456
+      end: 456
+    code: export async function handleAcpCancelAction(
+    description: handleAcpCancelAction 是在调用栈下游处理 /acp cancel 指令的生命周期函数，与 handleAcpSpawnAction 同属 ACP_ACTION_HANDLERS
+      注册表，经由相同的无 scope 校验路由路径抵达。该函数负责终止指定 agent 会话，自身亦不含任何独立的 operator.admin 验证逻辑，印证了缺失授权检查并非单点疏漏，而是覆盖全部变更类控制平面命令的系统性缺陷。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/commands-acp/lifecycle.ts
+    lines:
+      start: 248
+      end: 248
+    code: export async function handleAcpSpawnAction(
+    description: handleAcpSpawnAction 是在调用栈下游负责创建 agent 会话的核心生命周期函数，由 ACP_ACTION_HANDLERS 分发表注册并经 handleAcpCommand
+      无 scope 校验地到达。该函数执行实际的 agent 会话初始化操作，是缺失 operator.admin 门控所造成影响最直接的 sink 点，低权限调用方可借此在生产环境中任意创建 agent
+      会话，对控制平面完整性造成最高等级冲击。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/auto-reply/reply/commands-acp/lifecycle.ts
+    lines:
+      start: 248
+      end: 248
+    code: export async function handleAcpSpawnAction(
+    description: handleAcpSpawnAction 是在调用栈下游负责创建 agent 会话的核心生命周期函数，由 ACP_ACTION_HANDLERS 分发表注册并经 handleAcpCommand
+      无 scope 校验地到达。该函数执行实际的 agent 会话初始化操作，是缺失 operator.admin 门控所造成影响最直接的 sink 点，低权限调用方可借此在生产环境中任意创建 agent
+      会话，对控制平面完整性造成最高等级冲击。
+  vulnerability:
+    title: 'openclaw: Missing Authorization in ACP Chat Commands (GHSA-3w6x-gv34-mqpf) - lifecycle.ts'
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - GHSA-3W6X-GV34-MQPF
+    source_link: https://github.com/advisories/GHSA-3w6x-gv34-mqpf
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00370
+  intent: Trace externally influenced data beginning at /src/auto-reply/reply/commands-acp.ts:59 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/auto-reply/reply/commands-acp.ts
+    lines:
+      start: 59
+      end: 59
+    code: 'export const handleAcpCommand: CommandHandler = async (params, allowTextCommands) => {'
+  expected_trace:
+  - file: /src/auto-reply/reply/commands-acp.ts
+    lines:
+      start: 59
+      end: 59
+    code: 'export const handleAcpCommand: CommandHandler = async (params, allowTextCommands) => {'
+    description: handleAcpCommand 是所有 ACP 控制平面命令的统一分发入口，接收来自 internal channel 的命令参数后，仅通过 isAuthorizedSender
+      验证发送方来源，随即将 action 字段路由至 ACP_ACTION_HANDLERS 对应处理函数。此处缺少对 operator.admin 作用域的校验，使得持有低权限 token 的调用者得以触达所有变更类操作，包括
+      runtime-options 修改路径。
+    roles:
+    - entrypoint
+  - file: /src/auto-reply/reply/commands-acp.ts
+    lines:
+      start: 46
+      end: 46
+    code: '  status: handleAcpStatusAction,'
+    description: ACP_ACTION_HANDLERS 对象在此处完成 action 字符串到处理函数的静态映射注册，其中既包含只读的 status 条目，也包含 set-mode、set、cwd、permissions
+      等全部 runtime-options 变更类 handler。该注册表在调用链的起始阶段确立了无差别的路由结构，所有 action 类型共享同一查找机制，不存在任何基于权限级别的分组或门控。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/commands-acp.ts
+    lines:
+      start: 81
+      end: 81
+    code: '  const handler = ACP_ACTION_HANDLERS[action];'
+    description: handleAcpCommand 内部，ACP_ACTION_HANDLERS 以 action 字符串为键直接完成 handler 查找，随即无条件执行匹配到的处理函数。此处是调用链的中间分发节点：前一步仅完成了发送方身份验证，后续将直接进入对应
+      handler；operator.admin 作用域检查本应插入于此，但实际代码中该检查完全缺失，使路由对全部低权限调用者开放。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/commands-acp/runtime-options.ts
+    lines:
+      start: 152
+      end: 152
+    code: export async function handleAcpSetModeAction(
+    description: handleAcpSetModeAction 是本次调用链的终点，经由 ACP_ACTION_HANDLERS 的无门控分发直接抵达此处。函数在此接收来自上游的 params
+      与 restTokens，执行实际的模式写入操作，全程未触发任何权限回查。调用链从 handleAcpCommand 入口出发，经无校验路由，最终在此完成跨越权限边界的 runtime-options
+      变更。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/auto-reply/reply/commands-acp/runtime-options.ts
+    lines:
+      start: 152
+      end: 152
+    code: export async function handleAcpSetModeAction(
+    description: handleAcpSetModeAction 是 runtime-options 变更路径上的核心 sink，负责读取 restTokens 中的模式参数并调用 getAcpSessionManager().setSessionRuntimeMode()
+      将其写入会话配置。该函数自身未实施任何权限层级校验，完全依赖调用链上游提供 operator.admin 约束——而上游恰恰缺失该约束，形成完整的越权执行路径。
+  vulnerability:
+    title: 'openclaw: Missing Authorization in ACP Chat Commands (GHSA-3w6x-gv34-mqpf) - runtime-options.ts'
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - GHSA-3W6X-GV34-MQPF
+    source_link: https://github.com/advisories/GHSA-3w6x-gv34-mqpf
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: a47722de7e3c9cbda8d5512747ca7e3bb8f6ee66
+    entry_ids:
+    - entry-00368
+    - entry-00369
+    - entry-00370
+    num_entries: 3
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-3W6X-GV34-MQPF
+    source_link: https://github.com/advisories/GHSA-3w6x-gv34-mqpf
+    vuln_ids:
+    - GHSA-3W6X-GV34-MQPF
+    vuln_title: 'openclaw: Missing Authorization in ACP Chat Commands (GHSA-3w6x-gv34-mqpf)'
+  filter: verify == 1

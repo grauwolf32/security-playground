@@ -1,0 +1,134 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00240
+  intent: Trace externally influenced data beginning at /src/infra/exec-approvals-analysis.ts:70 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/infra/exec-approvals-analysis.ts
+    lines:
+      start: 70
+      end: 70
+    code: '  const envPath = env?.PATH ?? env?.Path ?? process.env.PATH ?? process.env.Path ?? "";'
+  expected_trace:
+  - file: /src/infra/exec-approvals-analysis.ts
+    lines:
+      start: 70
+      end: 70
+    code: '  const envPath = env?.PATH ?? env?.Path ?? process.env.PATH ?? process.env.Path ?? "";'
+    description: 从传入环境对象或进程环境中提取 PATH 字符串，作为后续可执行文件搜索的目录序列来源。此处是漏洞链路的起点：若调用方环境中的 PATH 被攻击者提前注入恶意目录，该字符串将原封不动地流入
+      resolveExecutablePath 的路径遍历逻辑，为后续目录未校验的授权判断埋下隐患。
+    roles:
+    - entrypoint
+  - file: /src/infra/exec-approvals-analysis.ts
+    lines:
+      start: 87
+      end: 87
+    code: '  for (const entry of entries) {'
+    description: 位于 resolveExecutablePath 函数内部，从 caller（exec-approvals-analysis 模块的上层分析逻辑）流向此处的遍历步骤。循环依次检查
+      envPath 分割出的各目录 entry，对每个目录拼接候选路径并测试其可执行性；一旦发现第一个匹配的文件即返回，无论该目录是否属于受信范围。此逻辑直接将攻击者注入的 PATH 靠前目录视为合法搜索起点。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-analysis.ts
+    lines:
+      start: 107
+      end: 107
+    code: '  const resolvedPath = resolveExecutablePath(rawExecutable, cwd, env);'
+    description: 随后在分析函数中调用 resolveExecutablePath，将 rawExecutable、cwd 及 env 传入，从 callee 取回完整的 resolvedPath。取回后立即执行
+      path.basename(resolvedPath) 得到 executableName，目录部分在此步骤被丢弃，仅保留文件名。这一截断操作使下游 allowlist 模块永远无法感知可执行文件真实所在的目录，是漏洞链路上关键的信息丢失节点。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 80
+      end: 80
+    code: '  const execName = resolution?.executableName?.toLowerCase();'
+    description: 在调用栈下游的 isSafeBinUsage 函数中，从 caller 传入的 resolution 对象取出 executableName 并转为小写，赋给 execName。此时
+      execName 已是纯文件名字符串，resolution.resolvedPath 中携带的目录信息虽仍然存在于同一对象内，却未被引用。随后的 safeBins 比对将完全依赖这个脱离了路径上下文的文件名，为漏洞的最终触发做好铺垫。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 84
+      end: 84
+    code: '  const matchesSafeBin ='
+    description: 紧接 execName 提取之后，此处承接 caller 流经 execName 赋值步骤后的控制流，正式计算 matchesSafeBin。params.safeBins.has(execName)
+      的 Set 查找以纯文件名为键，与 resolvedPath 的目录部分完全解耦。若文件名命中白名单，matchesSafeBin 立即置为 true，此后流程不再有任何机会对目录合法性进行二次检查。
+    roles:
+    - trace
+    - critical_operation
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 90
+      end: 90
+    code: '  if (!resolution?.resolvedPath) {'
+    description: 在 matchesSafeBin 赋值之后，控制流进入对 resolvedPath 的存在性检查。此处仅验证 resolution.resolvedPath 是否为非空值，若路径字符串非空则直接跳过
+      return false 分支继续执行。检查粒度仅为有无路径，而非路径是否来自受信目录，恶意路径（如指向攻击者目录的完整绝对路径）因非空而顺利通过，授权流程继续向下推进。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 127
+      end: 127
+    code: '  return true;'
+    description: 漏洞链路在此处完成闭合：isSafeBinUsage 函数经过文件名命中白名单、resolvedPath 非空两项检查后，向 caller（evaluateSegments）返回
+      true，声明本次命令使用属于合法 safeBin 范围。整个函数体内始终未对 resolvedPath 的父目录执行任何受信验证，因此此 return true 实际上等同于对恶意路径颁发了与合法系统二进制相同的授权。
+    roles:
+    - trace
+  - file: /src/agents/bash-tools.exec.ts
+    lines:
+      start: 707
+      end: 707
+    code: '        const allowlistEval = evaluateShellAllowlist({'
+    description: 调用栈的上游入口，位于 bash-tools.exec 模块的命令执行处理逻辑中，作为 caller 将 command、safeBins、cwd 及 env 打包传入
+      evaluateShellAllowlist，触发从此处向下游 evaluateSegments 再到 isSafeBinUsage 的整条 allowlist 评估链路。env 参数中携带的
+      PATH 值此刻尚未经过任何目录可信度过滤，最终将驱动有缺陷的 safeBin 校验流程得出 allowlistSatisfied = true 的结论。
+    roles:
+    - trace
+  - file: /src/agents/bash-tools.exec.ts
+    lines:
+      start: 907
+      end: 907
+    code: '        if (hostSecurity === "allowlist" && (!analysisOk || !allowlistSatisfied)) {'
+    description: 链路的终点，bash-tools.exec 的安全门控逻辑。在 evaluateShellAllowlist 返回 allowlistSatisfied = true 之后，此处的条件判断要求
+      allowlistSatisfied 为 false 才能触发拒绝分支，而经由有缺陷的 safeBin 路径校验所产生的 true 值使条件恒不成立，exec 命令因此顺利绕过最终拦截，进入实际执行阶段。至此，整条从
+      PATH 注入到命令执行的授权绕过链路全部贯通。
+    roles:
+    - trace
+  critical_operation:
+    file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 84
+      end: 84
+    code: '  const matchesSafeBin ='
+    description: 计算 matchesSafeBin 的赋值表达式，通过 params.safeBins.has(execName) 判断文件名是否命中白名单。此处是漏洞的核心缺陷点：比对逻辑只基于纯文件名，完全缺失对
+      resolvedPath 父目录是否属于受信路径的校验。即使 resolvedPath 指向攻击者放置于任意目录下的恶意二进制，只要文件名命中白名单，matchesSafeBin 便为 true，为授权绕过提供直接条件。
+  vulnerability:
+    title: openclaw safeBins allowlist validation bypass via PATH manipulation
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - CVE-2026-32015
+    - GHSA-G75X-8QQM-2VXP
+    source_link: https://github.com/advisories/GHSA-g75x-8qqm-2vxp
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 42d2a6188864a9c114209e35b8ea3c192792667c
+    entry_ids:
+    - entry-00240
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-G75X-8QQM-2VXP
+    source_link: https://github.com/advisories/GHSA-g75x-8qqm-2vxp
+    vuln_ids:
+    - CVE-2026-32015
+    - GHSA-G75X-8QQM-2VXP
+    vuln_title: openclaw safeBins allowlist validation bypass via PATH manipulation
+  filter: verify == 1

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 from urllib.parse import quote
 
@@ -13,6 +13,7 @@ from .errors import ContractorError
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 MAX_COLLECTION_ITEMS = 10_000
 TERMINAL_STATES = {"succeeded", "failed", "cancelled"}
+AUDIT_TERMINAL_STATES = {"completed", "failed", "cancelled"}
 
 
 class ContractorRequestError(ContractorError):
@@ -63,10 +64,25 @@ class ContractorV2Client:
         description: str,
         idempotency_key: str,
     ) -> dict[str, Any]:
+        return self.create_project(
+            kind="evaluation",
+            name=name,
+            description=description,
+            idempotency_key=idempotency_key,
+        )
+
+    def create_project(
+        self,
+        *,
+        kind: str,
+        name: str,
+        description: str,
+        idempotency_key: str,
+    ) -> dict[str, Any]:
         response = self._request(
             "POST",
             "/v1/projects",
-            json={"kind": "evaluation", "name": name, "description": description},
+            json={"kind": kind, "name": name, "description": description},
             headers={"Idempotency-Key": idempotency_key},
             expected={200, 201},
         )
@@ -246,9 +262,93 @@ class ContractorV2Client:
         )
         return self._json_object(response)
 
+    def create_audit(
+        self,
+        project_id: str,
+        *,
+        profile: dict[str, str],
+        inputs: dict[str, dict[str, str]],
+        scope: dict[str, str] | None = None,
+        runtime_labels: Iterable[str] = (),
+        idempotency_key: str,
+    ) -> tuple[dict[str, Any], str]:
+        response = self._request(
+            "POST",
+            f"/v1/projects/{_segment(project_id)}/audits",
+            json={
+                "profile": profile,
+                "inputs": inputs,
+                "scope": scope or {},
+                "runtimeLabels": sorted(set(runtime_labels)),
+            },
+            headers={"Idempotency-Key": idempotency_key},
+            expected={200, 201},
+        )
+        return self._json_object(response), response.headers.get("ETag", "")
+
     def get_audit(self, audit_id: str) -> tuple[dict[str, Any], str]:
         response = self._request("GET", f"/v1/audits/{_segment(audit_id)}", expected={200})
         return self._json_object(response), response.headers.get("ETag", "")
+
+    def start_audit(
+        self,
+        audit_id: str,
+        *,
+        etag: str,
+        idempotency_key: str,
+    ) -> tuple[dict[str, Any], str]:
+        if not etag:
+            raise ContractorError("Contractor Audit response has no ETag")
+        response = self._request(
+            "POST",
+            f"/v1/audits/{_segment(audit_id)}/start",
+            headers={"If-Match": etag, "Idempotency-Key": idempotency_key},
+            expected={200},
+        )
+        payload = self._json_object(response)
+        audit = payload.get("audit")
+        if not isinstance(audit, dict):
+            raise ContractorError("Contractor Audit start response has no audit")
+        return audit, response.headers.get("ETag", "")
+
+    def wait_for_audit(
+        self,
+        audit_id: str,
+        *,
+        timeout: float,
+        poll_interval: float = 1.0,
+        on_poll: Callable[[dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any]:
+        deadline = time.monotonic() + timeout
+        last: dict[str, Any] = {}
+        etag = ""
+        while time.monotonic() < deadline:
+            last, etag = self.get_audit(audit_id)
+            if on_poll is not None:
+                on_poll(last)
+            if last.get("state") in AUDIT_TERMINAL_STATES:
+                return last
+            time.sleep(poll_interval)
+        if etag:
+            self.cancel_audit(
+                audit_id,
+                etag=etag,
+                idempotency_key=f"playground-audit-timeout-{audit_id}",
+            )
+        raise ContractorError(
+            f"Contractor Audit {audit_id} exceeded {timeout:.0f}s "
+            f"(last state {last.get('state')!r})"
+        )
+
+    def cancel_audit(self, audit_id: str, *, etag: str, idempotency_key: str) -> None:
+        if not etag:
+            raise ContractorError("Contractor Audit response has no ETag")
+        self._request(
+            "POST",
+            f"/v1/audits/{_segment(audit_id)}/cancel",
+            headers={"If-Match": etag, "Idempotency-Key": idempotency_key},
+            expected={202, 409},
+        )
 
     def list_audit_items(self, audit_id: str) -> list[dict[str, Any]]:
         return self._list_audit_collection(audit_id, "items")

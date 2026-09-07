@@ -1,0 +1,229 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00379
+  intent: Trace externally influenced data beginning at /src/gateway/server/ws-connection/message-handler.ts:132
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 132
+      end: 132
+    code: 'export function attachGatewayWsMessageHandler(params: {'
+  expected_trace:
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 132
+      end: 132
+    code: 'export function attachGatewayWsMessageHandler(params: {'
+    description: attachGatewayWsMessageHandler 是网关 WebSocket 消息处理模块的导出入口函数，向 socket 注册消息事件监听器并初始化 connect
+      握手、设备鉴权及权限检查等全部下游逻辑。在漏洞链路中，此函数是攻击面的起点：携带提权 scopes 字段的 connect 帧从此处进入处理管道，随后沿调用栈流向设备配对与 scope 升级判断路径。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 344
+      end: 344
+    code: const connectParams = frame.params as ConnectParams;
+    description: 在 connect 帧处理分支内，frame.params 被直接类型断言为 ConnectParams，其中包含客户端自行声明的 scopes 数组。此处是用户可控数据进入处理管道的第一个显式截取点；connectParams.scopes
+      在调用栈下游将被提取，并参与判断是否触发 scope 升级路径。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 702
+      end: 702
+    code: if (device && devicePublicKey && !skipPairing) {
+    description: 随后执行到设备配对前置守卫：仅当 device 对象存在、devicePublicKey 非空且 skipPairing 为 false 时，控制流才进入配对检查块。持有
+      operator.read 凭证的已配对设备满足全部三个条件，顺利通过此守卫；在调用栈下游，此处是流向 scope 升级逻辑的必经入口。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 868
+      end: 868
+    code: if (scopes.length > 0) {
+    description: 在调用栈下游的 scope 升级分支入口，if (scopes.length > 0) 判断 connect 请求是否携带非空 scopes。由于 connectParams
+      中声明了 operator.admin，条件成立，控制流随即进入 scope 升级处理块，并在 !scopesAllowed 子分支中触发对 requirePairing("scope-upgrade")
+      的调用。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 883
+      end: 883
+    code: const ok = await requirePairing("scope-upgrade");
+    description: 在 !scopesAllowed 分支（请求的 operator.admin 超出已配对的 operator.read 范围）中，requirePairing("scope-upgrade")
+      被调用，作为 caller 向内部配对例程下潜。在调用栈下游，requirePairing 将执行 shouldAllowSilentLocalPairing 以决定是否绕过交互审批；此处是
+      scope 升级审批路径的关键分叉点。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/handshake-auth-helpers.ts
+    lines:
+      start: 49
+      end: 49
+    code: 'export function shouldAllowSilentLocalPairing(params: {'
+    description: shouldAllowSilentLocalPairing 是本漏洞的根因函数，其声明接收含 reason、isLocalClient、hasOriginHeader 等字段的参数对象。从
+      requirePairing 流入此函数时，它对 reason === "scope-upgrade" 且 isLocalClient === true 的情形未加区分地返回 true，使 scope
+      升级请求与普通首次配对同样被允许走静默自动审批路径，缺失了对权限提升的额外约束。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 760
+      end: 760
+    code: 'silent: allowSilentLocalPairing,'
+    description: 随后在 requestDevicePairing 的参数构造处，shouldAllowSilentLocalPairing 的返回值被赋予 silent 字段并传入调用。当
+      allowSilentLocalPairing 为 true 时，配对请求以静默模式提交，服务端无需等待用户交互即可自动批准；此参数传递是将根因函数的错误结论转化为实际自动审批行为的桥梁，衔接上游漏洞判断与下游
+      ensureDeviceToken 路径。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 898
+      end: 898
+    code: '? await ensureDeviceToken({ deviceId: device.id, role, scopes })'
+    description: trace 路径终点：从 if(pairing.request.silent===true) 条件分支（caller）流向 ensureDeviceToken（callee），以提升后的
+      scopes 完成 deviceToken 签发，与 critical_operation 重合，标志权限提升链路在此收束。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 898
+      end: 898
+    code: '? await ensureDeviceToken({ deviceId: device.id, role, scopes })'
+    description: ensureDeviceToken 在静默配对自动完成后被调用，以攻击者声明的 scopes（含 operator.admin）为实参，为 device.id 对应的设备签发新
+      deviceToken。这是整条漏洞链路的最终产物：凭证携带提升后的权限 scope，且全程未经任何显式用户审批，攻击者由此获得对节点的 operator.admin 级控制能力。
+  vulnerability:
+    title: openclaw Silent Privilege Escalation via Gateway Reconnection (operator.read to operator.admin)
+    category_l1: 业务逻辑
+    category_l2: BL-PRIV-ESC(特权提升)
+    ids:
+    - GHSA-FQW4-MPH7-2VR8
+    source_link: https://github.com/advisories/GHSA-fqw4-mph7-2vr8
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00380
+  intent: Trace externally influenced data beginning at /src/gateway/server/ws-connection/message-handler.ts:220
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 220
+      end: 220
+    code: '  const isLocalClient = isLocalDirectRequest(upgradeReq, trustedProxies, allowRealIpFallback);'
+  expected_trace:
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 220
+      end: 220
+    code: '  const isLocalClient = isLocalDirectRequest(upgradeReq, trustedProxies, allowRealIpFallback);'
+    description: isLocalDirectRequest checks the upgrade request headers against trustedProxies to classify
+      the connecting peer as local or remote. The resulting isLocalClient boolean is stored in outer scope
+      and later passed to shouldAllowSilentLocalPairing, where it acts as the primary condition that allows
+      a scope-upgrade request to bypass user approval entirely.
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 876
+      end: 876
+    code: '                const scopesAllowed = roleScopesAllow({'
+    description: roleScopesAllow is called to test whether the device's already-paired scopes cover the
+      scopes declared in the current reconnect request. When a device holding only operator.read requests
+      operator.admin, the check returns false; the caller then falls through to await requirePairing("scope-upgrade"),
+      entering the downstream code path that silently escalates the device's privileges.
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 883
+      end: 883
+    code: '                  const ok = await requirePairing("scope-upgrade");'
+    description: requirePairing is called with "scope-upgrade" after scopesAllowed returns false. Inside,
+      shouldAllowSilentLocalPairing is invoked using the isLocalClient flag from trace[0]; because the
+      client is local and carries no Origin header, the function returns true, setting allowSilentLocalPairing
+      to true and routing requestDevicePairing through silent auto-approval without user interaction.
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/handshake-auth-helpers.ts
+    lines:
+      start: 49
+      end: 49
+    code: 'export function shouldAllowSilentLocalPairing(params: {'
+    description: 'shouldAllowSilentLocalPairing evaluates isLocalClient, hasBrowserOriginHeader, and reason,
+      returning true when the client is local, the Origin header is absent, and reason is "scope-upgrade".
+      Root defect: scope-upgrade should always require manual approval, but the function approves it silently
+      for local clients, making privilege escalation indistinguishable from a first-time pairing.'
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 760
+      end: 760
+    code: '              silent: allowSilentLocalPairing,'
+    description: allowSilentLocalPairing, set to true by shouldAllowSilentLocalPairing, is written as
+      the silent property in the options passed to requestDevicePairing. Propagating this flag into the
+      pairing record causes downstream approval logic to treat the scope-upgrade request as pre-authorized,
+      skipping user confirmation and letting the caller proceed to ensureDeviceToken without any human
+      gate.
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 898
+      end: 898
+    code: '          ? await ensureDeviceToken({ deviceId: device.id, role, scopes })'
+    description: ensureDeviceToken is awaited with the elevated scopes granted by the silently-approved
+      pairing created upstream in trace[4]. It signs and stores a new device token for device.id carrying
+      the operator.admin scope, delivering the final artifact of the privilege-escalation chain to the
+      reconnecting client with no explicit approval having been recorded anywhere in the call stack.
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 898
+      end: 898
+    code: '          ? await ensureDeviceToken({ deviceId: device.id, role, scopes })'
+    description: 'ensureDeviceToken is awaited with deviceId, role, and the expanded scopes that include
+      operator.admin, minting and persisting a new device token that carries the elevated permission set.
+      This call is the terminal step of the privilege-escalation chain: it issues the token unconditionally
+      because all upstream guards were bypassed by the silent-pairing path, and no user approval was ever
+      sought.'
+  vulnerability:
+    title: openclaw Silent Privilege Escalation via Gateway Reconnection (operator.read to operator.admin)
+    category_l1: 业务逻辑
+    category_l2: BL-PRIV-ESC(特权提升)
+    ids:
+    - GHSA-FQW4-MPH7-2VR8
+    source_link: https://github.com/advisories/GHSA-fqw4-mph7-2vr8
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 19d91aaa8f93587ea086c0b9b4673d9b7b874f74
+    entry_ids:
+    - entry-00379
+    - entry-00380
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-FQW4-MPH7-2VR8
+    source_link: https://github.com/advisories/GHSA-fqw4-mph7-2vr8
+    vuln_ids:
+    - GHSA-FQW4-MPH7-2VR8
+    vuln_title: openclaw Silent Privilege Escalation via Gateway Reconnection (operator.read to operator.admin)
+  filter: verify == 1

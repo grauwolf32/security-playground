@@ -1,0 +1,255 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00194
+  intent: Trace externally influenced data beginning at /src/infra/outbound/message-action-runner.ts:776
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/infra/outbound/message-action-runner.ts
+    lines:
+      start: 776
+      end: 776
+    code: '  await normalizeSandboxMediaParams({'
+  expected_trace:
+  - file: /src/infra/outbound/message-action-runner.ts
+    lines:
+      start: 776
+      end: 776
+    code: '  await normalizeSandboxMediaParams({'
+    description: normalizeSandboxMediaParams 作为媒体处理流程的第一个异步调用，接收携带 mediaPolicy 的参数对象，对沙盒媒体路径执行规范化与边界校验。此处是漏洞链路的检查端起点：路径校验逻辑在本调用内完成，而实际文件读取由下游独立调用负责，两者分离形成了符号链接替换可乘的时间窗口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/infra/outbound/message-action-runner.ts
+    lines:
+      start: 781
+      end: 781
+    code: '  await hydrateAttachmentParamsForAction({'
+    description: hydrateAttachmentParamsForAction 承接 normalizeSandboxMediaParams 完成后的控制流，将 cfg、channel、mediaPolicy
+      等运行时上下文从 message-action-runner 传入 message-action-params 层。随后在函数内部触发 loadWebMedia，正式进入媒体数据加载与读取选项构建阶段。这一步在漏洞链路中扮演调用栈中段桥梁角色，将上游校验后的策略对象向下游读取逻辑传递。
+    roles:
+    - trace
+  - file: /src/infra/outbound/message-action-params.ts
+    lines:
+      start: 258
+      end: 258
+    code: '    const media = await loadWebMedia('
+    description: loadWebMedia 在 hydrateAttachmentParamsForAction 内部被调用，接收 mediaSource 以及由 buildAttachmentMediaLoadOptions
+      内联构建的加载选项。该选项构建过程将先行执行，在其中完成 sandbox 模式判断并装配 readFile 回调。随后 loadWebMedia 持有这份含无边界约束读取函数的选项对象展开媒体获取，在漏洞链路中充当连接参数水合与文件读取的承载节点。
+    roles:
+    - trace
+  - file: /src/infra/outbound/message-action-params.ts
+    lines:
+      start: 212
+      end: 212
+    code: '  if (params.policy.mode === "sandbox") {'
+    description: params.policy.mode 的沙盒模式分支检测位于 buildAttachmentMediaLoadOptions 内部，由 loadWebMedia 参数构建流程触发进入。此判断决定是否进入
+      sandbox 专属返回路径——若条件成立，随即执行下一行装配 readFile 回调。在漏洞链路中，这一分支正确识别了沙盒场景，却未在返回值中加入路径边界约束，构成识别与防护脱节的关键决策点。
+    roles:
+    - trace
+  - file: /src/infra/outbound/message-action-params.ts
+    lines:
+      start: 216
+      end: 216
+    code: '      readFile: (filePath: string) => fs.readFile(filePath),'
+    description: readFile 回调作为调用链的末端节点，由 buildAttachmentMediaLoadOptions 在 sandbox 分支中组装并返回，最终被 loadWebMedia
+      在媒体读取阶段调用。此回调将 filePath 直接传递给原生 fs.readFile，不重复执行 realpath 解析或 sandboxRoot 边界断言。在漏洞链路中，这是 use 阶段的实际执行位置：上游
+      check 阶段完成后到达此处，若路径在窗口期内已被替换，文件读取将越出沙盒边界。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/infra/outbound/message-action-params.ts
+    lines:
+      start: 216
+      end: 216
+    code: '      readFile: (filePath: string) => fs.readFile(filePath),'
+    description: readFile 回调被构造为直接调用原生 fs.readFile(filePath)，不附加任何 sandboxRoot 边界约束。这是漏洞链路的实际触发点：前序路径校验已在调用栈上游完成，但此处的文件读取完全绕过了边界守卫，若在校验完成后符号链接已被替换，fs.readFile
+      将无感知地读取沙盒外的任意路径，完成沙盒逃逸。
+  vulnerability:
+    title: openclaw sandbox TOCTOU race condition via symlink in media handling - message-action-params.ts
+    category_l1: 越界文件读取
+    category_l2: 沙盒逃逸
+    ids:
+    - GHSA-7XMQ-G46G-F8PV
+    source_link: https://github.com/advisories/GHSA-7xmq-g46g-f8pv
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00195
+  intent: Trace externally influenced data beginning at /src/agents/tools/image-tool.ts:481 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/tools/image-tool.ts
+    lines:
+      start: 481
+      end: 490
+    code: "            ? await resolveSandboxedBridgeMediaPath({\n                sandbox: sandboxConfig,\n\
+      \                mediaPath: resolvedImage,\n                inboundFallbackDir: \"media/inbound\"\
+      ,\n              })\n            : {\n                resolved: resolvedImage.startsWith(\"file://\"\
+      )\n                  ? resolvedImage.slice(\"file://\".length)\n                  : resolvedImage,\n\
+      \              };"
+  expected_trace:
+  - file: /src/agents/tools/image-tool.ts
+    lines:
+      start: 481
+      end: 490
+    code: "            ? await resolveSandboxedBridgeMediaPath({\n                sandbox: sandboxConfig,\n\
+      \                mediaPath: resolvedImage,\n                inboundFallbackDir: \"media/inbound\"\
+      ,\n              })\n            : {\n                resolved: resolvedImage.startsWith(\"file://\"\
+      )\n                  ? resolvedImage.slice(\"file://\".length)\n                  : resolvedImage,\n\
+      \              };"
+    description: 当 sandboxConfig 已配置时，此处触发 resolveSandboxedBridgeMediaPath 对媒体路径做 realpath 展开与沙盒根目录边界断言，将结果存入
+      resolvedPathInfo；否则直接剥离 file:// 前缀。该分支是整条漏洞链路的检查端（check），路径合规性验证在此完成，但校验结果仅以字符串形式保存，与后续读取操作之间不存在原子性绑定，竞态窗口由此开启。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/agents/tools/image-tool.ts
+    lines:
+      start: 491
+      end: 491
+    code: '        const resolvedPath = isDataUrl ? null : resolvedPathInfo.resolved;'
+    description: 从 resolveSandboxedBridgeMediaPath 返回后，此处将 resolvedPathInfo.resolved 字段提取为局部变量 resolvedPath，完成从
+      check 阶段到 use 阶段的路径传递。在调用栈下游，这是校验结果从解析函数流向媒体读取函数的中间节点；随后该变量将被直接传入 loadWebMedia，而在字符串赋值之后不再有任何与磁盘状态的同步屏障。
+    roles:
+    - trace
+  - file: /src/agents/tools/image-tool.ts
+    lines:
+      start: 496
+      end: 501
+    code: "            ? await loadWebMedia(resolvedPath ?? resolvedImage, {\n                maxBytes,\n\
+      \                sandboxValidated: true,\n                readFile: (filePath) =>\n            \
+      \      sandboxConfig.bridge.readFile({ filePath, cwd: sandboxConfig.root }),\n              })"
+    description: 随后，resolvedPath（或原始 resolvedImage）作为参数流入 loadWebMedia，sandboxValidated 标记为 true 表示由 caller
+      负责边界检查、callee 不再重复校验。readFile 回调封装了 bridge.readFile 调用，最终在 callee 内部执行实际磁盘读取。这是从 caller 流向 callee
+      的最后一段传递，也是竞态窗口内路径被替换后效果得以兑现的位置，use 端的越界读取在此发生。
+    roles:
+    - trace
+  - file: /src/agents/tools/image-tool.ts
+    lines:
+      start: 499
+      end: 500
+    code: "                readFile: (filePath) =>\n                  sandboxConfig.bridge.readFile({\
+      \ filePath, cwd: sandboxConfig.root }),"
+    description: 该回调是漏洞链路中的使用端（use），将 filePath 直接传入 sandboxConfig.bridge.readFile，cwd 设为沙盒根目录，但 bridge
+      实现本身不对 filePath 做二次 realpath 展开或边界断言。若调用链上游的路径校验已完成但 filePath 在竞态窗口内已被替换为沙盒外符号链接，bridge.readFile
+      将无条件跟随该链接读取宿主机任意文件，形成越界文件读取。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/agents/tools/image-tool.ts
+    lines:
+      start: 499
+      end: 500
+    code: "                readFile: (filePath) =>\n                  sandboxConfig.bridge.readFile({\
+      \ filePath, cwd: sandboxConfig.root }),"
+    description: 该回调是漏洞链路中的使用端（use），将 filePath 直接传入 sandboxConfig.bridge.readFile，cwd 设为沙盒根目录，但 bridge
+      实现本身不对 filePath 做二次 realpath 展开或边界断言。若调用链上游的路径校验已完成但 filePath 在竞态窗口内已被替换为沙盒外符号链接，bridge.readFile
+      将无条件跟随该链接读取宿主机任意文件，形成越界文件读取。
+  vulnerability:
+    title: openclaw sandbox TOCTOU race condition via symlink in media handling - image-tool.ts
+    category_l1: 越界文件读取
+    category_l2: 沙盒逃逸
+    ids:
+    - GHSA-7XMQ-G46G-F8PV
+    source_link: https://github.com/advisories/GHSA-7xmq-g46g-f8pv
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00196
+  intent: Trace externally influenced data beginning at /src/agents/pi-embedded-runner/run/images.ts:206
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/agents/pi-embedded-runner/run/images.ts
+    lines:
+      start: 206
+      end: 206
+    code: const resolved = await resolveSandboxedBridgeMediaPath({
+  expected_trace:
+  - file: /src/agents/pi-embedded-runner/run/images.ts
+    lines:
+      start: 206
+      end: 206
+    code: const resolved = await resolveSandboxedBridgeMediaPath({
+    description: resolveSandboxedBridgeMediaPath 调用启动 check 阶段，以 sandbox.root 与 targetPath 为入参执行 realpath
+      展开及沙盒边界断言；函数返回规范化路径字符串后即解除文件系统约束，此后至实际读取前的时间窗口构成 TOCTOU 漏洞链的入口，是校验与使用两阶段分离的逻辑起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/agents/pi-embedded-runner/run/images.ts
+    lines:
+      start: 214
+      end: 214
+    code: targetPath = resolved.resolved;
+    description: 校验完成后，resolved.resolved 被写入 targetPath 局部变量，完成 resolveSandboxedBridgeMediaPath 到调用方的路径传递；此后
+      targetPath 是普通字符串，对应文件系统对象无锁定，check 阶段正式终止，符号链接替换可在此时间窗口内悄然执行。
+    roles:
+    - trace
+  - file: /src/agents/pi-embedded-runner/run/images.ts
+    lines:
+      start: 234
+      end: 234
+    code: const media = options?.sandbox
+    description: '随即，sandbox 分支被选中，caller 以 sandboxValidated: true 和封装了 bridge.readFile 的 readFile 回调构造入参，将
+      targetPath 传入 loadWebMedia；这是从 images.ts caller 流向 media.ts callee 的转接步，use 阶段的实际读取路径由此确定传递。'
+    roles:
+    - trace
+  - file: /src/web/media.ts
+    lines:
+      start: 360
+      end: 360
+    code: data = await readFileOverride(mediaUrl);
+    description: loadWebMedia（media.ts callee）收到调用后，信任 sandboxValidated 标志跳过本地路径白名单校验，继而以 mediaUrl 调用
+      readFileOverride（即注入的 bridge.readFile）；此步是从 loadWebMedia 内部流向 bridge callee 的执行路径，若文件系统对象在时间窗口内已被替换，危险读取于此触发。
+    roles:
+    - trace
+  - file: /src/agents/pi-embedded-runner/run/images.ts
+    lines:
+      start: 238
+      end: 238
+    code: 'readFile: (filePath) =>'
+    description: readFile 覆盖函数将 filePath 不加校验地传入 bridge.readFile，bridge 不对路径执行 realpath 边界再验证；这是从 loadWebMedia
+      caller 流向 bridge callee 的最终一步，TOCTOU 中 check 与 use 的物理分离在此完成——时间窗口内发生的符号链接替换于此得以兑现。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/agents/pi-embedded-runner/run/images.ts
+    lines:
+      start: 238
+      end: 238
+    code: 'readFile: (filePath) =>'
+    description: readFile 回调将 filePath 直接转发至 bridge.readFile，bridge 层不对路径执行 realpath 校验或沙盒边界断言；这是漏洞链的
+      use 阶段执行点，check 阶段结束后若路径已被符号链接替换，此处的磁盘读取将穿越 sandboxRoot 边界，宿主机任意文件内容由此可被读出。
+  vulnerability:
+    title: openclaw sandbox TOCTOU race condition via symlink in media handling - images.ts
+    category_l1: 越界文件读取
+    category_l2: 沙盒逃逸
+    ids:
+    - GHSA-7XMQ-G46G-F8PV
+    source_link: https://github.com/advisories/GHSA-7xmq-g46g-f8pv
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 4320cde91d9574d65dd240f8b033463cc723d6a6
+    entry_ids:
+    - entry-00194
+    - entry-00195
+    - entry-00196
+    - entry-00197
+    num_entries: 4
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-7XMQ-G46G-F8PV
+    source_link: https://github.com/advisories/GHSA-7xmq-g46g-f8pv
+    vuln_ids:
+    - GHSA-7XMQ-G46G-F8PV
+    vuln_title: openclaw sandbox TOCTOU race condition via symlink in media handling
+  filter: verify == 1

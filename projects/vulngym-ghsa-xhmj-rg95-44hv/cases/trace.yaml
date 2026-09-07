@@ -1,0 +1,208 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00467
+  intent: Trace externally influenced data beginning at /packages/server/src/controllers/nodes/index.ts:90
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/server/src/controllers/nodes/index.ts
+    lines:
+      start: 90
+      end: 90
+    code: '        const apiResponse = await nodesService.executeCustomFunction(req.body, workspaceId,
+      orgId)'
+  expected_trace:
+  - file: /packages/server/src/controllers/nodes/index.ts
+    lines:
+      start: 90
+      end: 90
+    code: '        const apiResponse = await nodesService.executeCustomFunction(req.body, workspaceId,
+      orgId)'
+    description: HTTP 控制器接收认证用户提交的自定义函数执行请求，将 req.body（含攻击者可控的 javascriptFunction 字段）连同工作区标识一并转发至服务层。此处是整条攻击链的网络入口，用户提供的脚本字符串从这里进入系统，后续沙箱构造及执行流程均以本次调用所携带的请求体为数据源。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/server/src/services/nodes/index.ts
+    lines:
+      start: 151
+      end: 151
+    code: '        return await executeCustomNodeFunction(executeData)'
+    description: 随后，服务层 nodesService 完成执行参数组装后，从 caller（nodesService.executeCustomFunction）流向 callee（独立工具函数
+      executeCustomNodeFunction），将打包好的 executeData 整体转交。这是控制流离开 server 层进入专用工具模块的中转节点，javascriptFunction
+      字符串随 executeData 继续向下传递。
+    roles:
+    - trace
+  - file: /packages/server/src/utils/executeCustomNodeFunction.ts
+    lines:
+      start: 24
+      end: 24
+    code: '        const jsFunction = typeof body?.javascriptFunction === ''string'' ? body.javascriptFunction
+      : '''''
+    description: 在调用栈下游，executeCustomNodeFunction 从请求体中以类型守卫的方式提取 javascriptFunction 字符串，存入局部变量 jsFunction。此行完成对
+      body 参数的解包操作，不对脚本内容做任何净化或白名单验证，攻击者提供的任意合法 JavaScript 均可原样保留，随后流入节点初始化流程。
+    roles:
+    - trace
+  - file: /packages/server/src/utils/executeCustomNodeFunction.ts
+    lines:
+      start: 49
+      end: 49
+    code: '                const returnData = await newNodeInstance.init(nodeData, '''', options)'
+    description: 随后，executeCustomNodeFunction 实例化 CustomFunction 节点并调用其 init 方法，将含有 jsFunction 的 nodeData
+      与执行选项 options 一并传入。此步骤完成从 caller（executeCustomNodeFunction）到 callee（CustomFunction.init）的控制权移交，用户脚本字符串随
+      nodeData 正式进入组件层执行上下文。
+    roles:
+    - trace
+  - file: /packages/components/nodes/utilities/CustomFunction/CustomFunction.ts
+    lines:
+      start: 140
+      end: 140
+    code: '            const response = await executeJavaScriptCode(javascriptFunction, sandbox)'
+    description: 在调用栈下游，CustomFunction.init 将 javascriptFunction 字符串与预先构造的 sandbox 配置对象一同提交给 executeJavaScriptCode，正式触发
+      NodeVM 沙箱执行。此步骤是 caller（init 方法）向 callee（执行器）传递用户脚本的决定性调用，sandbox 中的 builtin 配置将在此后直接决定沙箱内可访问的模块范围。
+    roles:
+    - trace
+  - file: /packages/components/src/utils.ts
+    lines:
+      start: 1631
+      end: 1631
+    code: '        const builtinDeps = process.env.TOOL_FUNCTION_BUILTIN_DEP'
+    description: 随后进入沙箱选项构造阶段，executeJavaScriptCode 从环境变量 TOOL_FUNCTION_BUILTIN_DEP 读取允许暴露给虚拟机的内置模块列表并赋值给
+      builtinDeps。若该变量包含 http、https 或 net，则这些原生网络模块将在后续步骤中以不受过滤的形式直接注入沙箱，为漏洞最终触发奠定条件。
+    roles:
+    - trace
+  - file: /packages/components/src/utils.ts
+    lines:
+      start: 1640
+      end: 1640
+    code: '        const secureWrappers: ICommonObject = {}'
+    description: 随后初始化空的 secureWrappers 对象，用于存放经 SSRF 代理包装的第三方 HTTP 客户端。在后续逻辑中，仅 axios 与 node-fetch 会被添加至此对象并施加出站请求拦截；http、https、net
+      始终不被纳入 secureWrappers，在最终沙箱配置中形成防护结构性缺口。
+    roles:
+    - trace
+  - file: /packages/components/src/utils.ts
+    lines:
+      start: 1671
+      end: 1671
+    code: '                builtin: builtinDeps,'
+    description: 在调用栈下游，builtinDeps 被直接赋予 NodeVM options 的 builtin 字段，完成沙箱配置的最终组装。此处即 critical_operation
+      所在，http、https、net 等模块以不受任何 SSRF 过滤约束的形式最终注入虚拟机，攻击者的脚本通过 require 获取这些模块后可发起任意出站网络请求。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/components/src/utils.ts
+    lines:
+      start: 1671
+      end: 1671
+    code: '                builtin: builtinDeps,'
+    description: 将 builtinDeps 直接作为 NodeVM 的 builtin 选项写入沙箱配置，使 http、https、net 等原生网络模块在虚拟机内部可被 require
+      调用。与经 secureWrappers 代理的 axios/node-fetch 不同，这三个模块完全绕过 SSRF 防护层；此行是漏洞得以成立的核心缺陷点，攻击者脚本由此获得不受过滤的原生网络访问能力。
+  vulnerability:
+    title: Flowise Custom Function SSRF Protection Bypass via Node.js Built-in Modules - utils.ts
+    category_l1: SSRF
+    category_l2: 沙箱安全控制绕过
+    ids:
+    - GHSA-XHMJ-RG95-44HV
+    source_link: https://github.com/advisories/GHSA-xhmj-rg95-44hv
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00468
+  intent: Trace externally influenced data beginning at /packages/components/src/utils.ts:1494 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /packages/components/src/utils.ts
+    lines:
+      start: 1494
+      end: 1494
+    code: export const executeJavaScriptCode = async (
+  expected_trace:
+  - file: /packages/components/src/utils.ts
+    lines:
+      start: 1494
+      end: 1494
+    code: export const executeJavaScriptCode = async (
+    description: 'executeJavaScriptCode is the exported async function that accepts the user-supplied
+      JavaScript string as its code parameter. It marks the entry point of the SSRF-vulnerable execution
+      path: from this boundary, the untrusted code travels through NodeVM sandbox configuration where
+      the missing network-module restrictions allow it to eventually execute with full HTTP and TCP access.'
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/components/src/utils.ts
+    lines:
+      start: 1663
+      end: 1663
+    code: '        const defaultNodeVMOptions: any = {'
+    description: 'Subsequently, defaultNodeVMOptions is constructed, placing builtinDeps in the builtin
+      field and secureWrappers in the mock field. This is the structural root of the vulnerability: secureWrappers
+      applies SSRF-filtered proxies for axios and node-fetch, but the three native network modules in
+      builtinDeps enter the sandbox without any equivalent filtering.'
+    roles:
+    - trace
+  - file: /packages/components/src/utils.ts
+    lines:
+      start: 1682
+      end: 1682
+    code: '        const vm = new NodeVM(finalNodeVMOptions)'
+    description: NodeVM is then instantiated with finalNodeVMOptions, locking in the network module policy
+      defined in the previous step. From this point, the vm instance is configured to expose http, https,
+      and net to any code it runs; the misconfiguration becomes irrevocable until vm.run is called and
+      the user-supplied code gains unrestricted outbound network access.
+    roles:
+    - trace
+  - file: /packages/components/src/utils.ts
+    lines:
+      start: 1685
+      end: 1685
+    code: '            const response = await vm.run(`module.exports = async function() {${code}}()`,
+      __dirname)'
+    description: 'Finally, vm.run wraps the user-supplied code in an immediately-invoked async function
+      and executes it inside the sandbox configured in preceding steps. This is the terminal step of the
+      exploit chain: because the sandbox grants access to http, https, and net without SSRF interception,
+      the injected code can call those modules to reach internal hosts and services, completing the protection
+      bypass.'
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/components/src/utils.ts
+    lines:
+      start: 1685
+      end: 1685
+    code: '            const response = await vm.run(`module.exports = async function() {${code}}()`,
+      __dirname)'
+    description: vm.run executes the user-supplied code string inside the NodeVM sandbox, wrapping it
+      in an immediately-invoked async function. Because the sandbox was configured with http, https, and
+      net in its builtin list without SSRF-filtering wrappers, code that runs here can call those modules
+      directly to reach arbitrary internal hosts, bypassing the deny list that only intercepts axios and
+      node-fetch.
+  vulnerability:
+    title: Flowise Custom Function SSRF Protection Bypass via Node.js Built-in Modules - utils.ts
+    category_l1: SSRF
+    category_l2: 沙箱安全控制绕过
+    ids:
+    - GHSA-XHMJ-RG95-44HV
+    source_link: https://github.com/advisories/GHSA-xhmj-rg95-44hv
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: f0c1294173a55f26e0b972c39c0c16917f5ca9e7
+    entry_ids:
+    - entry-00467
+    - entry-00468
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: Flowise
+    repo_url: https://github.com/FlowiseAI/Flowise
+    report_id: GHSA-XHMJ-RG95-44HV
+    source_link: https://github.com/advisories/GHSA-xhmj-rg95-44hv
+    vuln_ids:
+    - GHSA-XHMJ-RG95-44HV
+    vuln_title: Flowise Custom Function SSRF Protection Bypass via Node.js Built-in Modules
+  filter: verify == 1

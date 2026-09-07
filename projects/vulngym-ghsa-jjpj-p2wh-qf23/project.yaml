@@ -1,0 +1,38 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-jjpj-p2wh-qf23
+name: VulnGym GHSA-JJPJ-P2WH-QF23
+description: Human-verified VulnGym trace case for n8n at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/n8n-io/n8n
+  revision: 3af9095245be3aaad6bc16622f379f79c6c6068f
+  sparse_paths:
+  - packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+  - packages/nodes-base/nodes/Code/Code.node.ts
+  - packages/nodes-base/nodes/Code/JsTaskRunnerSandbox.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-JJPJ-P2WH-QF23
+  vulnerability_ids:
+  - CVE-2026-27495
+  - GHSA-JJPJ-P2WH-QF23
+  upstream_project: n8n
+  repo_url: https://github.com/n8n-io/n8n
+  commit_sha: 3af9095245be3aaad6bc16622f379f79c6c6068f
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 3af9095245be3aaad6bc16622f379f79c6c6068f
+  source_path: data/entries.jsonl
+  report_id: GHSA-JJPJ-P2WH-QF23
+  entry_ids:
+  - entry-00174
+  - entry-00175
+  license: CC-BY-4.0

@@ -1,0 +1,216 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00509
+  intent: Trace externally influenced data beginning at /extensions/feishu/src/monitor.transport.ts:121
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /extensions/feishu/src/monitor.transport.ts
+    lines:
+      start: 121
+      end: 121
+    code: '    void Promise.resolve(webhookHandler(req, res))'
+  expected_trace:
+  - file: /extensions/feishu/src/monitor.transport.ts
+    lines:
+      start: 121
+      end: 121
+    code: '    void Promise.resolve(webhookHandler(req, res))'
+    description: monitor.transport.ts 的 HTTP 路由层在此以 fire-and-forget 方式调用 webhookHandler，将入站 POST 请求移交至
+      Feishu 事件处理流程。这是认证绕过漏洞的最外层网络入口：req 对象进入系统时尚无任何载荷完整性校验，后续 HMAC 签名是否生效完全取决于 EventDispatcher 在初始化时
+      encryptKey 是否已被正确配置。
+    roles:
+    - entrypoint
+    - trace
+  - file: /extensions/feishu/src/monitor.account.ts
+    lines:
+      start: 533
+      end: 536
+    code: "  const connectionMode = account.config.connectionMode ?? \"websocket\";\n  if (connectionMode\
+      \ === \"webhook\" && !account.verificationToken?.trim()) {\n    throw new Error(`Feishu account\
+      \ \"${accountId}\" webhook mode requires verificationToken`);\n  }"
+    description: 在启动阶段的运行时守卫（L533-536）中，connectionMode 变量确定模式为 webhook 后，monitorSingleAccount 仅检查 account.verificationToken
+      是否存在，缺失则抛出异常。此处缺少对 account.encryptKey 的对等约束，构成漏洞链路的第一处防线缺口：encryptKey 为空时程序不中断，随后继续执行 EventDispatcher
+      的构造与事件处理器的注册流程。
+    roles:
+    - trace
+  - file: /extensions/feishu/src/config-schema.ts
+    lines:
+      start: 241
+      end: 250
+    code: "    const defaultConnectionMode = value.connectionMode ?? \"websocket\";\n    const defaultVerificationTokenConfigured\
+      \ = hasConfiguredSecretInput(value.verificationToken);\n    if (defaultConnectionMode === \"webhook\"\
+      \ && !defaultVerificationTokenConfigured) {\n      ctx.addIssue({\n        code: z.ZodIssueCode.custom,\n\
+      \        path: [\"verificationToken\"],\n        message:\n          'channels.feishu.connectionMode=\"\
+      webhook\" requires channels.feishu.verificationToken',\n      });\n    }"
+    description: 在调用栈的 Zod 配置校验阶段（config-schema.ts L241-250），superRefine 回调读取 defaultConnectionMode 并调用
+      hasConfiguredSecretInput 检测 verificationToken，若缺失则向 ctx 写入自定义 ZodIssueCode。与运行时守卫并列，此处同样未对 encryptKey
+      的配置状态施加任何要求，令配置解析阶段成为漏洞路径的第二处防线缺口。
+    roles:
+    - trace
+  - file: /extensions/feishu/src/client.ts
+    lines:
+      start: 174
+      end: 178
+    code: "  return new Lark.EventDispatcher({\n    encryptKey: account.encryptKey,\n    verificationToken:\
+      \ account.verificationToken,\n  });\n}"
+    description: 在调用栈下游的 client.ts 工厂函数末尾，Lark.EventDispatcher 以 account.encryptKey 与 account.verificationToken
+      作为初始化选项被实例化并返回。当 encryptKey 为 undefined 或空值时，SDK 在此处静默降级，跳过消息体 HMAC 签名核验而仅依赖请求头明文 token；这是 SDK 层降级行为的直接触发点。
+    roles:
+    - trace
+  - file: /extensions/feishu/src/monitor.account.ts
+    lines:
+      start: 544
+      end: 552
+    code: "  const chatHistories = new Map<string, HistoryEntry[]>();\n\n  registerEventHandlers(eventDispatcher,\
+      \ {\n    cfg,\n    accountId,\n    runtime,\n    chatHistories,\n    fireAndForget: true,\n  });"
+    description: 随后，持有潜在签名验证缺陷的 eventDispatcher 实例被传入 registerEventHandlers，chatHistories 映射表与 runtime
+      上下文同时传入，fireAndForget 设为 true 使处理器以异步解耦模式运行。此步骤将已存在配置漏洞的 eventDispatcher 与全部下游事件处理器完成绑定，令后续每次 register
+      调用均沿用同一个可被绕过的分发器。
+    roles:
+    - trace
+  - file: /extensions/feishu/src/monitor.account.ts
+    lines:
+      start: 392
+      end: 400
+    code: "  eventDispatcher.register({\n    \"im.message.receive_v1\": async (data) => {\n      const\
+      \ processMessage = async () => {\n        const event = data as unknown as FeishuMessageEvent;\n\
+      \        await inboundDebouncer.enqueue(event);\n      };\n      if (fireAndForget) {\n        void\
+      \ processMessage().catch((err) => {\n          error(`feishu[${accountId}]: error handling message:\
+      \ ${String(err)}`);"
+    description: 在 registerEventHandlers 内部，eventDispatcher.register 将 im.message.receive_v1 映射至异步回调：data
+      被强制转型为 FeishuMessageEvent，随后经 inboundDebouncer.enqueue 排入处理队列，fireAndForget 分支以 void 调用令错误静默捕获。由于
+      encryptKey 缺失已致 SDK 跳过签名校验，此处注册的回调将无条件接收伪造消息并向下游传递，完成整条利用链的最终一跳。
+    roles:
+    - trace
+  - file: /extensions/feishu/src/monitor.account.ts
+    lines:
+      start: 392
+      end: 392
+    code: '  eventDispatcher.register({'
+    description: monitor.account.ts 中 eventDispatcher.register 在此将 im.message.receive_v1 等事件类型与异步处理回调绑定，是漏洞链路的最终触发核心。当
+      EventDispatcher 因上游 encryptKey 缺失而在 SDK 层跳过载荷签名验证后，所有经此注册的处理器均可被未经验证的伪造事件激活，进而驱动下游 Agent 工具执行。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /extensions/feishu/src/monitor.account.ts
+    lines:
+      start: 392
+      end: 392
+    code: '  eventDispatcher.register({'
+    description: monitor.account.ts 中 eventDispatcher.register 在此将 im.message.receive_v1 等事件类型与异步处理回调绑定，是漏洞链路的最终触发核心。当
+      EventDispatcher 因上游 encryptKey 缺失而在 SDK 层跳过载荷签名验证后，所有经此注册的处理器均可被未经验证的伪造事件激活，进而驱动下游 Agent 工具执行。
+  vulnerability:
+    title: openclaw 飞书 Webhook 模式不完整签名验证导致认证绕过 (CVE-2026-32974) - monitor.account.ts
+    category_l1: 业务逻辑
+    category_l2: BL-ORIGIN-INTEGRITY(来源/签名/完整性校验缺失)
+    ids:
+    - CVE-2026-32974
+    - GHSA-G353-MGV3-8PCJ
+    - GHSA-VJQW-W5JR-G9W5
+    source_link: https://github.com/advisories/GHSA-vjqw-w5jr-g9w5
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00510
+  intent: Trace externally influenced data beginning at /extensions/feishu/src/monitor.transport.ts:91
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /extensions/feishu/src/monitor.transport.ts
+    lines:
+      start: 91
+      end: 91
+    code: '  const webhookHandler = Lark.adaptDefault(path, eventDispatcher, { autoChallenge: true });'
+  expected_trace:
+  - file: /extensions/feishu/src/monitor.transport.ts
+    lines:
+      start: 91
+      end: 91
+    code: '  const webhookHandler = Lark.adaptDefault(path, eventDispatcher, { autoChallenge: true });'
+    description: 此行调用 Lark.adaptDefault 将 eventDispatcher 绑定到指定 HTTP 路径，构建出对外可达的 Webhook 接入点，autoChallenge
+      参数负责处理飞书 URL 验证握手。作为漏洞链路的最外层入口，外部伪造的 HTTP POST 请求首先到达此处；由于 eventDispatcher 在构建时未传入有效的 encryptKey，任何请求均跳过
+      HMAC 签名核验，直接进入事件分发流程。
+    roles:
+    - entrypoint
+  - file: /extensions/feishu/src/monitor.account.ts
+    lines:
+      start: 543
+      end: 543
+    code: '  const eventDispatcher = createEventDispatcher(account);'
+    description: 此行是从 monitorSingleAccount（caller）流向 createEventDispatcher（callee）的调用起点，将账号配置对象传递给工厂函数以构建飞书事件分发器。此处缺少对
+      account.encryptKey 是否有效的运行时校验，因此即便 encryptKey 为空，调用也会无阻继续。随后返回的 eventDispatcher 实例将被传入 Lark.adaptDefault，成为可被外部伪造请求触发的
+      HTTP 入口。
+    roles:
+    - trace
+  - file: /extensions/feishu/src/client.ts
+    lines:
+      start: 173
+      end: 173
+    code: 'export function createEventDispatcher(account: ResolvedFeishuAccount): Lark.EventDispatcher
+      {'
+    description: 此函数是从 monitorSingleAccount 流向 Lark SDK 构造器的中间桥接，接收账号配置后直接将 encryptKey 与 verificationToken
+      透传给 Lark.EventDispatcher 的初始化参数。当 account.encryptKey 为 undefined 时，SDK 以无签名验证模式构建分发器，仅依赖明文 token
+      校验。在调用栈下游，这一降级后的分发器将被绑定到 HTTP 端点，使所有到达请求均可绕过密码学签名核验。
+    roles:
+    - trace
+  - file: /extensions/feishu/src/monitor.account.ts
+    lines:
+      start: 477
+      end: 477
+    code: '    "card.action.trigger": async (data: unknown) => {'
+    description: 此行在 eventDispatcher 的事件映射中注册 card.action.trigger 异步处理器，是从事件分发层流向具体业务逻辑的衔接点。当上游 Lark.adaptDefault
+      收到外部请求并经由签名校验缺失的分发器派发事件后，控制流进入此处理器；在调用栈下游，处理器将事件数据直接强转为 FeishuCardActionEvent 并传递给 handleFeishuCardAction，完成从伪造事件到
+      Agent 工具调用的最终转化。
+    roles:
+    - trace
+  - file: /extensions/feishu/src/monitor.account.ts
+    lines:
+      start: 480
+      end: 480
+    code: '        const promise = handleFeishuCardAction({'
+    description: 此行在 card.action.trigger 处理器内部调用 handleFeishuCardAction，将事件载荷直接转发给 Agent 工具执行层。这是漏洞链路的终点：经由
+      eventDispatcher 分发而来的伪造卡片动作事件，在未经任何签名验证的情况下抵达此处，随即触发以受害者身份执行的下游 Agent 操作。encryptKey 缺失导致的校验空白在调用栈上游已成定局，本行仅是其最终危害的落脚点。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /extensions/feishu/src/monitor.account.ts
+    lines:
+      start: 480
+      end: 480
+    code: '        const promise = handleFeishuCardAction({'
+    description: 此行在 card.action.trigger 处理器内部调用 handleFeishuCardAction，将事件载荷直接转发给 Agent 工具执行层。这是漏洞链路的终点：经由
+      eventDispatcher 分发而来的伪造卡片动作事件，在未经任何签名验证的情况下抵达此处，随即触发以受害者身份执行的下游 Agent 操作。encryptKey 缺失导致的校验空白在调用栈上游已成定局，本行仅是其最终危害的落脚点。
+  vulnerability:
+    title: openclaw 飞书 Webhook 模式不完整签名验证导致认证绕过 (CVE-2026-32974) - monitor.account.ts
+    category_l1: 业务逻辑
+    category_l2: BL-ORIGIN-INTEGRITY(来源/签名/完整性校验缺失)
+    ids:
+    - CVE-2026-32974
+    - GHSA-G353-MGV3-8PCJ
+    - GHSA-VJQW-W5JR-G9W5
+    source_link: https://github.com/advisories/GHSA-vjqw-w5jr-g9w5
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 99170e2408682819c00e54aa2a3e5928a583838f
+    entry_ids:
+    - entry-00509
+    - entry-00510
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-VJQW-W5JR-G9W5
+    source_link: https://github.com/advisories/GHSA-vjqw-w5jr-g9w5
+    vuln_ids:
+    - CVE-2026-32974
+    - GHSA-G353-MGV3-8PCJ
+    - GHSA-VJQW-W5JR-G9W5
+    vuln_title: openclaw 飞书 Webhook 模式不完整签名验证导致认证绕过 (CVE-2026-32974)
+  filter: verify == 1

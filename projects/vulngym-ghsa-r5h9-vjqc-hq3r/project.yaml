@@ -1,0 +1,39 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-r5h9-vjqc-hq3r
+name: VulnGym GHSA-R5H9-VJQC-HQ3R
+description: Human-verified VulnGym trace case for @openclaw/nextcloud-talk at an immutable vulnerable
+  revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: bbe9cb30224af989782d42d6de8e8053abaee51b
+  sparse_paths:
+  - extensions/nextcloud-talk/src/inbound.ts
+  - extensions/nextcloud-talk/src/monitor.ts
+  - extensions/nextcloud-talk/src/policy.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-R5H9-VJQC-HQ3R
+  vulnerability_ids:
+  - CVE-2026-28474
+  - GHSA-R5H9-VJQC-HQ3R
+  upstream_project: '@openclaw/nextcloud-talk'
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: bbe9cb30224af989782d42d6de8e8053abaee51b
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: bbe9cb30224af989782d42d6de8e8053abaee51b
+  source_path: data/entries.jsonl
+  report_id: GHSA-R5H9-VJQC-HQ3R
+  entry_ids:
+  - entry-00140
+  - entry-00141
+  license: CC-BY-4.0

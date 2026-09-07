@@ -1,0 +1,108 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00313
+  intent: Trace externally influenced data beginning at /airflow-core/src/airflow/api_fastapi/core_api/routes/public/dag_versions.py:84
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /airflow-core/src/airflow/api_fastapi/core_api/routes/public/dag_versions.py
+    lines:
+      start: 84
+      end: 84
+    code: '    dependencies=[Depends(requires_access_dag(method="GET", access_entity=DagAccessEntity.VERSION))],'
+  expected_trace:
+  - file: /airflow-core/src/airflow/api_fastapi/core_api/routes/public/dag_versions.py
+    lines:
+      start: 84
+      end: 84
+    code: '    dependencies=[Depends(requires_access_dag(method="GET", access_entity=DagAccessEntity.VERSION))],'
+    description: 路由级依赖声明，通过 requires_access_dag 对每个传入请求执行粗粒度权限校验（method=GET, access_entity=VERSION）。当
+      dag_id 为通配符 ~ 时，校验仅验证调用方是否拥有全局 DAG VERSION GET 权限，不涉及具体 DAG 的细粒度授权判断，由此成为漏洞链路的入口：全局权限通过后，后续处理逻辑未再补充
+      DAG 级别的 RBAC 过滤。
+    roles:
+    - entrypoint
+    - trace
+  - file: /airflow-core/src/airflow/api_fastapi/core_api/routes/public/dag_versions.py
+    lines:
+      start: 86
+      end: 86
+    code: def get_dag_versions(
+    description: 随后，FastAPI 在依赖检查通过后将请求分派至 get_dag_versions 处理函数，此为从路由层流向业务逻辑层的衔接节点。函数内部接收 dag_id 及分页参数，并据此决定如何构建过滤条件；通配符
+      dag_id=~ 在此处触发了缺少 RBAC 过滤器注入的执行分支。
+    roles:
+    - trace
+  - file: /airflow-core/src/airflow/api_fastapi/core_api/security.py
+    lines:
+      start: 164
+      end: 164
+    code: '            dag_id = dag_id if dag_id != "~" else None'
+    description: 在调用栈上游，requires_access_dag 内部将通配符 dag_id ~ 转换为 None，使权限检查以全局模式执行（detail=None），跳过对特定 DAG
+      的精确鉴权。此转换是鉴权层对通配符的特殊处理，但同时也掩盖了后续查询过滤层未跟进补偿过滤的缺陷。
+    roles:
+    - trace
+  - file: /airflow-core/src/airflow/api_fastapi/core_api/routes/public/dag_versions.py
+    lines:
+      start: 113
+      end: 113
+    code: '    if dag_id != "~":'
+    description: 随后控制流进入处理函数主体，分支判断 dag_id != ~ 为假，整个 if 块被跳过，本应在此处或之后注入 PermittedDagVersionFilter 的时机被错过。在调用栈下游抵达
+      paginated_select 之前，filters 列表中始终未加入基于授权 DAG 集合的查询约束，构成越权查询的直接前提。
+    roles:
+    - trace
+  - file: /airflow-core/src/airflow/api_fastapi/core_api/security.py
+    lines:
+      start: 242
+      end: 242
+    code: '    def depends_permitted_dags_filter('
+    description: depends_permitted_dags_filter 是应当但实际未被调用的 RBAC 过滤器构造方法。它本应通过 auth_manager.get_authorized_dag_ids()
+      获取当前用户的可访问 DAG 集合，生成 DagVersion.dag_id IN (permitted_set) 约束注入至 paginated_select 参数中。通配符路径下该方法从未被注入，是授权绕过得以实现的核心缺失环节。
+    roles:
+    - trace
+  - file: /airflow-core/src/airflow/api_fastapi/core_api/routes/public/dag_versions.py
+    lines:
+      start: 117
+      end: 117
+    code: '    dag_versions_select, total_entries = paginated_select('
+    description: trace 终点：paginated_select 在没有 PermittedDagVersionFilter 约束的情况下直接对全量 DagVersion 表执行分页查询，返回所有
+      DAG 的版本元数据。漏洞链路在此完成闭环：从入口层粗粒度权限通过，经通配符分支的过滤缺失，最终在此查询执行时产生越权信息泄露。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /airflow-core/src/airflow/api_fastapi/core_api/routes/public/dag_versions.py
+    lines:
+      start: 117
+      end: 117
+    code: '    dag_versions_select, total_entries = paginated_select('
+    description: 调用 paginated_select 构造并执行 DagVersion 分页查询，是漏洞链路的关键落点。非通配符路径中 filters 携带单 DAG 精确匹配条件；当
+      dag_id 为 ~ 时，处理分支仅跳过单 DAG 过滤而未向 filters 注入 PermittedDagVersionFilter，导致查询对全部 DAG 版本无差别返回，权限绕过在此处完成闭环。
+  vulnerability:
+    title: Apache Airflow DagVersion listing endpoint wildcard authorization bypass
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-26929
+    - GHSA-4M3H-WP5W-5HQH
+    source_link: https://github.com/advisories/GHSA-4m3h-wp5w-5hqh
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 19c1a16dc8b44ba470198c300b25defc7848576f
+    entry_ids:
+    - entry-00313
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: apache/airflow
+    repo_url: https://github.com/apache/airflow
+    report_id: GHSA-4M3H-WP5W-5HQH
+    source_link: https://github.com/advisories/GHSA-4m3h-wp5w-5hqh
+    vuln_ids:
+    - CVE-2026-26929
+    - GHSA-4M3H-WP5W-5HQH
+    vuln_title: Apache Airflow DagVersion listing endpoint wildcard authorization bypass
+  filter: verify == 1

@@ -1,0 +1,222 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00219
+  intent: Trace externally influenced data beginning at /src/gateway/server-http.ts:183 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-http.ts
+    lines:
+      start: 183
+      end: 183
+    code: '  if (!isProtectedPluginRoutePath(params.requestPath)) {'
+  expected_trace:
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 183
+      end: 183
+    code: '  if (!isProtectedPluginRoutePath(params.requestPath)) {'
+    description: enforcePluginRouteGatewayAuth 函数在第 183 行以 params.requestPath 调用 isProtectedPluginRoutePath：若路径被判为未受保护，函数立即返回
+      true 并跳过全部 Bearer Token 校验。requestPath 经 new URL(req.url) 初步解析而来，含编码点段的构造路径可令此处的守卫产生误判，使调用方在无凭据情况下直接通过验证。这是漏洞链路中认证旁路成立与否的唯一显式决策节点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 530
+      end: 530
+    code: '      if (handlePluginRequest) {'
+    description: server-http.ts 第 530 行的 handlePluginRequest 可用性检查是守卫调用的外层容器：enforcePluginRouteGatewayAuth
+      在此块内被调用，若因守卫误判而返回 true，pluginAuthOk 为真，请求到达第 546 行并被提交给插件调度器 handlePluginRequest。随后调度器以标准 URL API
+      重新解析路径，自动还原点段并命中受保护的 /api/channels 路由——上游守卫的误放行在此处转化为对受保护资源的实际访问，是漏洞链路的收口节点。
+    roles:
+    - trace
+  - file: /src/gateway/security-path.ts
+    lines:
+      start: 32
+      end: 32
+    code: '    decoded = decodeURIComponent(pathname);'
+    description: 在调用栈下游的 canonicalizePathForSecurity 函数内，decoded = decodeURIComponent(pathname) 对路径执行单次
+      URL 解码，将 %2f 还原为正斜线、将 %2e 还原为点号，在字符串中引入此前不存在的路径分隔符和点号。随后仅调用 normalizePathSeparators 折叠连续斜线，缺少任何
+      ../ 点段解析——解码后残留的 .. 段被直接传入下游 prefixMatch，这是规范化缺陷链路中最直接的根因节点，决定了守卫最终为何无法正确识别受保护路径。
+    roles:
+    - trace
+  - file: /src/gateway/security-path.ts
+    lines:
+      start: 43
+      end: 43
+    code: 'export function isPathProtectedByPrefixes(pathname: string, prefixes: readonly string[]): boolean
+      {'
+    description: isPathProtectedByPrefixes 是从守卫层调用方到 prefixMatch 被调用方之间的桥接函数：先调用 canonicalizePathForSecurity
+      规范化路径，再将受保护前缀列表转为小写规范形式，最后通过 some() 逐一将路径与各前缀交给 prefixMatch 比对。随后该函数的布尔结果沿调用栈回传至 isProtectedPluginRoutePath，再到
+      trace[0] 的守卫分支。逐前缀遍历逻辑完整，但传入 prefixMatch 的 pathname 均未经点段解析，结构性缺陷在此层无法弥补。
+    roles:
+    - trace
+  - file: /src/gateway/security-path.ts
+    lines:
+      start: 19
+      end: 19
+    code: 'function prefixMatch(pathname: string, prefix: string): boolean {'
+    description: prefixMatch 位于整条调用链的末端，接收由 isPathProtectedByPrefixes（trace[3] 桥接层）传入的 pathname 与单一前缀字符串，执行最终的字符串前缀比对。作为
+      callee 的叶子节点，该函数对路径语义无感知：上游未经点段解析的 .. 残留导致比对失败，函数返回 false，守卫链路整体将路径判为不受保护。随后 false 沿调用栈回传，最终令 trace[0]
+      的守卫分支放行请求，认证绕过在此处完成闭环。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/security-path.ts
+    lines:
+      start: 19
+      end: 19
+    code: 'function prefixMatch(pathname: string, prefix: string): boolean {'
+    description: prefixMatch 对传入的 pathname 依次进行精确匹配、前缀加斜线匹配和前缀加百分号匹配三种字符串比对，其返回值是整条守卫链路的最终布尔判定结果。函数接收的
+      pathname 经 canonicalizePathForSecurity 单次 decodeURIComponent 解码，但缺乏后续点段解析——含 .. 的路径在字符串层面可能不以受保护前缀开头，使函数返回
+      false，令守卫将本应受限的路径放行。prefixMatch 是上游规范化缺陷最终转化为认证绕过结果的末端固化节点。
+  vulnerability:
+    title: OpenClaw Authentication Bypass via Path Traversal in Gateway Plugin - security-path.ts
+    category_l1: 认证绕过
+    category_l2: 路径规范化不一致导致的认证绕过
+    ids:
+    - CVE-2026-32036
+    - GHSA-MWXV-35WR-4VVJ
+    source_link: https://github.com/advisories/GHSA-mwxv-35wr-4vvj
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00220
+  intent: Trace externally influenced data beginning at /src/gateway/server-http.ts:534 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-http.ts
+    lines:
+      start: 534
+      end: 534
+    code: const pluginAuthOk = await enforcePluginRouteGatewayAuth({
+  expected_trace:
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 534
+      end: 534
+    code: const pluginAuthOk = await enforcePluginRouteGatewayAuth({
+    description: The gateway's HTTP handler invokes enforcePluginRouteGatewayAuth to decide whether the
+      incoming plugin-route request carries valid gateway credentials. This call is the sole authorization
+      checkpoint protecting routes under the /api/channels prefix. If the downstream auth logic concludes
+      the path is unprotected, the request proceeds without any credential validation.
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/security-path.ts
+    lines:
+      start: 44
+      end: 44
+    code: const canonical = canonicalizePathForSecurity(pathname);
+    description: 'Within isPathProtectedByPrefixes, canonicalizePathForSecurity is called to normalize
+      the pathname for prefix comparison. This is the pivot point of the vulnerability: the returned canonical.path
+      lacks dot-segment resolution, so the subsequent prefixMatch call fails to recognize the traversal
+      path as matching a protected prefix, and the function falls through to return false.'
+    roles:
+    - trace
+  - file: /src/gateway/security-path.ts
+    lines:
+      start: 37
+      end: 37
+    code: 'path: normalizePathSeparators(decoded.toLowerCase()) || "/",'
+    description: normalizePathSeparators is applied here to the once-decoded pathname, writing the result
+      into the path field without resolving dot-segments. This value is the final canonical representation
+      used by isPathProtectedByPrefixes for prefix matching. When the input carries a traversal sequence,
+      dot-dot components survive here and make the prefix match return false, so the caller skips authentication.
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/security-path.ts
+    lines:
+      start: 37
+      end: 37
+    code: 'path: normalizePathSeparators(decoded.toLowerCase()) || "/",'
+    description: canonicalizePathForSecurity writes the path field using a single decodeURIComponent decode
+      plus normalizePathSeparators, omitting dot-segment resolution. Traversal sequences like ..%2f survive
+      as literal dot-dot, making the returned path fail the prefix match against /api/channels. This omission
+      is the normalization defect that causes the auth guard to classify crafted paths as unprotected.
+  vulnerability:
+    title: OpenClaw Authentication Bypass via Path Traversal in Gateway Plugin - security-path.ts
+    category_l1: 认证绕过
+    category_l2: 路径规范化不一致导致的认证绕过
+    ids:
+    - CVE-2026-32036
+    - GHSA-MWXV-35WR-4VVJ
+    source_link: https://github.com/advisories/GHSA-mwxv-35wr-4vvj
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00221
+  intent: Trace externally influenced data beginning at /src/gateway/server-http.ts:513 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-http.ts
+    lines:
+      start: 513
+      end: 513
+    code: const requestPath = new URL(req.url ?? "/", "http://localhost").pathname;
+  expected_trace:
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 513
+      end: 513
+    code: const requestPath = new URL(req.url ?? "/", "http://localhost").pathname;
+    description: 该行通过 WHATWG URL API 从请求 URL 提取路径分量。URL 构造函数不将 %2f 解码为路径分隔符，含编码点段的路径（如 /api/channels/..%2fchannels/...）提取后原样保存到
+      requestPath。该值随后传递给认证守卫，是外部可控的含编码遍历序列路径进入污点链的起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/security-path.ts
+    lines:
+      start: 49
+      end: 49
+    code: '  if (!canonical.malformedEncoding) {'
+    description: 随后，调用链从 server-http.ts 请求提取层流向 security-path.ts 守卫决策层。L49 处的 if (!canonical.malformedEncoding)
+      是 isPathProtectedByPrefixes 的最终判断：对传入 requestPath 解码后 malformedEncoding=false（无异常编码），条件为真，执行 return
+      false 错误放行请求。此步骤是污点链的终点（callee），也是认证绕过的决策 sink。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/security-path.ts
+    lines:
+      start: 49
+      end: 49
+    code: '  if (!canonical.malformedEncoding) {'
+    description: isPathProtectedByPrefixes 的核心判断点。当传入路径匹配保护前缀后，代码在此判断 !canonical.malformedEncoding：对合法编码的点段路径（如
+      ..%2f），malformedEncoding=false，条件为真，随即执行 return false，误将该路径判定为“不受保护”并跳过认证。这是守卫逻辑的实际缺陷点：通过良构编码绕过认证决策，是漏洞链路中导致认证被错误放行的
+      sink。
+  vulnerability:
+    title: OpenClaw Authentication Bypass via Path Traversal in Gateway Plugin - security-path.ts
+    category_l1: 认证绕过
+    category_l2: 路径规范化不一致导致的认证绕过
+    ids:
+    - CVE-2026-32036
+    - GHSA-MWXV-35WR-4VVJ
+    source_link: https://github.com/advisories/GHSA-mwxv-35wr-4vvj
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 37a138c554c32abc25347388e68882f787e879f9
+    entry_ids:
+    - entry-00219
+    - entry-00220
+    - entry-00221
+    num_entries: 3
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-MWXV-35WR-4VVJ
+    source_link: https://github.com/advisories/GHSA-mwxv-35wr-4vvj
+    vuln_ids:
+    - CVE-2026-32036
+    - GHSA-MWXV-35WR-4VVJ
+    vuln_title: OpenClaw Authentication Bypass via Path Traversal in Gateway Plugin
+  filter: verify == 1

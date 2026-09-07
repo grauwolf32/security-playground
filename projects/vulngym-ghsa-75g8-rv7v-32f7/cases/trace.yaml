@@ -1,0 +1,216 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00172
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/Form/utils/utils.ts:413
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 413
+      end: 413
+    code: const bodyData = (context.getBodyData().data as IDataObject) ?? {};
+  expected_trace:
+  - file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 413
+      end: 413
+    code: const bodyData = (context.getBodyData().data as IDataObject) ?? {};
+    description: Form节点的webhook处理函数从HTTP请求体中读取用户提交的表单数据对象bodyData，该数据作为二阶表达式注入的源头，其中的字段值将被暂存至工作流上下文，并在后续表单渲染阶段被当作表达式求值
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 485
+      end: 485
+    code: addFormResponseDataToReturnItem(returnItem, formFields, bodyData, context.getNode().typeVersion);
+    description: 随后调用addFormResponseDataToReturnItem将bodyData中的字段值逐一写入returnItem对象，该函数负责将本次表单提交的响应数据持久化到工作流节点的输出结构中，为后续步骤提供数据引用
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 401
+      end: 401
+    code: "\t\treturnItem.json[name] = value;"
+    description: 在addFormResponseDataToReturnItem内部，通过直接赋值将用户提交的value写入returnItem.json对应的name键，此处未对value做任何表达式语法过滤，含有恶意表达式片段的输入被原样存储
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Form/Form.node.ts
+    lines:
+      start: 382
+      end: 382
+    code: "\t\t\tfields = context.getNodeParameter('formFields.values', []) as FormFieldsParameter;"
+    description: 在调用栈下游的另一次请求处理中，Form节点通过getNodeParameter获取当前表单的字段配置，这些字段的HTML描述或默认值可能通过模板语法引用了先前存储在returnItem中的用户数据
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Form/Form.node.ts
+    lines:
+      start: 398
+      end: 398
+    code: "\t\t\treturn await renderFormNode(context, res, trigger, fields, mode);"
+    description: 该返回值流入renderFormNode函数，该函数负责将表单字段配置与上下文数据组合后渲染为完整的HTML响应页面，其内部会对字段中包含的表达式占位符进行解析和求值
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 555
+      end: 555
+    code: formFields = prepareFormFields(context, formFields);
+    description: 随后prepareFormFields对表单字段列表进行预处理，该函数遍历每个字段的HTML内容以提取并解析其中嵌入的可解析表达式占位符，为后续的表达式求值循环准备输入数据
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 126
+      end: 126
+    code: "\t\t\tfor (const resolvable of getResolvables(html)) {"
+    description: getResolvables函数使用正则表达式从HTML字符串中匹配所有形如双花括号的可解析占位符，循环逐一取出这些占位符以供求值，当HTML中引用了被污染的存储数据时恶意载荷进入迭代
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 127
+      end: 127
+    code: "\t\t\t\thtml = html.replace(resolvable, context.evaluateExpression(resolvable) as string);"
+    description: 在循环体内，context.evaluateExpression将占位符作为n8n表达式进行求值并用结果替换原始HTML文本，若该表达式引用了先前由用户注入的存储值，则恶意代码在此处被执行，完成二阶注入攻击链
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 127
+      end: 127
+    code: html = html.replace(resolvable, context.evaluateExpression(resolvable) as string);
+    description: evaluateExpression将从HTML模板中提取的占位符作为n8n内置表达式引擎的输入进行动态求值，当占位符间接引用了先前请求中用户注入的恶意字段值时，攻击载荷在此处被实际执行，构成二阶表达式注入的最终触发点
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 127
+      end: 127
+    code: html = html.replace(resolvable, context.evaluateExpression(resolvable) as string);
+    description: evaluateExpression将从HTML模板中提取的占位符作为n8n内置表达式引擎的输入进行动态求值，当占位符间接引用了先前请求中用户注入的恶意字段值时，攻击载荷在此处被实际执行，构成二阶表达式注入的最终触发点
+  vulnerability:
+    title: n8n Form 节点二阶表达式注入 (CVE-2026-27493) - utils.ts
+    category_l1: 代码注入
+    category_l2: 表达式注入
+    ids:
+    - CVE-2026-27493
+    - GHSA-75G8-RV7V-32F7
+    source_link: https://github.com/advisories/GHSA-75g8-rv7v-32f7
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00173
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/Form/utils/utils.ts:405
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 405
+      end: 405
+    code: export async function prepareFormReturnItem(
+  expected_trace:
+  - file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 405
+      end: 405
+    code: export async function prepareFormReturnItem(
+    description: HTTP webhook 入口函数，负责将多步骤表单的一次 POST 提交转换为工作流可消费的 n8n 执行项。在漏洞链路中，此处是攻击者注入的表达式字符串首次进入系统的起点，提交值经此函数存入执行上下文后可被后续表单节点通过
+      $input 引用，从而为二阶求值埋下前提条件。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 411
+      end: 411
+    code: "\tconst req = context.getRequestObject() as MultiPartFormData.Request;"
+    description: 从 caller prepareFormReturnItem 流向内部请求解析：此处将当前 HTTP 请求转型为 MultiPartFormData.Request，使函数可以从表单体中读取各字段值。在漏洞链路中，这是攻击者注入的字符串从网络层进入应用层解析的关键一步，为后续将字段值写入工作流上下文提供了原始来源。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Form/Form.node.ts
+    lines:
+      start: 370
+      end: 374
+    code: "\t\t\t\tconst jsonOutput = context.getNodeParameter('jsonOutput', '', {\n\t\t\t\t\trawExpressions:\
+      \ true,\n\t\t\t\t}) as string;\n\n\t\t\t\tfields = tryToParseJsonToFormFields(resolveRawData(context,\
+      \ jsonOutput));"
+    description: '从 prepareFormReturnItem 调用链流向 Form.node.ts webhook 处理器的字段解析段：以 rawExpressions: true
+      模式获取节点参数后，resolveRawData 执行第一阶求值，将工作流作者配置的模板表达式解析为实际字符串。若攻击者在上一步提交了包含表达式语法的输入，第一阶求值会将其原样嵌入到 html
+      字段内容中，完成污染数据的传递。'
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 663
+      end: 671
+    code: "\t\tif (options.appendAttribution === false) {\n\t\t\tappendAttribution = false;\n\t\t}\n\n\
+      \t\tlet buttonLabel = 'Submit';\n\n\t\tif (options.buttonLabel) {\n\t\t\tbuttonLabel = options.buttonLabel;\n\
+      \t\t}"
+    description: 从 Form.node.ts webhook 处理器流向 prepareFormData 的渲染参数配置段：此块依次确定 appendAttribution 标志和提交按钮文本，是在第一阶求值完成后、第二阶求值发生前的中间环节。从漏洞链路角度看，这里建立了最终渲染调用所需的上下文选项，将字段数据与页面选项共同传递到下一步的
+      prepareFormData 调用中。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 557
+      end: 557
+    code: "\tconst data = prepareFormData({"
+    description: 从渲染参数配置流向 prepareFormData 的调用点：此处将包含已污染 html 内容的字段集合与页面选项一并传入 prepareFormData，是漏洞链路中将恶意载荷从
+      webhook 处理层移交给字段渲染层的分界点。紧接着 prepareFormData 内部调用 prepareFormFields，第二阶求值由此被触发。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 119
+      end: 119
+    code: 'export const prepareFormFields = (context: IWebhookFunctions, fields: FormFieldsParameter)
+      => {'
+    description: 调用链路终点，从 prepareFormData 流向 prepareFormFields 函数入口，即二阶求值的执行现场。函数遍历各字段，对 html 类型字段调用 getResolvables
+      提取所有双花括号模式，再对每个模式调用 context.evaluateExpression 求值，将攻击者注入的表达式在工作流上下文特权下执行，完成本次漏洞链路的最终利用步骤。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 119
+      end: 119
+    code: 'export const prepareFormFields = (context: IWebhookFunctions, fields: FormFieldsParameter)
+      => {'
+    description: prepareFormFields 函数声明处，是整个 Form 节点字段渲染管道的核心入口，也是二阶表达式求值漏洞的直接发生位置。函数接收经第一阶求值污染后的字段集合，逐字段检测
+      html 内容并调用 getResolvables 与 evaluateExpression，使攻击者在上一步表单中提交的任意表达式得到求值和执行。
+  vulnerability:
+    title: n8n Form 节点二阶表达式注入 (CVE-2026-27493) - utils.ts
+    category_l1: 代码注入
+    category_l2: 表达式注入
+    ids:
+    - CVE-2026-27493
+    - GHSA-75G8-RV7V-32F7
+    source_link: https://github.com/advisories/GHSA-75g8-rv7v-32f7
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 3f02194f6d17bc2b8c682e38a891413e48cbd0c1
+    entry_ids:
+    - entry-00172
+    - entry-00173
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: n8n
+    repo_url: https://github.com/n8n-io/n8n
+    report_id: GHSA-75G8-RV7V-32F7
+    source_link: https://github.com/advisories/GHSA-75g8-rv7v-32f7
+    vuln_ids:
+    - CVE-2026-27493
+    - GHSA-75G8-RV7V-32F7
+    vuln_title: n8n Form 节点二阶表达式注入 (CVE-2026-27493)
+  filter: verify == 1

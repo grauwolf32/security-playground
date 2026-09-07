@@ -1,0 +1,40 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-ccj6-79j6-cq5q
+name: VulnGym GHSA-CCJ6-79J6-CQ5Q
+description: Human-verified VulnGym trace case for WeKnora at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/Tencent/WeKnora
+  revision: 10b6c98078dc5206c8fd00d3eebe5535a7571eb4
+  sparse_paths:
+  - internal/handler/tenant.go
+  - internal/middleware/auth.go
+  - internal/router/router.go
+metadata:
+  language: go
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-CCJ6-79J6-CQ5Q
+  vulnerability_ids:
+  - CVE-2026-30855
+  - GHSA-CCJ6-79J6-CQ5Q
+  upstream_project: WeKnora
+  repo_url: https://github.com/Tencent/WeKnora
+  commit_sha: 10b6c98078dc5206c8fd00d3eebe5535a7571eb4
+  verified_entries: 4
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 10b6c98078dc5206c8fd00d3eebe5535a7571eb4
+  source_path: data/entries.jsonl
+  report_id: GHSA-CCJ6-79J6-CQ5Q
+  entry_ids:
+  - entry-00271
+  - entry-00272
+  - entry-00273
+  - entry-00274
+  license: CC-BY-4.0

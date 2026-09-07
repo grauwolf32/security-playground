@@ -1,0 +1,241 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00335
+  intent: Trace externally influenced data beginning at /nemo/lightning/io/hf.py:226 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /nemo/lightning/io/hf.py
+    lines:
+      start: 226
+      end: 226
+    code: '    def load_checkpoint('
+  expected_trace:
+  - file: /nemo/lightning/io/hf.py
+    lines:
+      start: 226
+      end: 226
+    code: '    def load_checkpoint('
+    description: load_checkpoint 方法是 HFCheckpointIO 类暴露的检查点加载接口，接收外部传入的目录路径字符串作为核心参数，负责协调文件定位与状态恢复的完整流程。在漏洞链路中，该方法是外部不可信输入进入反序列化管道的起点，后续所有危险操作均在其作用域内发生。
+    roles:
+    - entrypoint
+    - trace
+  - file: /nemo/lightning/io/hf.py
+    lines:
+      start: 247
+      end: 247
+    code: '        path = Path(path)'
+    description: 随后，path = Path(path) 将 caller 传入的路径字符串包装为 pathlib.Path 对象，使后续 / 运算符拼接 trainer.pt 文件名成为可能。这一步位于入参接收与文件系统访问之间的类型转换段，仅做形态转换而不对路径内容施加任何验证；在漏洞链路中，该步骤为后续将外部受控路径拼接为完整文件路径并传入
+      torch.load 做好了准备。
+    roles:
+    - trace
+  - file: /nemo/lightning/io/hf.py
+    lines:
+      start: 251
+      end: 251
+    code: '        if not (path / ''trainer.pt'').exists():'
+    description: 在调用栈下游，(path / 'trainer.pt').exists() 检查由前一步构造的完整路径所指向的文件是否存在。若存在则执行流继续流向 torch.load，若不存在则提前返回。在漏洞链路中，此处仅验证文件是否落盘，不验证文件来源或内容可信度，攻击者只需确保恶意
+      trainer.pt 写入目标目录即可越过本条件，使执行流直达 torch.load。
+    roles:
+    - trace
+  - file: /nemo/lightning/io/hf.py
+    lines:
+      start: 254
+      end: 254
+    code: '            trainer_state = torch.load('
+    description: 在调用栈末端，torch.load 接收前述步骤拼接的 trainer.pt 完整路径，执行 pickle 反序列化并将结果赋值给 trainer_state，完成从 caller
+      入口到文件内容还原的最后一跳。由于未设置 weights_only=True，文件中任意 Python 对象的 __reduce__ 方法均可在此时被执行，这是整条调用链将外部受控文件转化为代码执行的危险终点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /nemo/lightning/io/hf.py
+    lines:
+      start: 254
+      end: 254
+    code: '            trainer_state = torch.load('
+    description: torch.load 以 weights_only=False 参数从磁盘读取 trainer.pt 文件，执行完整 pickle 协议将结果写入 trainer_state。未限制
+      weights_only 使文件中任意对象的 __reduce__ 方法在反序列化时得以执行，是整条调用链将外部文件内容转化为代码执行的核心触发点。
+  vulnerability:
+    title: NVIDIA NeMo Framework torch.load 反序列化远程代码执行漏洞 - hf.py
+    category_l1: 注入与反序列化
+    category_l2: 不安全反序列化
+    ids:
+    - CVE-2026-24159
+    - GHSA-V7V2-M736-CF3C
+    source_link: https://github.com/advisories/GHSA-v7v2-m736-cf3c
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00336
+  intent: Trace externally influenced data beginning at /nemo/collections/common/callbacks/ema.py:119
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /nemo/collections/common/callbacks/ema.py
+    lines:
+      start: 119
+      end: 119
+    code: '    def on_load_checkpoint('
+  expected_trace:
+  - file: /nemo/collections/common/callbacks/ema.py
+    lines:
+      start: 119
+      end: 119
+    code: '    def on_load_checkpoint('
+    description: on_load_checkpoint 是 EMA 回调类中负责在恢复训练时加载 EMA 状态的入口方法，由 PyTorch Lightning 框架在 checkpoint
+      恢复阶段自动调用。该方法是整条不安全反序列化链路的起点，外部可控的检查点路径由此进入方法体，最终流向不受约束的 torch.load 调用。
+    roles:
+    - entrypoint
+    - trace
+  - file: /nemo/collections/common/callbacks/ema.py
+    lines:
+      start: 125
+      end: 125
+    code: '        ckpt_path = trainer.ckpt_path'
+    description: ckpt_path 通过访问 trainer.ckpt_path 属性，将 PyTorch Lightning 当前的检查点恢复路径读入本方法作用域。此步骤是调用栈内部的数据流转折点：外部
+      trainer 所持有的路径字符串被拉入 on_load_checkpoint 的局部变量，随后将作为路径构造的原始依据，传入下游的文件定位逻辑。
+    roles:
+    - trace
+  - file: /nemo/collections/common/callbacks/ema.py
+    lines:
+      start: 136
+      end: 136
+    code: '            ema_path = ckpt_path.replace(ext, f''-EMA{ext}'')'
+    description: 随后，ema_path 通过对 ckpt_path 执行字符串替换，在文件扩展名前插入 -EMA 标识，构造出对应 EMA 检查点的文件路径。该步骤处于 on_load_checkpoint
+      向 torch.load 的调用链中段，决定了最终将被加载的目标文件；若该路径所指向的文件内容被外部篡改，此行的构造结果即成为漏洞触发的路径来源。
+    roles:
+    - trace
+  - file: /nemo/collections/common/callbacks/ema.py
+    lines:
+      start: 137
+      end: 137
+    code: '            if os.path.exists(ema_path):'
+    description: 在调用栈下游，os.path.exists(ema_path) 对构造出的 EMA 路径执行文件存在性判断，并以此作为进入 torch.load 分支的唯一门控条件。此检查仅验证文件是否存在，不对文件来源、签名或内容结构做任何校验；因此该条件的存在并不能阻止恶意构造的文件通过此门控，进而被传递至下方的反序列化调用。
+    roles:
+    - trace
+  - file: /nemo/collections/common/callbacks/ema.py
+    lines:
+      start: 138
+      end: 138
+    code: '                ema_state_dict = torch.load(ema_path, map_location=torch.device(''cpu''), weights_only=False)'
+    description: 作为调用链的终止节点，torch.load 在此接收由上游各步骤逐级传递而来的 ema_path，以 pickle 协议对该文件执行完整反序列化并将结果赋给 ema_state_dict。该步骤与
+      critical_operation 坐标重合，是整条 trace 链路所有中间环节汇聚的收敛点——ema_path 历经 trainer.ckpt_path 读取、字符串替换构造与 os.path.exists
+      检验后，在此处完成从路径可控到代码执行的最后一跃。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /nemo/collections/common/callbacks/ema.py
+    lines:
+      start: 138
+      end: 138
+    code: '                ema_state_dict = torch.load(ema_path, map_location=torch.device(''cpu''), weights_only=False)'
+    description: torch.load 以 pickle 协议将 ema_path 所指文件的内容完全反序列化，并将结果赋给 ema_state_dict。参数 weights_only=False
+      关闭了 PyTorch 的安全反序列化沙箱，使得加载过程可以触发文件中任意 Python 对象的 __reduce__ 方法。在整条漏洞链路中，此行是反序列化实际执行的节点，也是路径可控性转化为代码执行能力的关键一步。
+  vulnerability:
+    title: NVIDIA NeMo Framework torch.load 反序列化远程代码执行漏洞 - ema.py
+    category_l1: 注入与反序列化
+    category_l2: 不安全反序列化
+    ids:
+    - CVE-2026-24159
+    - GHSA-V7V2-M736-CF3C
+    source_link: https://github.com/advisories/GHSA-v7v2-m736-cf3c
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00337
+  intent: Trace externally influenced data beginning at /nemo/utils/callbacks/nemo_model_checkpoint.py:212
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /nemo/utils/callbacks/nemo_model_checkpoint.py
+    lines:
+      start: 212
+      end: 212
+    code: '    def on_save_checkpoint(self, trainer, pl_module, checkpoint):'
+  expected_trace:
+  - file: /nemo/utils/callbacks/nemo_model_checkpoint.py
+    lines:
+      start: 212
+      end: 212
+    code: '    def on_save_checkpoint(self, trainer, pl_module, checkpoint):'
+    description: on_save_checkpoint 是 PyTorch Lightning 定义的检查点回调钩子，在训练器触发保存事件时被调用。方法内部依次执行父类保存、路径拼接和模型重载逻辑，是本文件中不安全反序列化操作的对外暴露入口。所有后续的路径处理与文件加载行为均从此处发起，使其成为漏洞链路的起始触发点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /nemo/utils/callbacks/nemo_model_checkpoint.py
+    lines:
+      start: 226
+      end: 226
+    code: '            maybe_injected_best_model_path = inject_model_parallel_rank(self.best_model_path)'
+    description: inject_model_parallel_rank 被调用，将 self.best_model_path 中存储的基础路径注入当前进程的模型并行 rank 后缀，结果赋值给
+      maybe_injected_best_model_path。随后该变量将作为唯一路径参数向调用栈下游传递，直至 torch.load。该步骤在漏洞链路中完成从配置路径到实际加载路径的转换，决定了最终被反序列化文件的磁盘位置。
+    roles:
+    - trace
+  - file: /nemo/utils/callbacks/nemo_model_checkpoint.py
+    lines:
+      start: 230
+      end: 230
+    code: '        if self.save_best_model:'
+    description: self.save_best_model 的布尔值在此处被判断，条件成立时方可进入加载并重新保存最优检查点的核心分支。随后的文件存在性检查与 torch.load 调用均位于此条件保护之内。该步骤在漏洞链路中充当分支守卫，一旦条件为真便使下游不安全的反序列化逻辑成为可达路径，是触发漏洞的必要前提之一。
+    roles:
+    - trace
+  - file: /nemo/utils/callbacks/nemo_model_checkpoint.py
+    lines:
+      start: 231
+      end: 231
+    code: '            if not os.path.exists(maybe_injected_best_model_path):'
+    description: os.path.exists 对 maybe_injected_best_model_path 执行文件存在性检查，文件不存在则提前返回，文件存在则允许控制流继续向下执行。该检查仅验证路径指向的文件是否存在于磁盘，不对文件内容的来源或格式做任何安全性验证。在调用栈下游，通过此检查的路径将直接传入
+      torch.load，该步骤在漏洞链路中未能拦截内容恶意的合法路径，是安全校验缺失的关键节点。
+    roles:
+    - trace
+  - file: /nemo/utils/callbacks/nemo_model_checkpoint.py
+    lines:
+      start: 240
+      end: 240
+    code: '            checkpoint = torch.load(maybe_injected_best_model_path, map_location=''cpu'', weights_only=False)'
+    description: torch.load 在 trace 终点收到由上游路径拼接与存在性校验共同通过的 maybe_injected_best_model_path，随即以 weights_only=False
+      激活完整 pickle 反序列化，完成从 caller 侧路径传递到 callee 侧对象构造的最终跳转。该步骤是整条调用链的最终执行节点，是漏洞链路中恶意载荷获得执行机会的直接位置。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /nemo/utils/callbacks/nemo_model_checkpoint.py
+    lines:
+      start: 240
+      end: 240
+    code: '            checkpoint = torch.load(maybe_injected_best_model_path, map_location=''cpu'', weights_only=False)'
+    description: torch.load 以 weights_only=False 加载 maybe_injected_best_model_path 指向的检查点文件，激活 pickle
+      协议的完整对象反序列化路径，不对加载内容施加类型白名单限制。该参数设置使反序列化器在构造对象时可调用任意 __reduce__ 等钩子方法。此行是整条漏洞链路中代码执行的最终触发点，恶意构造的模型文件将在此处获得运行机会。
+  vulnerability:
+    title: NVIDIA NeMo Framework torch.load 反序列化远程代码执行漏洞 - nemo_model_checkpoint.py
+    category_l1: 注入与反序列化
+    category_l2: 不安全反序列化
+    ids:
+    - CVE-2026-24159
+    - GHSA-V7V2-M736-CF3C
+    source_link: https://github.com/advisories/GHSA-v7v2-m736-cf3c
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: d282d04322a8e3c9e30d743e15b1e409b05da0fd
+    entry_ids:
+    - entry-00335
+    - entry-00336
+    - entry-00337
+    num_entries: 3
+    origin: GitHub Advisory Database (reviewed)
+    project: NVIDIA NeMo Framework
+    repo_url: https://github.com/NVIDIA/NeMo
+    report_id: GHSA-V7V2-M736-CF3C
+    source_link: https://github.com/advisories/GHSA-v7v2-m736-cf3c
+    vuln_ids:
+    - CVE-2026-24159
+    - GHSA-V7V2-M736-CF3C
+    vuln_title: NVIDIA NeMo Framework torch.load 反序列化远程代码执行漏洞
+  filter: verify == 1

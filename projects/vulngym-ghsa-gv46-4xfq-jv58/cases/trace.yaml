@@ -1,0 +1,131 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00207
+  intent: Trace externally influenced data beginning at /src/gateway/server-methods/nodes.ts:364 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-methods/nodes.ts
+    lines:
+      start: 364
+      end: 364
+    code: '"node.invoke": async ({ params, respond, context }) => {'
+  expected_trace:
+  - file: /src/gateway/server-methods/nodes.ts
+    lines:
+      start: 364
+      end: 364
+    code: '"node.invoke": async ({ params, respond, context }) => {'
+    description: node.invoke 消息处理器是网关层的外部 WebSocket 调用入口，负责接收客户端传入的 params 对象并启动节点调用流程。params 的结构和内容完全由外部调用方控制，这是整条漏洞链路的起点——此处接收到的参数将在未经字段过滤的情况下沿调用栈向下传递。
+    roles:
+    - entrypoint
+  - file: /src/gateway/server-methods/nodes.ts
+    lines:
+      start: 373
+      end: 373
+    code: const p = params as {
+    description: 处理器将 params 强制转型为结构化对象 p，其中 p.params 字段类型标注为 unknown，意味着该字段内的任意子字段均被原样保留。随后 p.params
+      将作为透传载体，携带外部输入的全部内容进入下游调用链。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/nodes.ts
+    lines:
+      start: 420
+      end: 420
+    code: const res = await context.nodeRegistry.invoke({
+    description: context.nodeRegistry.invoke 在此将 p.params 原封不动地作为参数转发，针对 command 为 system.run 的情形未执行任何字段剥离。这是转发路径中本应实施内部控制字段白名单却缺失该操作的关键位置，注入字段因此被携带至
+      node-registry 层。
+    roles:
+    - trace
+  - file: /src/gateway/node-registry.ts
+    lines:
+      start: 126
+      end: 126
+    code: 'paramsJSON:'
+    description: node-registry 构造发往 node-host 的 WebSocket 帧时，将 params.params 序列化为 paramsJSON 字符串字段。经过此步骤，含有注入内容的参数对象被编码并嵌入帧体，随后经
+      WebSocket 通道完成跨进程边界的污染数据传输。
+    roles:
+    - trace
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 498
+      end: 498
+    code: params = decodeParams<SystemRunParams>(frame.paramsJSON);
+    description: decodeParams 在 node-host 侧将 WebSocket 帧中的 paramsJSON 反序列化，重建为 SystemRunParams 类型的 params
+      对象。此时，上游注入的 approved 或 approvalDecision 字段已被完整还原入 params，进入 node-host 内部的执行决策流程。
+    roles:
+    - trace
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 682
+      end: 682
+    code: const requiresAsk = requiresExecApproval({
+    description: requiresExecApproval 综合 ask、security、analysisOk、allowlistSatisfied 等策略参数，正确计算出当前调用需要用户审批，令
+      requiresAsk 为 true。随后，审批绕过判断将读取同一个 params 对象中的字段，而这些字段已在上游被外部输入污染。
+    roles:
+    - trace
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 693
+      end: 693
+    code: const approvedByAsk = approvalDecision !== null || params.approved === true;
+    description: 调用栈下游，approvedByAsk 依据 approvalDecision 与 params.approved 两个字段的值计算为 true——这两个字段均源自 decodeParams
+      还原的 params，而非来自 node-host 内部审批流程的合法写入。此赋值正是整条绕过链路的核心缺陷所在。
+    roles:
+    - trace
+    - critical_operation
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 694
+      end: 694
+    code: if (requiresAsk && !approvedByAsk) {
+    description: 拦截分支检查 requiresAsk && !approvedByAsk：requiresAsk 为 true 表示需要审批，而 approvedByAsk 已被上游注入字段拉为
+      true，令条件整体为 false，exec.denied 响应分支不会被触发，执行流继续向下流至命令执行阶段。
+    roles:
+    - trace
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 792
+      end: 792
+    code: const result = await runCommand(
+    description: runCommand 接收 execArgv 与 params.cwd 等执行参数，发起实际的系统命令调用。经由上游注入字段绕过审批拦截后，执行流无阻碍地抵达此处，完成整条漏洞链路的最终目标——在
+      node-host 进程上下文中执行任意命令。
+    roles:
+    - trace
+  critical_operation:
+    file: /src/node-host/invoke.ts
+    lines:
+      start: 693
+      end: 693
+    code: const approvedByAsk = approvalDecision !== null || params.approved === true;
+    description: approvedByAsk 的布尔值由两条件取或：approvalDecision 不为 null，或 params.approved 严格等于 true。两个操作数均直接读取反序列化后的
+      params 字段，未校验其来源是否为合法的内部审批记录；这使得任何能将这两个字段写入 params 的外部调用方都能令 approvedByAsk 为 true，从而绕过后续拦截。
+  vulnerability:
+    title: openclaw 网关参数注入导致审批绕过实现 RCE（CVE-2026-28466）
+    category_l1: 业务逻辑
+    category_l2: BL-WORKFLOW-VIOLATION(业务流程/状态机违规)
+    ids:
+    - CVE-2026-28466
+    - GHSA-GV46-4XFQ-JV58
+    source_link: https://github.com/advisories/GHSA-gv46-4xfq-jv58
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 233483d2b913038592c863785e1bc815336a5b69
+    entry_ids:
+    - entry-00207
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-GV46-4XFQ-JV58
+    source_link: https://github.com/advisories/GHSA-gv46-4xfq-jv58
+    vuln_ids:
+    - CVE-2026-28466
+    - GHSA-GV46-4XFQ-JV58
+    vuln_title: openclaw 网关参数注入导致审批绕过实现 RCE（CVE-2026-28466）
+  filter: verify == 1

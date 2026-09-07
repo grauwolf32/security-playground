@@ -1,0 +1,232 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00256
+  intent: Trace externally influenced data beginning at /src/gateway/server-http.ts:495 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-http.ts
+    lines:
+      start: 495
+      end: 495
+    code: '  async function handleRequest(req: IncomingMessage, res: ServerResponse) {'
+  expected_trace:
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 495
+      end: 495
+    code: '  async function handleRequest(req: IncomingMessage, res: ServerResponse) {'
+    description: handleRequest 是 HTTP 服务器的顶层请求分发函数，接收每一条入站 IncomingMessage 并决定后续路由。它是漏洞利用的起点：所有针对 canvas
+      端点的未认证请求均从此处流入，进而触发存在认证缺陷的下游逻辑。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 568
+      end: 568
+    code: '        if (isCanvasPath(requestPath)) {'
+    description: 随后，isCanvasPath 对 requestPath 进行路径匹配，判断本次请求是否指向 canvas 相关端点。该分支是漏洞路径的路由门控：只有匹配成功，请求才会流入存在
+      IP 认证缺陷的 authorizeCanvasRequest 调用，非 canvas 路径不受此漏洞影响。
+    roles:
+    - trace
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 569
+      end: 569
+    code: '          const ok = await authorizeCanvasRequest({'
+    description: 在调用栈下游，authorizeCanvasRequest 被异步调用，结果存入 ok 变量以决定本次 canvas 请求是否授权。该函数内部包含存在缺陷的 IP 回退认证路径，其返回值直接控制访问放行，是漏洞核心逻辑的执行入口。
+    roles:
+    - trace
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 527
+      end: 527
+    code: '          const token = getBearerToken(req);'
+    description: getBearerToken 从请求头中提取 Bearer Token 并赋值给 token 变量。在漏洞链路中，当 token 为空或无效时，authorizeCanvasRequest
+      不拒绝请求，而是回退到 IP 地址比对逻辑，正是这一回退路径构成了认证绕过的触发条件。
+    roles:
+    - trace
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 152
+      end: 152
+    code: '  const clientIp = resolveGatewayClientIp({'
+    description: 随后，resolveGatewayClientIp 解析入站请求的来源 IP 并赋值给 clientIp。该变量将作为唯一的身份标识在后续步骤中传递，而 IP 地址不具备用户唯一性，在共享
+      IP 的网络环境下为后续认证绕过埋下根本隐患。
+    roles:
+    - trace
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 165
+      end: 165
+    code: '  if (!isPrivateOrLoopbackAddress(clientIp)) {'
+    description: 在调用栈下游，isPrivateOrLoopbackAddress 对 clientIp 进行地址范围过滤，仅当地址属于私有或回环范围时才继续执行 IP 匹配认证。此检查实际上将漏洞利用场景限定在内网共享
+      IP 环境，满足条件的请求将被导入后续存在缺陷的认证比对逻辑。
+    roles:
+    - trace
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 112
+      end: 112
+    code: 'function hasAuthorizedNodeWsClientForIp(clients: Set<GatewayWsClient>, clientIp: string): boolean
+      {'
+    description: hasAuthorizedNodeWsClientForIp 函数从 caller 接收 clients 集合与 clientIp 字符串，遍历所有已连接的 GatewayWsClient，仅凭
+      clientIp 字段相等即返回 true。该函数缺乏会话或凭证绑定，是 CWE-291 缺陷的直接实现载体，其结果将决定最终授权走向。
+    roles:
+    - trace
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 172
+      end: 172
+    code: '  if (hasAuthorizedNodeWsClientForIp(clients, clientIp)) {'
+    description: hasAuthorizedNodeWsClientForIp 的调用结果在此处作为最终授权判断：返回 true 时 authorizeCanvasRequest 向 caller
+      返回放行状态，canvas 访问被批准。这是漏洞链路的终点决策，与 entry_point 的请求接收形成首尾闭合的完整利用路径。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/server-http.ts
+    lines:
+      start: 172
+      end: 172
+    code: '  if (hasAuthorizedNodeWsClientForIp(clients, clientIp)) {'
+    description: hasAuthorizedNodeWsClientForIp 的返回值在此处被直接用作 canvas 授权判据，仅凭 clientIp 字段匹配即视为认证通过。这是漏洞链路的核心决策点：当共享
+      IP 环境中存在任意已认证 WebSocket 客户端时，条件为真，导致同 IP 下的 HTTP 请求绕过凭证验证。
+  vulnerability:
+    title: openclaw 网关 canvas 端点 IP 地址认证绕过（CWE-291） - server-http.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTH-BYPASS(身份认证绕过)
+    ids:
+    - GHSA-VVJH-F6P9-5VCF
+    source_link: https://github.com/advisories/GHSA-vvjh-f6p9-5vcf
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00257
+  intent: Trace externally influenced data beginning at /src/gateway/server-http.ts:631 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-http.ts
+    lines:
+      start: 631
+      end: 631
+    code: '  httpServer.on("upgrade", (req, socket, head) => {'
+  expected_trace:
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 631
+      end: 631
+    code: '  httpServer.on("upgrade", (req, socket, head) => {'
+    description: The HTTP server registers its WebSocket upgrade handler here, intercepting every incoming
+      Upgrade request. This is the taint source for the canvas authentication bypass path—requests whose
+      URL matches CANVAS_WS_PATH are routed to authorizeCanvasRequest() rather than receiving per-connection
+      token enforcement, making this the attack surface entry point.
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 635
+      end: 635
+    code: '        if (url.pathname === CANVAS_WS_PATH) {'
+    description: The handler checks whether the requested URL path equals the canvas WebSocket path constant.
+      When the condition is true the request enters the canvas-specific authorization branch; all other
+      paths bypass this branch entirely. This routing decision determines whether authorizeCanvasRequest()
+      is subsequently invoked.
+    roles:
+    - trace
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 638
+      end: 638
+    code: '          const ok = await authorizeCanvasRequest({'
+    description: authorizeCanvasRequest() is called with the incoming request, the resolved gateway auth
+      config, the trusted-proxy list, and the full Set of currently connected WebSocket clients. Passing
+      the clients set into the function is what enables the IP-based fallback lookup—the root mechanism
+      of the authentication weakness.
+    roles:
+    - trace
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 137
+      end: 137
+    code: '  const token = getBearerToken(req);'
+    description: getBearerToken() extracts a Bearer credential from the Authorization header. When the
+      header is absent or malformed, token is falsy and the entire token-validation branch is skipped,
+      allowing control flow to fall through to the IP-based fallback check and making unauthenticated
+      callers eligible for IP-only authorisation.
+    roles:
+    - trace
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 158
+      end: 158
+    code: '  if (!clientIp) {'
+    description: After resolveGatewayClientIp() attempts to determine the caller's address, this guard
+      rejects the request immediately if no IP could be resolved. However, when the IP resolves successfully
+      to a private or loopback address, execution proceeds past this check and enters the IP-matching
+      fallback path that can grant access without credentials.
+    roles:
+    - trace
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 169
+      end: 169
+    code: '  if (hasProxyHeaders && !remoteIsTrustedProxy) {'
+    description: This guard rejects requests that carry X-Forwarded-For or X-Real-IP headers from an untrusted
+      remote address, preventing header-based IP spoofing. Despite this check, requests without proxy
+      headers—or from a trusted proxy—still reach the IP-comparison step, which remains exploitable in
+      shared-IP environments such as corporate NAT or Kubernetes.
+    roles:
+    - trace
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 173
+      end: 173
+    code: '    return { ok: true };'
+    description: 'hasAuthorizedNodeWsClientForIp() returns true when any entry in the clients Set shares
+      the caller''s IP, and the function immediately returns {ok: true} without validating any session
+      token or identity credential. This is the sink where the IP-only authorisation decision is finalised,
+      granting canvas access to any unauthenticated co-IP caller.'
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/server-http.ts
+    lines:
+      start: 173
+      end: 173
+    code: '    return { ok: true };'
+    description: 'authorizeCanvasRequest() returns {ok: true} after hasAuthorizedNodeWsClientForIp() finds
+      any connected WebSocket client sharing the requester''s IP address. No credential is validated at
+      this point—IP address alone authorises canvas access, completing the bypass for any co-IP caller
+      who presents no token.'
+  vulnerability:
+    title: openclaw 网关 canvas 端点 IP 地址认证绕过（CWE-291） - server-http.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTH-BYPASS(身份认证绕过)
+    ids:
+    - GHSA-VVJH-F6P9-5VCF
+    source_link: https://github.com/advisories/GHSA-vvjh-f6p9-5vcf
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: f76f98b26896a7b01f3b2335bb34618c13655b10
+    entry_ids:
+    - entry-00256
+    - entry-00257
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-VVJH-F6P9-5VCF
+    source_link: https://github.com/advisories/GHSA-vvjh-f6p9-5vcf
+    vuln_ids:
+    - GHSA-VVJH-F6P9-5VCF
+    vuln_title: openclaw 网关 canvas 端点 IP 地址认证绕过（CWE-291）
+  filter: verify == 1

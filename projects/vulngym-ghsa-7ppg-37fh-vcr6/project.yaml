@@ -1,0 +1,42 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-7ppg-37fh-vcr6
+name: VulnGym GHSA-7PPG-37FH-VCR6
+description: Human-verified VulnGym trace case for milvus at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/milvus-io/milvus
+  revision: 5519df6efc738abadf46b23cf63b51a2145146d5
+  sparse_paths:
+  - internal/distributed/proxy/httpserver/handler.go
+  - internal/distributed/proxy/service.go
+  - internal/http/server.go
+  - internal/proxy/impl.go
+  - pkg/util/expr/expr.go
+metadata:
+  language: go
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-7PPG-37FH-VCR6
+  vulnerability_ids:
+  - CVE-2026-26190
+  - GHSA-7PPG-37FH-VCR6
+  upstream_project: milvus
+  repo_url: https://github.com/milvus-io/milvus
+  commit_sha: 5519df6efc738abadf46b23cf63b51a2145146d5
+  verified_entries: 4
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 5519df6efc738abadf46b23cf63b51a2145146d5
+  source_path: data/entries.jsonl
+  report_id: GHSA-7PPG-37FH-VCR6
+  entry_ids:
+  - entry-00117
+  - entry-00118
+  - entry-00119
+  - entry-00120
+  license: CC-BY-4.0

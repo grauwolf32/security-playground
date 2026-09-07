@@ -1,0 +1,243 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00493
+  intent: Trace externally influenced data beginning at /src/flows/channel-setup.ts:150 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/flows/channel-setup.ts
+    lines:
+      start: 150
+      end: 150
+    code: for (const entry of listChannelPluginCatalogEntries({ workspaceDir })) {
+  expected_trace:
+  - file: /src/flows/channel-setup.ts
+    lines:
+      start: 150
+      end: 150
+    code: for (const entry of listChannelPluginCatalogEntries({ workspaceDir })) {
+    description: preloadConfiguredExternalPlugins 内的 for 循环以 workspaceDir 为参数调用 listChannelPluginCatalogEntries，遍历返回的所有
+      catalog 条目。调用时未附加 excludeWorkspace 限制，workspace 来源条目与 bundled 条目混入同一迭代序列，成为 workspace 插件进入 channel
+      setup 初始化流程的入口。
+    roles:
+    - entrypoint
+  - file: /src/channels/plugins/catalog.ts
+    lines:
+      start: 325
+      end: 325
+    code: const manifestEntries = listChannelCatalogEntries({
+    description: 进入 listChannelPluginCatalogEntries 后，该函数将 caller 传入的 workspaceDir 透传至 listChannelCatalogEntries，枚举
+      workspace 目录下所有 manifest 文件，origin=workspace 的条目随即被纳入 manifestEntries 集合，为后续优先级排序提供原始候选。
+    roles:
+    - trace
+  - file: /src/channels/plugins/catalog.ts
+    lines:
+      start: 347
+      end: 347
+    code: const priority = ORIGIN_PRIORITY[candidate.origin] ?? 99;
+    description: 接着对每个 candidate，ORIGIN_PRIORITY 映射以 candidate.origin 为键查找对应数值；workspace 来源的数值为 1，bundled
+      为 3，数值越低优先级越高，workspace 条目因此在同 id 竞争中天然占据首位。
+    roles:
+    - trace
+  - file: /src/channels/plugins/catalog.ts
+    lines:
+      start: 348
+      end: 348
+    code: const existing = resolved.get(entry.id);
+    description: 随后 resolved.get 检查 entry.id 是否已有解析结果；当 workspace 条目 priority 更小时，resolved.set 以其覆盖既有
+      bundled 条目，完成 shadow 替换。此处无 excludeWorkspace 判断，覆盖在无任何来源白名单校验的情况下静默完成。
+    roles:
+    - trace
+  - file: /src/flows/channel-setup.ts
+    lines:
+      start: 155
+      end: 155
+    code: const explicitlyEnabled =
+    description: 控制流回到 preloadConfiguredExternalPlugins，explicitlyEnabled 仅读取 plugins.entries 配置判断插件是否被显式启用，对
+      entry 的 workspace 来源不做信任状态核查，已混入的 workspace 条目顺利通过此条件门。
+    roles:
+    - trace
+  - file: /src/flows/channel-setup.ts
+    lines:
+      start: 160
+      end: 160
+    code: void loadScopedChannelPlugin(channel, entry.pluginId);
+    description: 最终 loadScopedChannelPlugin 以 entry.pluginId 为标识执行插件加载；此时 entry 可能是经优先级覆盖混入的 workspace
+      条目，isTrustedWorkspaceChannelCatalogEntry 校验在整个路径中从未被调用，workspace 插件在 channel setup 阶段完成未授权加载。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/flows/channel-setup.ts
+    lines:
+      start: 160
+      end: 160
+    code: void loadScopedChannelPlugin(channel, entry.pluginId);
+    description: 最终 loadScopedChannelPlugin 以 entry.pluginId 为标识执行插件加载；此时 entry 可能是经优先级覆盖混入的 workspace
+      条目，isTrustedWorkspaceChannelCatalogEntry 校验在整个路径中从未被调用，workspace 插件在 channel setup 阶段完成未授权加载。
+  vulnerability:
+    title: 'OpenClaw: Missing Authorization via Untrusted Workspace Plugin Shadows in Channel Setup -
+      channel-setup.ts'
+    category_l1: 业务逻辑
+    category_l2: BL-TRUST-BOUNDARY(隐式信任内部输入)
+    ids:
+    - GHSA-82QX-6VJ7-P8M2
+    source_link: https://github.com/advisories/GHSA-82qx-6vj7-p8m2
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00494
+  intent: Trace externally influenced data beginning at /src/commands/channel-setup/discovery.ts:78 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/commands/channel-setup/discovery.ts
+    lines:
+      start: 78
+      end: 78
+    code: const catalogEntries = listChannelPluginCatalogEntries({ workspaceDir });
+  expected_trace:
+  - file: /src/commands/channel-setup/discovery.ts
+    lines:
+      start: 78
+      end: 78
+    code: const catalogEntries = listChannelPluginCatalogEntries({ workspaceDir });
+    description: resolveChannelSetupEntries 在 channel 发现阶段直接以 workspaceDir 为参数调用目录查询函数，未传递任何用于排除 workspace
+      来源的选项。此调用是漏洞链的起点——返回的 catalogEntries 将同时包含 bundled 与 workspace 来源的插件条目，为后续过滤步骤埋下权限绕过的隐患。
+    roles:
+    - entrypoint
+  - file: /src/channels/plugins/catalog.ts
+    lines:
+      start: 331
+      end: 331
+    code: '  for (const candidate of manifestEntries) {'
+    description: 此循环位于 listChannelPluginCatalogEntries 被调用后的内部实现路径上，是从 discovery.ts 调用方流向 catalog.ts 被调用方的关键段落。循环逐条处理
+      manifestEntries，其中已含 excludeWorkspace 的跳过逻辑，但由于调用方未传递该选项，workspace 来源的候选条目不会被跳过，直接进入返回结果，完成了 workspace
+      条目渗入 catalog 返回值的关键传递。
+    roles:
+    - trace
+  - file: /src/commands/channel-setup/discovery.ts
+    lines:
+      start: 85
+      end: 85
+    code: const installableCatalogEntries = catalogEntries.filter(
+    description: 随后，在同一函数 resolveChannelSetupEntries 下游，对同一批含 workspace 条目的 catalogEntries 再次执行过滤，构建可安装插件列表。与
+      installedCatalogEntries 的构建逻辑对称，此处同样未对 workspace 来源施加信任判断，使得未安装但可见的 workspace shadow 亦可被纳入可安装候选，扩大了权限绕过的影响面。
+    roles:
+    - trace
+  - file: /src/commands/channel-setup/discovery.ts
+    lines:
+      start: 79
+      end: 79
+    code: const installedCatalogEntries = catalogEntries.filter(
+    description: 在入口点返回含 workspace 条目的完整目录后，此处对 catalogEntries 施以安装状态过滤，构建已安装插件列表。过滤逻辑仅依据安装标志与可见性判断，缺失对插件来源的信任校验——workspace
+      shadow 条目可在此阶段被识别为合法的已安装 channel 插件，是权限绕过得以成立的关键漏洞操作点。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/commands/channel-setup/discovery.ts
+    lines:
+      start: 79
+      end: 79
+    code: const installedCatalogEntries = catalogEntries.filter(
+    description: 在入口点返回含 workspace 条目的完整目录后，此处对 catalogEntries 施以安装状态过滤，构建已安装插件列表。过滤逻辑仅依据安装标志与可见性判断，缺失对插件来源的信任校验——workspace
+      shadow 条目可在此阶段被识别为合法的已安装 channel 插件，是权限绕过得以成立的关键漏洞操作点。
+  vulnerability:
+    title: 'OpenClaw: Missing Authorization via Untrusted Workspace Plugin Shadows in Channel Setup -
+      discovery.ts'
+    category_l1: 业务逻辑
+    category_l2: BL-TRUST-BOUNDARY(隐式信任内部输入)
+    ids:
+    - GHSA-82QX-6VJ7-P8M2
+    source_link: https://github.com/advisories/GHSA-82qx-6vj7-p8m2
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00495
+  intent: Trace externally influenced data beginning at /src/commands/channel-setup/plugin-install.ts:277
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/commands/channel-setup/plugin-install.ts
+    lines:
+      start: 277
+      end: 277
+    code: '    getChannelPluginCatalogEntry(params.channel, {'
+  expected_trace:
+  - file: /src/commands/channel-setup/plugin-install.ts
+    lines:
+      start: 277
+      end: 277
+    code: '    getChannelPluginCatalogEntry(params.channel, {'
+    description: resolveScopedChannelPluginId 在插件安装阶段调用 getChannelPluginCatalogEntry，传入的 options 仅含 workspaceDir，未设置
+      excludeWorkspace。这一省略使 workspace 来源的 catalog 条目得以进入后续候选集合，是漏洞链路的起始点——缺失的过滤标志让 workspace shadow 条目跳过信任门控，最终有机会将其
+      pluginId 注入安装决策。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/channels/plugins/catalog.ts
+    lines:
+      start: 387
+      end: 387
+    code: export function getChannelPluginCatalogEntry(
+    description: getChannelPluginCatalogEntry 接收来自 resolveScopedChannelPluginId 的调用，随后将 options 原样转发给
+      listChannelPluginCatalogEntries，并以 .find() 精确匹配目标 id。由于 options 中缺少 excludeWorkspace 标志，此函数未做任何拦截；在调用栈下游，它是
+      workspace 过滤缺失向更底层扩散的中间传递节点。
+    roles:
+    - trace
+  - file: /src/channels/plugins/catalog.ts
+    lines:
+      start: 332
+      end: 332
+    code: '    if (options.excludeWorkspace && candidate.origin === "workspace") {'
+    description: listChannelPluginCatalogEntries 内部对每个候选条目执行此判断：仅当 options.excludeWorkspace 为真时才跳过 workspace
+      来源条目。在调用栈下游，由于上游两层调用均未设置该标志，条件始终不成立，workspace 来源条目顺利进入优先级比较；ORIGIN_PRIORITY.workspace=1 小于 bundled=3（低值优先），workspace
+      shadow 在竞争中胜出，这是权限绕过得以成立的核心闸门。
+    roles:
+    - trace
+  - file: /src/commands/channel-setup/plugin-install.ts
+    lines:
+      start: 276
+      end: 276
+    code: '  return ('
+    description: 在调用栈下游完成 listChannelPluginCatalogEntries 枚举、优先级竞争及 .find() 匹配后，控制流沿调用链逐层返回至此处。随后，resolveScopedChannelPluginId
+      将 getChannelPluginCatalogEntry 的结果经 .pluginId 提取后输出，workspace shadow 条目的 pluginId 由此进入调用方的安装决策，漏洞链路在此完成最终闭合。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/commands/channel-setup/plugin-install.ts
+    lines:
+      start: 276
+      end: 276
+    code: '  return ('
+    description: resolveScopedChannelPluginId 的 return 表达式将 getChannelPluginCatalogEntry 的查询结果经 .pluginId
+      提取后直接返回给调用方。由于整个查询路径中没有信任校验，此处可能输出来自 workspace shadow 条目的 pluginId；在漏洞链路中，这是有害结果向上传播的终点——调用方将以此值执行插件安装与加载，权限绕过在此完成闭合。
+  vulnerability:
+    title: 'OpenClaw: Missing Authorization via Untrusted Workspace Plugin Shadows in Channel Setup -
+      plugin-install.ts'
+    category_l1: 业务逻辑
+    category_l2: BL-TRUST-BOUNDARY(隐式信任内部输入)
+    ids:
+    - GHSA-82QX-6VJ7-P8M2
+    source_link: https://github.com/advisories/GHSA-82qx-6vj7-p8m2
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 65b781f9ae3a0d0463dda4b4c6710d8f0b3a2bad
+    entry_ids:
+    - entry-00493
+    - entry-00494
+    - entry-00495
+    num_entries: 3
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-82QX-6VJ7-P8M2
+    source_link: https://github.com/advisories/GHSA-82qx-6vj7-p8m2
+    vuln_ids:
+    - GHSA-82QX-6VJ7-P8M2
+    vuln_title: 'OpenClaw: Missing Authorization via Untrusted Workspace Plugin Shadows in Channel Setup'
+  filter: verify == 1

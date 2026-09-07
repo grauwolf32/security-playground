@@ -1,0 +1,40 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-gfvg-qv54-r4pc
+name: VulnGym GHSA-GFVG-QV54-R4PC
+description: Human-verified VulnGym trace case for n8n at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/n8n-io/n8n
+  revision: 911d3771ce23dda2eb00a9d2c446e37f8223a9e9
+  sparse_paths:
+  - packages/core/src/execution-engine/node-execution-context/utils/file-system-helper-functions.ts
+  - packages/nodes-base/nodes/Files/ReadWriteFile/actions/read.operation.ts
+  - packages/nodes-base/nodes/Files/ReadWriteFile/actions/write.operation.ts
+  - packages/nodes-base/nodes/Git/Git.node.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-GFVG-QV54-R4PC
+  vulnerability_ids:
+  - CVE-2026-25052
+  - GHSA-GFVG-QV54-R4PC
+  upstream_project: n8n
+  repo_url: https://github.com/n8n-io/n8n
+  commit_sha: 911d3771ce23dda2eb00a9d2c446e37f8223a9e9
+  verified_entries: 3
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 911d3771ce23dda2eb00a9d2c446e37f8223a9e9
+  source_path: data/entries.jsonl
+  report_id: GHSA-GFVG-QV54-R4PC
+  entry_ids:
+  - entry-00104
+  - entry-00105
+  - entry-00106
+  license: CC-BY-4.0

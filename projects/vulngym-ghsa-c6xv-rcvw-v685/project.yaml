@@ -1,0 +1,37 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-c6xv-rcvw-v685
+name: VulnGym GHSA-C6XV-RCVW-V685
+description: Human-verified VulnGym trace case for open-webui at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/open-webui/open-webui
+  revision: 6cdb13d5cb26b7bceebfe0b85723d8a61aebae3b
+  sparse_paths:
+  - backend/open_webui/retrieval/utils.py
+  - backend/open_webui/retrieval/web/utils.py
+  - backend/open_webui/routers/retrieval.py
+metadata:
+  language: python
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-C6XV-RCVW-V685
+  vulnerability_ids:
+  - CVE-2025-65958
+  - GHSA-C6XV-RCVW-V685
+  upstream_project: open-webui
+  repo_url: https://github.com/open-webui/open-webui
+  commit_sha: 6cdb13d5cb26b7bceebfe0b85723d8a61aebae3b
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 6cdb13d5cb26b7bceebfe0b85723d8a61aebae3b
+  source_path: data/entries.jsonl
+  report_id: GHSA-C6XV-RCVW-V685
+  entry_ids:
+  - entry-00062
+  license: CC-BY-4.0

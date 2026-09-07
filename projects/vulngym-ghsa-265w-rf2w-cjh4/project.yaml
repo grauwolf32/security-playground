@@ -1,0 +1,35 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-265w-rf2w-cjh4
+name: VulnGym GHSA-265W-RF2W-CJH4
+description: Human-verified VulnGym trace case for paperclipai/paperclip at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/paperclipai/paperclip
+  revision: 50cd76d8a3f2fc06d1a5af63840abd3d7a1bcd02
+  sparse_paths:
+  - server/src/routes/agents.ts
+  - server/src/services/workspace-runtime.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-265W-RF2W-CJH4
+  vulnerability_ids:
+  - GHSA-265W-RF2W-CJH4
+  upstream_project: paperclipai/paperclip
+  repo_url: https://github.com/paperclipai/paperclip
+  commit_sha: 50cd76d8a3f2fc06d1a5af63840abd3d7a1bcd02
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 50cd76d8a3f2fc06d1a5af63840abd3d7a1bcd02
+  source_path: data/entries.jsonl
+  report_id: GHSA-265W-RF2W-CJH4
+  entry_ids:
+  - entry-00437
+  license: CC-BY-4.0

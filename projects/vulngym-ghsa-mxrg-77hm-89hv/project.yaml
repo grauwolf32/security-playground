@@ -1,0 +1,38 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-mxrg-77hm-89hv
+name: VulnGym GHSA-MXRG-77HM-89HV
+description: Human-verified VulnGym trace case for n8n at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/n8n-io/n8n
+  revision: 732f2a3d3ddba59fb6e51bf2534fd33792a2cde3
+  sparse_paths:
+  - packages/nodes-base/nodes/Google/GSuiteAdmin/GSuiteAdmin.node.ts
+  - packages/nodes-base/nodes/Xml/Xml.node.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-MXRG-77HM-89HV
+  vulnerability_ids:
+  - CVE-2026-33696
+  - GHSA-MXRG-77HM-89HV
+  upstream_project: n8n
+  repo_url: https://github.com/n8n-io/n8n
+  commit_sha: 732f2a3d3ddba59fb6e51bf2534fd33792a2cde3
+  verified_entries: 3
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 732f2a3d3ddba59fb6e51bf2534fd33792a2cde3
+  source_path: data/entries.jsonl
+  report_id: GHSA-MXRG-77HM-89HV
+  entry_ids:
+  - entry-00359
+  - entry-00360
+  - entry-00361
+  license: CC-BY-4.0

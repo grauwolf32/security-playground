@@ -1,0 +1,154 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00148
+  intent: Trace externally influenced data beginning at /extensions/googlechat/src/monitor.ts:148 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /extensions/googlechat/src/monitor.ts
+    lines:
+      start: 148
+      end: 148
+    code: "export async function handleGoogleChatWebhookRequest(\n  req: IncomingMessage,\n  res: ServerResponse,"
+  expected_trace:
+  - file: /extensions/googlechat/src/monitor.ts
+    lines:
+      start: 148
+      end: 148
+    code: "export async function handleGoogleChatWebhookRequest(\n  req: IncomingMessage,\n  res: ServerResponse,"
+    description: handleGoogleChatWebhookRequest 是暴露给 HTTP server 的 Google Chat webhook 公共处理函数，以 req 和
+      res 为参数，统一承接所有路径下的入站请求，并负责路径解析、JWT 验证与事件派发。该函数是漏洞链路的顶层入口，多目标歧义路由的全部逻辑均封装于其函数体内部。
+    roles:
+    - entrypoint
+  - file: /extensions/googlechat/src/monitor.ts
+    lines:
+      start: 152
+      end: 152
+    code: "  const url = new URL(req.url ?? \"/\", \"http://localhost\");\n  const path = normalizeWebhookPath(url.pathname);"
+    description: handleGoogleChatWebhookRequest 在函数体起始处调用 normalizeWebhookPath 对 req.url 进行路径规范化，得到 path
+      键值。这是漏洞链路的第一步：规范化后的 path 将作为索引从注册表中检索共享该路径的全部账号目标，其一致性直接决定了歧义选择池的覆盖范围。
+    roles:
+    - trace
+  - file: /extensions/googlechat/src/monitor.ts
+    lines:
+      start: 154
+      end: 154
+    code: '  const targets = webhookTargets.get(path);'
+    description: 随后 webhookTargets.get(path) 以规范化路径为键，从全局 Map 中取出注册于该路径下的所有 WebhookTarget 实例并赋值给 targets。该步骤确立了歧义的规模：若
+      targets 包含多个不同账号的目标，后续的单值选择逻辑便具备了将请求错误路由至非归属账号的前提条件。
+    roles:
+    - trace
+  - file: /extensions/googlechat/src/monitor.ts
+    lines:
+      start: 247
+      end: 247
+    code: "  const effectiveBearer = authHeaderNow.toLowerCase().startsWith(\"bearer \")\n    ? authHeaderNow.slice(\"\
+      bearer \".length)\n    : bearer;"
+    description: 在调用栈向验证阶段推进时，effectiveBearer 从请求的 Authorization 头部提取最终生效的 JWT Bearer Token——当头部含 "bearer
+      " 前缀时取其后段，否则沿用已解析的 bearer 值。该令牌随后被原样传入对每个目标的验证调用，若其对多个目标的 audience 均有效，则多目标歧义问题得以激活。
+    roles:
+    - trace
+  - file: /extensions/googlechat/src/monitor.ts
+    lines:
+      start: 251
+      end: 251
+    code: '  let selected: WebhookTarget | undefined;'
+    description: selected 被声明为单值类型 WebhookTarget | undefined，其结构决定了最多只能保存一个验证通过的目标引用。在漏洞链路中，这一设计使循环无法感知多匹配状态——一旦某个目标通过验证便立即占据
+      selected，其余目标的验证结果在结构层面已无处存放，多目标歧义被迫折叠为单一选择。
+    roles:
+    - trace
+  - file: /extensions/googlechat/src/monitor.ts
+    lines:
+      start: 252
+      end: 252
+    code: '  for (const target of targets) {'
+    description: 随后 for 循环按 targets 数组的原始顺序依次迭代每个 WebhookTarget，逐一进入验证子流程。循环顺序由账号注册时间决定而非由请求的业务归属决定，这使得在多目标歧义场景下，注册时间最早的账号天然获得被优先选中的结构性优势。
+    roles:
+    - trace
+  - file: /extensions/googlechat/src/monitor.ts
+    lines:
+      start: 255
+      end: 255
+    code: "    const verification = await verifyGoogleChatRequest({\n      bearer: effectiveBearer,\n\
+      \      audienceType,\n      audience,\n    });"
+    description: 在循环体内部，verifyGoogleChatRequest 以 effectiveBearer、audienceType 和 audience 为参数对当前 target
+      执行 JWT 验证，返回含 ok 字段的结果对象。此调用仅关注单目标验证的通过与否，不具备感知多个目标均验证通过这一歧义状态的能力，其返回值不足以在调用侧触发歧义拒绝逻辑。
+    roles:
+    - trace
+  - file: /extensions/googlechat/src/monitor.ts
+    lines:
+      start: 260
+      end: 260
+    code: "    if (verification.ok) {\n      selected = target;\n      break;\n    }"
+    description: 在调用栈同层的条件分支中，verification.ok 为真时将当前 target 赋给 selected 并立即执行 break，终止对 targets 剩余元素的遍历。这是漏洞的核心缺陷所在：break
+      丢弃了对后续目标能否同样验证通过的检测，将路由决策锁定于注册顺序而非唯一业务归属，歧义状态在此被静默吸收。
+    roles:
+    - trace
+  - file: /extensions/googlechat/src/monitor.ts
+    lines:
+      start: 266
+      end: 266
+    code: "  if (!selected) {\n    res.statusCode = 401;\n    res.end(\"unauthorized\");\n    return true;\n\
+      \  }"
+    description: 在调用栈下游的后验阶段，!selected 守卫分支仅处理循环结束后 selected 仍为 undefined 的情形并返回 401。然而该逻辑对多个目标均通过验证的歧义情形完全静默——既不拒绝请求也不记录告警，错误路由的结果以正常流程继续向下执行，是漏洞得以生效的第二道缺失约束。
+    roles:
+    - trace
+  - file: /extensions/googlechat/src/monitor.ts
+    lines:
+      start: 272
+      end: 272
+    code: '  selected.statusSink?.({ lastInboundAt: Date.now() });'
+    description: 随后 selected.statusSink 以当前时间戳更新所选目标的 lastInboundAt 状态，在 first-match-then-break 语义下，操作对象是可能并非事件真正归属的账号。该行与紧接的
+      processGoogleChatEvent 调用共同将错误选定的账号上下文固化为本次请求的处理主体，完成跨账号路由混淆链路的收尾。
+    roles:
+    - trace
+  - file: /extensions/googlechat/src/monitor.ts
+    lines:
+      start: 273
+      end: 273
+    code: "  processGoogleChatEvent(event, selected).catch((err) => {\n    selected?.runtime.error?.(\n\
+      \      `[${selected.account.accountId}] Google Chat webhook failed: ${String(err)}`,\n    );\n \
+      \ });"
+    description: processGoogleChatEvent 以 selected 及其携带的账号上下文（accountId、运行时配置）为参数，将入站事件交由具体账号的 Agent pipeline
+      处理，是整条漏洞链路的终点操作。selected 通过 first-match-then-break 逻辑产生，当多个目标均可通过验证时，此调用将事件静默派发至注册顺序靠前的账号而非实际归属账号，造成跨账号上下文执行。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /extensions/googlechat/src/monitor.ts
+    lines:
+      start: 273
+      end: 273
+    code: "  processGoogleChatEvent(event, selected).catch((err) => {\n    selected?.runtime.error?.(\n\
+      \      `[${selected.account.accountId}] Google Chat webhook failed: ${String(err)}`,\n    );\n \
+      \ });"
+    description: processGoogleChatEvent 以 selected 及其携带的账号上下文（accountId、运行时配置）为参数，将入站事件交由具体账号的 Agent pipeline
+      处理，是整条漏洞链路的终点操作。selected 通过 first-match-then-break 逻辑产生，当多个目标均可通过验证时，此调用将事件静默派发至注册顺序靠前的账号而非实际归属账号，造成跨账号上下文执行。
+  vulnerability:
+    title: openclaw/clawdbot Webhook 路由 First-Match 语义缺失多目标歧义拒绝导致跨账号上下文混淆
+    category_l1: 业务逻辑
+    category_l2: BL-MULTI-TENANT(多租户/隔离失效)
+    ids:
+    - CVE-2026-28469
+    - GHSA-RQ6G-PX6M-C248
+    source_link: https://github.com/advisories/GHSA-rq6g-px6m-c248
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 9dce3d8bf83f13c067bc3c32291643d2f1f10a06
+    entry_ids:
+    - entry-00148
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-RQ6G-PX6M-C248
+    source_link: https://github.com/advisories/GHSA-rq6g-px6m-c248
+    vuln_ids:
+    - CVE-2026-28469
+    - GHSA-RQ6G-PX6M-C248
+    vuln_title: openclaw/clawdbot Webhook 路由 First-Match 语义缺失多目标歧义拒绝导致跨账号上下文混淆
+  filter: verify == 1

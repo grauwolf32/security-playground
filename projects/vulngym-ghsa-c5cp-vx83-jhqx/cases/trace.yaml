@@ -1,0 +1,220 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00071
+  intent: Trace externally influenced data beginning at /src/backend/base/langflow/api/v1/monitor.py:46
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/backend/base/langflow/api/v1/monitor.py
+    lines:
+      start: 46
+      end: 46
+    code: '@router.get("/messages", response_model=list[MessageResponse])'
+  expected_trace:
+  - file: /src/backend/base/langflow/api/v1/monitor.py
+    lines:
+      start: 46
+      end: 46
+    code: '@router.get("/messages", response_model=list[MessageResponse])'
+    description: router.get("/messages") 装饰器将 GET /messages 端点注册至路由层，但省略了 get_current_active_user 依赖声明，FastAPI
+      框架因此不会在请求进入处理函数前校验调用方身份。与同文件已正确配置认证的 DELETE /messages 路由相比，此处缺失的 dependencies 参数使整条消息查询链路对未经认证的客户端完全开放，是漏洞链路的初始暴露节点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/backend/base/langflow/api/v1/monitor.py
+    lines:
+      start: 47
+      end: 47
+    code: async def get_messages(
+    description: async def get_messages 是从 FastAPI 路由调度器（caller）流向消息查询业务逻辑（callee）的入口节点。函数签名中仅通过 Depends(get_session)
+      注入数据库会话，未包含任何认证依赖，控制流在此进入函数体时请求方身份始终未经核验；随后函数将依据请求参数构建查询语句，沿调用栈向下推进。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/monitor.py
+    lines:
+      start: 56
+      end: 56
+    code: '        stmt = select(MessageTable)'
+    description: stmt = select(MessageTable) 在函数体内构造针对 MessageTable 的基础 SELECT 语句，并在调用栈下游逐步附加可选的 flow_id、session_id、sender
+      等过滤条件。由于上游路由层从未施加认证约束，此处生成的语句未作任何 owner 隔离；随后该语句将被直接传递给 session.exec 执行，缺乏访问控制的查询构建为最终的跨用户数据泄露做好铺垫。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/monitor.py
+    lines:
+      start: 68
+      end: 68
+    code: '        messages = session.exec(stmt)'
+    description: session.exec(stmt) 是调用链的终点，将 trace 上游构建的 SELECT 语句提交至数据库并返回结果集。从路由注册到函数入口再到语句构建的整个上游链路中，始终未执行身份认证，此处数据库直接响应查询并返回跨用户消息记录，完成了无授权访问的最终动作，也是信息泄露危害落地的执行点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/backend/base/langflow/api/v1/monitor.py
+    lines:
+      start: 68
+      end: 68
+    code: '        messages = session.exec(stmt)'
+    description: session.exec(stmt) 将上游拼装好的 SELECT 语句提交至数据库并将结果赋给 messages，是整个查询链路的最终执行点。由于调用链从路由注册到此处均未声明
+      get_current_active_user 依赖，数据库在此时直接返回 MessageTable 中符合过滤条件的全部记录，无跨用户隔离，导致任意未认证请求均可借此读取所有用户的对话内容。
+  vulnerability:
+    title: Langflow monitor API 三端点缺少身份认证 (CVE-2026-21445) - monitor.py
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-21445
+    - GHSA-C5CP-VX83-JHQX
+    source_link: https://github.com/advisories/GHSA-c5cp-vx83-jhqx
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00072
+  intent: Trace externally influenced data beginning at /src/backend/base/langflow/api/v1/monitor.py:169
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/backend/base/langflow/api/v1/monitor.py
+    lines:
+      start: 169
+      end: 169
+    code: '@router.get("/transactions", response_model=list[TransactionReadResponse])'
+  expected_trace:
+  - file: /src/backend/base/langflow/api/v1/monitor.py
+    lines:
+      start: 169
+      end: 169
+    code: '@router.get("/transactions", response_model=list[TransactionReadResponse])'
+    description: 路由装饰器 @router.get("/transactions") 将 HTTP GET 端点注册到 FastAPI router，并声明响应类型为 TransactionReadResponse
+      列表。该装饰器仅注入 session 依赖而未声明 get_current_active_user 依赖，导致 FastAPI 不验证请求方的身份令牌，使未认证请求可直接落入 get_transactions
+      函数体。这是整条漏洞链路的入口——认证依赖的缺失是根本缺陷所在。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/backend/base/langflow/api/v1/monitor.py
+    lines:
+      start: 170
+      end: 170
+    code: async def get_transactions(
+    description: 随后控制流从路由装饰器流入 get_transactions 函数定义。该函数接收 flow_id（来自 Query 参数、类型为 UUID）与注入的 session，函数签名中不含任何认证用户对象，意味着
+      flow_id 完全来自请求方，未经任何 owner 绑定。下一步该函数体将以此 flow_id 直接调用数据库查询接口。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/monitor.py
+    lines:
+      start: 175
+      end: 175
+    code: '        transactions = get_transactions_by_flow_id(session, flow_id)'
+    description: 在调用栈下游，get_transactions_by_flow_id(session, flow_id) 以前一步传入的未认证 flow_id 执行数据库查询，缺乏 user_id
+      关联约束，任意 flow 的事务记录均可被读取并返回。这是漏洞调用链的终点——从无认证入口到无权限约束的数据访问完成闭环，查询结果直接序列化返回给请求方。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/backend/base/langflow/api/v1/monitor.py
+    lines:
+      start: 175
+      end: 175
+    code: '        transactions = get_transactions_by_flow_id(session, flow_id)'
+    description: get_transactions_by_flow_id(session, flow_id) 以外部传入的 flow_id 直接发起数据库查询，返回对应 flow 的全部事务记录，包含
+      inputs、outputs 及错误信息。由于上游路由未声明认证依赖，flow_id 完全由未经鉴权的请求方提供，查询无 user_id 关联约束，事务执行细节直接序列化返回，构成跨用户数据泄露的触发点。
+  vulnerability:
+    title: Langflow monitor API 三端点缺少身份认证 (CVE-2026-21445) - monitor.py
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-21445
+    - GHSA-C5CP-VX83-JHQX
+    source_link: https://github.com/advisories/GHSA-c5cp-vx83-jhqx
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00073
+  intent: Trace externally influenced data beginning at /src/backend/base/langflow/api/v1/monitor.py:151
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/backend/base/langflow/api/v1/monitor.py
+    lines:
+      start: 151
+      end: 151
+    code: '@router.delete("/messages/session/{session_id}", status_code=204)'
+  expected_trace:
+  - file: /src/backend/base/langflow/api/v1/monitor.py
+    lines:
+      start: 151
+      end: 151
+    code: '@router.delete("/messages/session/{session_id}", status_code=204)'
+    description: '@router.delete 装饰器将 DELETE /messages/session/{session_id} 路由注册到 FastAPI router，标注响应状态码为
+      204，但未携带 dependencies=[Depends(get_current_active_user)] 参数。同文件 delete("/messages") 端点已正确声明该依赖，此处缺失使
+      FastAPI 不插入身份验证环节，是漏洞链路面向外部请求的入口节点。'
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/backend/base/langflow/api/v1/monitor.py
+    lines:
+      start: 152
+      end: 152
+    code: async def delete_messages_session(
+    description: async def delete_messages_session 是与路由装饰器配套的异步处理函数，随后由 FastAPI 框架在收到匹配请求时调度执行。函数参数列表仅声明了
+      session_id 路径参数与数据库 session，在调用栈中扮演从路由分发到数据库操作的中间衔接角色，未引入任何权限校验逻辑，继承了上层装饰器缺失的身份验证约束。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/monitor.py
+    lines:
+      start: 153
+      end: 153
+    code: '    session_id: str,'
+    description: 'session_id: str 是 delete_messages_session 的 URL 路径参数，FastAPI 自动将请求路径中的对应段解析为字符串注入此处。在调用栈下游，该变量将直接作为
+      DELETE 语句的 WHERE 过滤条件，决定哪批 MessageTable 记录被删除；由于路径入口无访问控制，请求者可任意指定该值，使此参数成为跨会话数据删除的操控点。'
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/monitor.py
+    lines:
+      start: 157
+      end: 161
+    code: "        session.exec(\n            delete(MessageTable)\n            .where(col(MessageTable.session_id)\
+      \ == session_id)\n            .execution_options(synchronize_session=\"fetch\")\n        )"
+    description: session.exec 在调用栈最底层发送批量删除指令，以 session_id 过滤 MessageTable 并提交事务，fetch 同步选项保证 ORM 层感知数据变更。这是整条请求链路的终端写操作，直接落地漏洞危害；由于路由装饰器与函数签名均未实施身份验证，此处在无任何授权核验的情况下执行，完成对目标会话消息的不可逆批量删除。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/backend/base/langflow/api/v1/monitor.py
+    lines:
+      start: 157
+      end: 161
+    code: "        session.exec(\n            delete(MessageTable)\n            .where(col(MessageTable.session_id)\
+      \ == session_id)\n            .execution_options(synchronize_session=\"fetch\")\n        )"
+    description: session.exec 构造并执行针对 MessageTable 的等值批量删除语句，以传入的 session_id 作为 WHERE 条件过滤目标行，随后在同一事务中提交清除，fetch
+      模式确保 ORM 内存对象与数据库状态一致。此步骤是请求链路的终端写操作；由于上游路由装饰器缺失身份验证依赖，任何请求者均可在无令牌的情况下触发，造成对任意会话消息的不可逆清除。
+  vulnerability:
+    title: Langflow monitor API 三端点缺少身份认证 (CVE-2026-21445) - monitor.py
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-21445
+    - GHSA-C5CP-VX83-JHQX
+    source_link: https://github.com/advisories/GHSA-c5cp-vx83-jhqx
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 908c141d972118286d682124ce53ced16a4140ea
+    entry_ids:
+    - entry-00071
+    - entry-00072
+    - entry-00073
+    num_entries: 3
+    origin: GitHub Advisory Database (reviewed)
+    project: langflow
+    repo_url: https://github.com/langflow-ai/langflow
+    report_id: GHSA-C5CP-VX83-JHQX
+    source_link: https://github.com/advisories/GHSA-c5cp-vx83-jhqx
+    vuln_ids:
+    - CVE-2026-21445
+    - GHSA-C5CP-VX83-JHQX
+    vuln_title: Langflow monitor API 三端点缺少身份认证 (CVE-2026-21445)
+  filter: verify == 1

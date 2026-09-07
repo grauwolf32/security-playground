@@ -1,0 +1,161 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00276
+  intent: Trace externally influenced data beginning at /internal/agent/tools/web_fetch.go:89 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /internal/agent/tools/web_fetch.go
+    lines:
+      start: 89
+      end: 89
+    code: func (t *WebFetchTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult,
+      error) {
+  expected_trace:
+  - file: /internal/agent/tools/web_fetch.go
+    lines:
+      start: 89
+      end: 89
+    code: func (t *WebFetchTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult,
+      error) {
+    description: WebFetchTool.Execute 是 web_fetch 工具的顶层公开入口，接收外部 JSON 参数后依次触发参数解析、SSRF 安全校验与内容抓取三个阶段。两阶段流程共用原始主机名字符串而非已固定
+      IP，validateParams 的校验结果不向下传播，使整条调用链在时间窗口内存在 DNS 重绑定风险，是漏洞链路的结构性起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /internal/agent/tools/web_fetch.go
+    lines:
+      start: 119
+      end: 119
+    code: "\t\tparams := webFetchParams{"
+    description: 随后在 Execute 内部，webFetchParams 结构体在此被初始化，将外部输入的目标 URL 封装进 params.URL 字段，是从顶层 caller 流向参数构造阶段的内部步骤。params
+      对象随后将被同时传入 validateParams 进行校验和 executeFetch 进行实际抓取，两个阶段共用同一 params.URL 原始主机名字段，是 TOCTOU-DNS 数据路径的起点。
+    roles:
+    - trace
+  - file: /internal/agent/tools/web_fetch.go
+    lines:
+      start: 127
+      end: 127
+    code: "\t\t\tif err := t.validateParams(p); err != nil {"
+    description: Execute 在此将 params 传入 validateParams，是从 Execute caller 流向安全校验 callee 的关键跳转节点。validateParams
+      内部调用 utils.IsSSRFSafeURL 完成第一次 DNS 解析与私有 IP 校验；随后执行流返回 Execute 后立即推进到 executeFetch，校验阶段解析得到的 IP
+      不被上传，原始主机名字符串独自进入执行阶段，TOCTOU 时间窗口由此打开。
+    roles:
+    - trace
+  - file: /internal/agent/tools/web_fetch.go
+    lines:
+      start: 250
+      end: 250
+    code: "\tif safe, reason := utils.IsSSRFSafeURL(p.URL); !safe {"
+    description: validateParams 在此调用 utils.IsSSRFSafeURL(p.URL)，是从参数校验 caller 流向 SSRF 安全检查 callee 的跳转。IsSSRFSafeURL
+      对 p.URL 发起第一次 DNS 解析并判断所得 IP 是否为私有地址，通过则返回 safe=true；然而解析所得 IP 仅用于本次布尔判断，不被捕获传回，p.URL 中的主机名随后原封不动地流向执行阶段，IP
+      固定机制的缺失在此处最为直接。
+    roles:
+    - trace
+  - file: /internal/utils/security.go
+    lines:
+      start: 356
+      end: 356
+    code: "\tips, err := net.LookupIP(hostname)"
+    description: 在调用栈下游，net.LookupIP(hostname) 在 IsSSRFSafeURL 内部执行，是从安全检查 caller 到系统 DNS 解析器 callee 的底层跳转，完成整条漏洞链路中的第一次
+      DNS 解析。解析结果 ips 被用于私有 IP 判断后即被丢弃，既未固定到 params，也未替换传入执行阶段的主机名；此时 hostname 解析为合法公网 IP，但该结果在链路下游完全失效，是
+      TOCTOU-DNS 断裂点的核心位置。
+    roles:
+    - trace
+  - file: /internal/agent/tools/web_fetch.go
+    lines:
+      start: 140
+      end: 140
+    code: "\t\t\toutput, data, err := t.executeFetch(ctx, p)"
+    description: 校验通过后，Execute 在此调用 executeFetch，是从安全校验阶段 caller 流向实际抓取执行阶段 callee 的分水岭。params（含未经 IP
+      固定的原始 params.URL）被完整传入 executeFetch，第一次 DNS 解析的结果在此步骤中已完全缺席；从这一步起，执行路径与校验路径彻底脱钩，DNS 重绑定的利用时间窗口正式激活。
+    roles:
+    - trace
+  - file: /internal/agent/tools/web_fetch.go
+    lines:
+      start: 264
+      end: 264
+    code: "\tfinalURL := t.normalizeGitHubURL(params.URL)"
+    description: executeFetch 在此调用 normalizeGitHubURL(params.URL) 对 URL 执行路径规范化，将结果赋值给 finalURL，是从 executeFetch
+      caller 到 URL 规范化 callee 的内部步骤。此处仅做格式转换，不涉及 DNS 解析或 IP 固定；随后 finalURL 仍携带原始主机名字符串，被传入 fetchHTMLContent，沿执行链向无头浏览器方向继续推进。
+    roles:
+    - trace
+  - file: /internal/agent/tools/web_fetch.go
+    lines:
+      start: 266
+      end: 266
+    code: "\thtmlContent, method, err := t.fetchHTMLContent(ctx, finalURL)"
+    description: 在调用栈下游，fetchHTMLContent 被 executeFetch 以 finalURL 调用，是从执行层 caller 流向 HTML 获取 callee 的衔接节点。fetchHTMLContent
+      内部根据渲染需求选择抓取策略，并在需要 JavaScript 渲染时委托 fetchWithChromedp 处理；此时 finalURL 中的主机名仍未经 IP 固定，即将被传入 Chrome
+      触发独立解析，漏洞链路进入临界阶段。
+    roles:
+    - trace
+  - file: /internal/agent/tools/web_fetch.go
+    lines:
+      start: 365
+      end: 365
+    code: "\thtml, err := t.fetchWithChromedp(ctx, targetURL)"
+    description: 随后，fetchWithChromedp 被 fetchHTMLContent 以 targetURL 调用，是从 HTML 获取 caller 流向 Chrome 驱动
+      callee 的最终函数跳转。targetURL 此时仍为携带原始主机名的字符串；进入 fetchWithChromedp 后 Chrome 实例将被启动并对 targetURL 发起独立 DNS
+      解析，DNS 重绑定攻击链从准备阶段切换至执行阶段，第二次解析即将触发。
+    roles:
+    - trace
+  - file: /internal/agent/tools/web_fetch.go
+    lines:
+      start: 389
+      end: 389
+    code: "\topts := append("
+    description: opts := append 在 fetchWithChromedp 内部组装无头 Chrome 的启动参数列表，是从参数配置 caller 到 chromedp 执行
+      callee 之间的准备阶段。此处是注入 --host-resolver-rules 以将主机名锁定到已校验 IP 的唯一合理位置；opts 中缺少该 DNS 固定指令，导致 Chrome 进程可自由发起独立
+      DNS 解析，固定机制的缺失在此步骤最终确立，为随后 chromedp.Navigate 触发第二次解析铺路。
+    roles:
+    - trace
+  - file: /internal/agent/tools/web_fetch.go
+    lines:
+      start: 413
+      end: 413
+    code: "\t\tchromedp.Navigate(targetURL),"
+    description: chromedp.Navigate(targetURL) 作为 trace 链路的终点，在 fetchWithChromedp 内指示无头 Chrome 执行导航任务，是从
+      opts 配置完成的 caller 到 chromedp 任务执行 callee 的最终调用。Chrome 在此独立完成第二次 DNS 解析，由于 opts 缺少 DNS 固定规则，解析结果可切换到内网地址；至此
+      DNS 重绑定攻击链完全闭合，SSRF 访问内网目标得以实现。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /internal/agent/tools/web_fetch.go
+    lines:
+      start: 413
+      end: 413
+    code: "\t\tchromedp.Navigate(targetURL),"
+    description: chromedp.Navigate(targetURL) 在 fetchWithChromedp 内向无头 Chrome 实例下达导航指令，targetURL 仍为原始主机名字符串，触发
+      Chrome 进程发起独立的第二次 DNS 解析。opts 构建阶段未注入 DNS 固定参数，Chrome 的解析结果不受 validateParams 阶段已校验 IP 的任何约束，两次解析之间的
+      DNS 切换可令 Chrome 连接到内网地址，是整条漏洞链路中 SSRF 完成的最终执行点。
+  vulnerability:
+    title: WeKnora web_fetch DNS Rebinding SSRF via TOCTOU (CVE-2026-30858)
+    category_l1: SSRF
+    category_l2: DNS重绑定（DNS Rebinding）
+    ids:
+    - CVE-2026-30858
+    - GHSA-H6GW-8F77-MMMP
+    source_link: https://github.com/advisories/GHSA-h6gw-8f77-mmmp
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: a5d1233b969f66219cf183ec43349089169f1f88
+    entry_ids:
+    - entry-00276
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: WeKnora
+    repo_url: https://github.com/Tencent/WeKnora
+    report_id: GHSA-H6GW-8F77-MMMP
+    source_link: https://github.com/advisories/GHSA-h6gw-8f77-mmmp
+    vuln_ids:
+    - CVE-2026-30858
+    - GHSA-H6GW-8F77-MMMP
+    vuln_title: WeKnora web_fetch DNS Rebinding SSRF via TOCTOU (CVE-2026-30858)
+  filter: verify == 1

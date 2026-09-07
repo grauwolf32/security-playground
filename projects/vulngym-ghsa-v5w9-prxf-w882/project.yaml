@@ -1,0 +1,41 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-v5w9-prxf-w882
+name: VulnGym GHSA-V5W9-PRXF-W882
+description: Human-verified VulnGym trace case for Flowise (FlowiseAI/Flowise) at an immutable vulnerable
+  revision.
+source:
+  kind: git-repository
+  url: https://github.com/FlowiseAI/Flowise
+  revision: 7c803f4e0bd9e7a794a4ef2a2b45e58adff61a50
+  sparse_paths:
+  - packages/server/src/enterprise/controllers/account.controller.ts
+  - packages/server/src/enterprise/routes/account.route.ts
+  - packages/server/src/enterprise/services/account.service.ts
+  - packages/server/src/index.ts
+  - packages/server/src/routes/index.ts
+  - packages/server/src/utils/constants.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-V5W9-PRXF-W882
+  vulnerability_ids:
+  - GHSA-V5W9-PRXF-W882
+  upstream_project: Flowise (FlowiseAI/Flowise)
+  repo_url: https://github.com/FlowiseAI/Flowise
+  commit_sha: 7c803f4e0bd9e7a794a4ef2a2b45e58adff61a50
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 7c803f4e0bd9e7a794a4ef2a2b45e58adff61a50
+  source_path: data/entries.jsonl
+  report_id: GHSA-V5W9-PRXF-W882
+  entry_ids:
+  - entry-00063
+  - entry-00064
+  license: CC-BY-4.0

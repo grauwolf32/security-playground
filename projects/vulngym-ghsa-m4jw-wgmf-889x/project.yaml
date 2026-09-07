@@ -1,0 +1,54 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-m4jw-wgmf-889x
+name: VulnGym GHSA-M4JW-WGMF-889X
+description: Human-verified VulnGym trace case for NVIDIA/NeMo at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/NVIDIA/NeMo
+  revision: ffee9a91f4b78ebb441825975a827d80167a21d8
+  sparse_paths:
+  - examples/tts/magpietts_inference.py
+  - nemo/collections/common/callbacks/ema.py
+  - nemo/collections/llm/gpt/model/hyena.py
+  - nemo/collections/multimodal/speech_llm/models/modular_models.py
+  - nemo/collections/multimodal/speech_llm/parts/mixins/adapter_mixin.py
+  - nemo/collections/speechlm2/parts/pretrained.py
+  - nemo/collections/tts/models/magpietts_preference_optimization.py
+  - nemo/collections/tts/modules/magpietts_inference/utils.py
+  - nemo/core/classes/mixins/adapter_mixins.py
+  - nemo/utils/callbacks/nemo_model_checkpoint.py
+metadata:
+  language: python
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-M4JW-WGMF-889X
+  vulnerability_ids:
+  - CVE-2026-24157
+  - GHSA-M4JW-WGMF-889X
+  upstream_project: NVIDIA/NeMo
+  repo_url: https://github.com/NVIDIA/NeMo
+  commit_sha: ffee9a91f4b78ebb441825975a827d80167a21d8
+  verified_entries: 11
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: ffee9a91f4b78ebb441825975a827d80167a21d8
+  source_path: data/entries.jsonl
+  report_id: GHSA-M4JW-WGMF-889X
+  entry_ids:
+  - entry-00338
+  - entry-00339
+  - entry-00340
+  - entry-00341
+  - entry-00342
+  - entry-00343
+  - entry-00344
+  - entry-00345
+  - entry-00346
+  - entry-00347
+  - entry-00348
+  license: CC-BY-4.0

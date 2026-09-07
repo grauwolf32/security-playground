@@ -1,0 +1,243 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00372
+  intent: Trace externally influenced data beginning at /src/backend/base/langflow/api/v1/flows.py:287
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/backend/base/langflow/api/v1/flows.py
+    lines:
+      start: 287
+      end: 287
+    code: '@router.get("/{flow_id}", response_model=FlowRead, status_code=200)'
+  expected_trace:
+  - file: /src/backend/base/langflow/api/v1/flows.py
+    lines:
+      start: 287
+      end: 287
+    code: '@router.get("/{flow_id}", response_model=FlowRead, status_code=200)'
+    description: 'The router decorator registers the GET /{flow_id} HTTP endpoint in the flow management
+      API, accepting a caller-supplied flow UUID from any authenticated user as a path segment. This line
+      is the outermost entry surface of the vulnerability chain: no ownership pre-check is performed here,
+      and control passes directly to the handler without restricting which user''s flow may be targeted.'
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/backend/base/langflow/api/v1/flows.py
+    lines:
+      start: 291
+      end: 291
+    code: '    flow_id: UUID,'
+    description: Continuing from the entry point, read_flow declares flow_id as a typed UUID parameter,
+      binding the caller-controlled path segment directly into the function scope. No access-control check
+      is performed at this step; the identifier is accepted unchanged and will be forwarded downstream
+      without verifying whether the requesting user owns the targeted flow.
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/flows.py
+    lines:
+      start: 295
+      end: 295
+    code: '    if user_flow := await _read_flow(session, flow_id, current_user.id, get_settings_service()):'
+    description: 进而向下调用，read_flow 将 flow_id 与 current_user.id 一同传入共享辅助函数 _read_flow。尽管调用方已提供当前用户标识，_read_flow
+      并不无条件以其过滤查询；实际的所有权过滤行为取决于 auth_settings 中的 AUTO_LOGIN 标志，因此此调用点本身不构成安全边界，漏洞链路经由此处向辅助函数延伸。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/flows.py
+    lines:
+      start: 276
+      end: 276
+    code: '    auth_settings = settings_service.auth_settings'
+    description: 在调用栈下游的 _read_flow 内部，auth_settings 从注入的 settings_service 中被取出，以便检查 AUTO_LOGIN 标志。该读取操作是查询过滤逻辑的分支前提：仅当
+      AUTO_LOGIN 为 True 时后续才会追加 user_id 约束，而 False 分支（即生产认证模式）完全缺失，导致查询不含所有权过滤，漏洞链路至此完成。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/flows.py
+    lines:
+      start: 277
+      end: 277
+    code: '    stmt = select(Flow).where(Flow.id == flow_id)'
+    description: Inside _read_flow, this statement builds the SELECT query filtered only by the flow's
+      primary key, with no user_id ownership constraint. In production auth mode (AUTO_LOGIN=False), the
+      WHERE clause omits user scoping, so any authenticated user can fetch another user's flow by UUID.
+      This is the vulnerable query construction point where an unconditional ownership filter is absent.
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/backend/base/langflow/api/v1/flows.py
+    lines:
+      start: 277
+      end: 277
+    code: '    stmt = select(Flow).where(Flow.id == flow_id)'
+    description: Inside _read_flow, this statement builds the SELECT query filtered only by the flow's
+      primary key, with no user_id ownership constraint. In production auth mode (AUTO_LOGIN=False), the
+      WHERE clause omits user scoping, so any authenticated user can fetch another user's flow by UUID.
+      This is the vulnerable query construction point where an unconditional ownership filter is absent.
+  vulnerability:
+    title: Langflow flow API 水平越权（CVE-2026-34046 / GHSA-8c4j-f57c-35cf） - flows.py
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-34046
+    - GHSA-8C4J-F57C-35CF
+    source_link: https://github.com/advisories/GHSA-8c4j-f57c-35cf
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00373
+  intent: Trace externally influenced data beginning at /src/backend/base/langflow/api/v1/flows.py:315
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/backend/base/langflow/api/v1/flows.py
+    lines:
+      start: 315
+      end: 315
+    code: '@router.patch("/{flow_id}", response_model=FlowRead, status_code=200)'
+  expected_trace:
+  - file: /src/backend/base/langflow/api/v1/flows.py
+    lines:
+      start: 315
+      end: 315
+    code: '@router.patch("/{flow_id}", response_model=FlowRead, status_code=200)'
+    description: router.patch 装饰器将 PATCH /{flow_id} 路由注册到 flows API，把 URL 路径段中的 flow_id 声明为端点的直接入参，并指定响应模型为
+      FlowRead。这是漏洞链路的入口点：路由层对 flow_id 不执行所有权预校验，任意已认证用户提交的目标 UUID 均可无阻通过，请求随即流向处理函数。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/backend/base/langflow/api/v1/flows.py
+    lines:
+      start: 319
+      end: 319
+    code: '    flow_id: UUID,'
+    description: update_flow 处理函数在参数列表中将 flow_id 声明为 UUID 类型，由 FastAPI 从 URL 路径段自动解析并完成类型验证。随后这一 UUID
+      值在未绑定当前用户所有权的情况下被传入下游调用，是漏洞链路中任意 UUID 均被接受这一前提条件成立的关键参数传递节点。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/flows.py
+    lines:
+      start: 326
+      end: 326
+    code: '        db_flow = await _read_flow('
+    description: 在调用栈下游，update_flow 处理函数通过 await _read_flow(...) 将已通过类型校验但未经所有权验证的 flow_id 传入 _read_flow
+      辅助函数。这一调用是 API 层与缺陷数据库查询之间的桥接节点：_read_flow 在认证模式下省略了用户归属过滤，使得此处传入的任意目标 flow_id 均能成功命中并返回他人的 flow
+      记录。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/flows.py
+    lines:
+      start: 277
+      end: 277
+    code: '    stmt = select(Flow).where(Flow.id == flow_id)'
+    description: _read_flow 辅助函数内，SQLAlchemy 语句 select(Flow).where(Flow.id == flow_id) 仅以 flow_id 作为过滤条件构造数据库查询，完全省略了
+      Flow.user_id == user_id 的所有权约束。这是漏洞的核心操作：在认证模式（AUTO_LOGIN=False）下，任何已认证用户持有目标 flow 的 UUID 即可命中该查询并取得记录，导致跨用户数据泄露与越权操作。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/backend/base/langflow/api/v1/flows.py
+    lines:
+      start: 277
+      end: 277
+    code: '    stmt = select(Flow).where(Flow.id == flow_id)'
+    description: _read_flow 辅助函数内，SQLAlchemy 语句 select(Flow).where(Flow.id == flow_id) 仅以 flow_id 作为过滤条件构造数据库查询，完全省略了
+      Flow.user_id == user_id 的所有权约束。这是漏洞的核心操作：在认证模式（AUTO_LOGIN=False）下，任何已认证用户持有目标 flow 的 UUID 即可命中该查询并取得记录，导致跨用户数据泄露与越权操作。
+  vulnerability:
+    title: Langflow flow API 水平越权（CVE-2026-34046 / GHSA-8c4j-f57c-35cf） - flows.py
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-34046
+    - GHSA-8C4J-F57C-35CF
+    source_link: https://github.com/advisories/GHSA-8c4j-f57c-35cf
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00374
+  intent: Trace externally influenced data beginning at /src/backend/base/langflow/api/v1/flows.py:384
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/backend/base/langflow/api/v1/flows.py
+    lines:
+      start: 384
+      end: 384
+    code: '@router.delete("/{flow_id}", status_code=200)'
+  expected_trace:
+  - file: /src/backend/base/langflow/api/v1/flows.py
+    lines:
+      start: 384
+      end: 384
+    code: '@router.delete("/{flow_id}", status_code=200)'
+    description: 这是 FastAPI 路由装饰器，将 DELETE /{flow_id} HTTP 端点注册到路由器，返回状态码 200。任何已认证用户均可向该端点发起请求，URL 路径中的
+      flow_id 完全由调用方控制；漏洞链路从此处开始——端点接受外部传入的 UUID 后，未在入口处施加任何所有权限制，请求将无阻碍地进入后续处理逻辑。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/backend/base/langflow/api/v1/flows.py
+    lines:
+      start: 388
+      end: 388
+    code: '    flow_id: UUID,'
+    description: 从路由处理函数的参数声明层看，flow_id 在此被声明为 UUID 类型的路径参数，接收来自上层 HTTP 路由分发的 flow 标识符。调用方可将其设置为任意合法 UUID；随后该值被原样向下传递给
+      _read_flow 辅助函数调用，所有权断言在这一层同样缺席，是攻击者借以注入目标 flow 标识的关键参数节点。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/flows.py
+    lines:
+      start: 392
+      end: 392
+    code: '    flow = await _read_flow('
+    description: 在调用栈下游，端点将 flow_id 与当前用户信息传入 _read_flow 辅助函数，并等待异步返回 flow 对象。_read_flow 内部的条件逻辑在认证模式下缺少所有权过滤子句，数据库查询仅按
+      UUID 匹配记录而不核验归属用户；返回的 flow 对象因此可能属于任意他人，并随后被传递至级联删除调用。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/flows.py
+    lines:
+      start: 400
+      end: 400
+    code: '    await cascade_delete_flow(session, flow.id)'
+    description: cascade_delete_flow 调用接收来自 _read_flow 返回值的 flow.id，对目标 flow 及其关联数据执行级联删除，是整条调用链的最终节点。由于入口层到此处的完整路径均未对
+      flow 归属进行核验，任意已认证用户均可将他人的 flow 推进至此删除节点，越权破坏在此完成闭环。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/backend/base/langflow/api/v1/flows.py
+    lines:
+      start: 400
+      end: 400
+    code: '    await cascade_delete_flow(session, flow.id)'
+    description: 在 _read_flow 返回未经所有权验证的 flow 对象后，此处以 flow.id 为参数调用 cascade_delete_flow，对该 flow 及其全部关联数据执行级联删除。由于上游所有权校验的缺失，此操作可被任意已认证用户触发于他人拥有的
+      flow；这是整条越权链路中产生不可逆破坏的终止点，攻击者由此实现对任意 flow 的跨用户删除。
+  vulnerability:
+    title: Langflow flow API 水平越权（CVE-2026-34046 / GHSA-8c4j-f57c-35cf） - flows.py
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-34046
+    - GHSA-8C4J-F57C-35CF
+    source_link: https://github.com/advisories/GHSA-8c4j-f57c-35cf
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 73c1f203b0205d00928a0af7fa0e0fc93170f03e
+    entry_ids:
+    - entry-00372
+    - entry-00373
+    - entry-00374
+    num_entries: 3
+    origin: GitHub Advisory Database (reviewed)
+    project: langflow
+    repo_url: https://github.com/langflow-ai/langflow
+    report_id: GHSA-8C4J-F57C-35CF
+    source_link: https://github.com/advisories/GHSA-8c4j-f57c-35cf
+    vuln_ids:
+    - CVE-2026-34046
+    - GHSA-8C4J-F57C-35CF
+    vuln_title: Langflow flow API 水平越权（CVE-2026-34046 / GHSA-8c4j-f57c-35cf）
+  filter: verify == 1

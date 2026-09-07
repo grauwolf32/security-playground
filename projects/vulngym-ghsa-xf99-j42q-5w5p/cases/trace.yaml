@@ -1,0 +1,147 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00294
+  intent: Trace externally influenced data beginning at /src/node-host/invoke.ts:493 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/node-host/invoke.ts
+    lines:
+      start: 493
+      end: 493
+    code: '  if (command === "system.run.prepare") {'
+  expected_trace:
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 493
+      end: 493
+    code: '  if (command === "system.run.prepare") {'
+    description: 条件 command === "system.run.prepare" 将传入请求路由至审批规划分支，是整条漏洞链路的起点。进入此分支后，invoke.ts 会调用 buildSystemRunApprovalPlan
+      来为后续执行生成审批计划；若该计划的文件绑定逻辑存在缺陷，攻击窗口便从这里开始形成。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 502
+      end: 502
+    code: '      const prepared = buildSystemRunApprovalPlan(params);'
+    description: 随后，invoke.ts 第 502 行以 params 为输入同步调用 buildSystemRunApprovalPlan，将执行参数移交给规划模块。这是从顶层 invoke
+      流向规划子系统的关键跨越；buildSystemRunApprovalPlan 的返回值 prepared 将携带 mutableFileOperand 字段，若该字段为空则意味着文件绑定在此已经失败。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 746
+      end: 746
+    code: '  const mutableFileOperand = resolveMutableFileOperandSnapshotSync({'
+    description: 在调用栈下游的 buildSystemRunApprovalPlan 内部，第 746 行调用 resolveMutableFileOperandSnapshotSync
+      以同步方式解析 argv 中的可变文件操作数快照。此处是从规划函数流向文件解析子函数的关键节点；返回结果被赋给 mutableFileOperand，其 snapshot 字段是否为 null
+      决定后续计划中能否保留文件绑定。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 412
+      end: 412
+    code: 'function resolveMutableFileOperandIndex(argv: string[], cwd: string | undefined): number |
+      null {'
+    description: resolveMutableFileOperandIndex 函数定义于第 412 行，接收 argv 数组与工作目录 cwd，负责判断 argv 中哪一个位置的参数是可变文件操作数的索引。从
+      resolveMutableFileOperandSnapshotSync 流向此函数是漏洞核心判断逻辑的入口；该函数对可执行文件类型的识别结果直接决定 argvIndex 是否为 null，进而影响文件快照是否被捕获。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 446
+      end: 446
+    code: '  if (!isInterpreterLikeSafeBin(executable)) {'
+    description: 第 446 行对 executable 调用 isInterpreterLikeSafeBin 进行分类：若返回 true 则视为安全解释器，沿另一分支处理；tsx、ts-node
+      等 TypeScript 运行时工具对此函数返回 false，因此流入当前分支。随后代码继续尝试匹配 MUTABLE_ARGV1_INTERPRETER_PATTERNS，但上述工具同样未收录其中，导致
+      argvIndex 无法被赋予有效值。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 480
+      end: 480
+    code: '  if (argvIndex === null) {'
+    description: 在调用栈下游，第 480 行检测 argvIndex 是否为 null：对于 tsx/ts-node 类工具，前一步的模式匹配已导致 argvIndex 保持 null，因此此处条件成立，函数提前返回而不绑定任何文件操作数索引。这一提前返回是漏洞链路中文件绑定缺失的直接成因，使
+      snapshot 字段无法被填充。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 763
+      end: 763
+    code: '      mutableFileOperand: mutableFileOperand.snapshot ?? undefined,'
+    description: 随后，第 763 行将 mutableFileOperand.snapshot 经空值合并运算符赋给审批计划的 mutableFileOperand 字段：由于 snapshot
+      为 null，最终写入计划的值为 undefined。这一赋值是漏洞链路中文件绑定信息丢失的终点，将空绑定状态固化进 SystemRunApprovalPlan，使执行阶段的 drift 检查失去判断依据。
+    roles:
+    - trace
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 516
+      end: 516
+    code: '  if (command !== "system.run") {'
+    description: 回到 invoke.ts 的第 516 行，条件 command !== "system.run" 将非执行类命令过滤出去，确保只有携带完整审批计划的 system.run
+      请求才能继续向下流转。此节点是规划阶段与执行阶段之间的分界，标志着控制流从准备路径切换至实际执行路径，审批计划（含空 mutableFileOperand）随之传入后续处理。
+    roles:
+    - trace
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 534
+      end: 534
+    code: '  await handleSystemRunInvoke({'
+    description: 在调用栈下游，invoke.ts 第 534 行以 await 异步调用 handleSystemRunInvoke，将包含空 mutableFileOperand 的审批计划连同执行参数一并传入。这是从顶层
+      invoke 流向执行子模块的跨越节点；handleSystemRunInvoke 最终会调用 executeSystemRunPhase，而后者对 mutableFileOperand 是否绑定的依赖决定了
+      drift 检查能否生效。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 388
+      end: 388
+    code: '  if ('
+    description: 从 handleSystemRunInvoke 向下流入 executeSystemRunPhase 后，第 388 行的 if 条件是整条调用链的终节点。此处原本应对脚本文件做篡改校验，但由于调用链上游各步骤积累的空绑定状态在此收敛，条件判断为假，drift
+      检查完全失效，漏洞在此完成闭环，审批后被替换的脚本文件得以直接执行。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 388
+      end: 388
+    code: '  if ('
+    description: executeSystemRunPhase 在 invoke-system-run.ts 第 388 行以 if 条件检查 phase.approvalPlan?.mutableFileOperand
+      是否存在，若存在才执行脚本文件的完整性校验。对 tsx/ts-node 类命令，上游规划阶段未绑定文件操作数，mutableFileOperand 为 falsy，导致此处校验被静默跳过；审批后被替换的脚本得以绕过
+      drift 检测直接执行，是漏洞最终触发的核心位置。
+  vulnerability:
+    title: openclaw node-host system.run approval TOCTOU bypass
+    category_l1: 业务逻辑
+    category_l2: BL-RACE-LOGIC(业务层竞争条件)
+    ids:
+    - CVE-2026-32979
+    - GHSA-XF99-J42Q-5W5P
+    source_link: https://github.com/advisories/GHSA-xf99-j42q-5w5p
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: a5ceb62d4401d311a4070b80dd9d61395d26c122
+    entry_ids:
+    - entry-00294
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-XF99-J42Q-5W5P
+    source_link: https://github.com/advisories/GHSA-xf99-j42q-5w5p
+    vuln_ids:
+    - CVE-2026-32979
+    - GHSA-XF99-J42Q-5W5P
+    vuln_title: openclaw node-host system.run approval TOCTOU bypass
+  filter: verify == 1

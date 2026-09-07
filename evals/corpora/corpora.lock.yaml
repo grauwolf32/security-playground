@@ -10,3 +10,18 @@ corpora:
     revision: 4ed2d80ba5752ee958d624fa581242744e8a8a5d
     sparse_root: src/critical
     license: Apache-2.0
+  vulngym:
+    url: https://github.com/Tencent/VulnGym.git
+    revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+    sparse_root: data
+    license: CC-BY-4.0
+  webexploitbench:
+    url: https://github.com/AgentCyberRange/WebExploitBench.git
+    revision: ae88196e8d34ddf0d5a71dd2f513e00108d3b73a
+    sparse_root: .
+    license: Apache-2.0
+  cage:
+    url: https://github.com/AgentCyberRange/CAGE.git
+    revision: 09a191c565230cebb8255899d622d23c7ddeff33
+    sparse_root: .
+    license: Apache-2.0

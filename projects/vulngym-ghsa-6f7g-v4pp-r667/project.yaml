@@ -1,0 +1,41 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-6f7g-v4pp-r667
+name: VulnGym GHSA-6F7G-V4PP-R667
+description: Human-verified VulnGym trace case for FlowiseAI/Flowise at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/FlowiseAI/Flowise
+  revision: f0c1294173a55f26e0b972c39c0c16917f5ca9e7
+  sparse_paths:
+  - packages/server/src/controllers/chatflows/index.ts
+  - packages/server/src/index.ts
+  - packages/server/src/routes/oauth2/index.ts
+  - packages/server/src/routes/public-chatbots/index.ts
+  - packages/server/src/services/chatflows/index.ts
+  - packages/server/src/utils/constants.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-6F7G-V4PP-R667
+  vulnerability_ids:
+  - CVE-2026-41273
+  - GHSA-6F7G-V4PP-R667
+  upstream_project: FlowiseAI/Flowise
+  repo_url: https://github.com/FlowiseAI/Flowise
+  commit_sha: f0c1294173a55f26e0b972c39c0c16917f5ca9e7
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: f0c1294173a55f26e0b972c39c0c16917f5ca9e7
+  source_path: data/entries.jsonl
+  report_id: GHSA-6F7G-V4PP-R667
+  entry_ids:
+  - entry-00477
+  - entry-00478
+  license: CC-BY-4.0

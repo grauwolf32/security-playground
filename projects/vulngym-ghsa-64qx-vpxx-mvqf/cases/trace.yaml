@@ -1,0 +1,263 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00122
+  intent: Trace externally influenced data beginning at /src/config/sessions/store.ts:124 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/config/sessions/store.ts
+    lines:
+      start: 124
+      end: 124
+    code: export function loadSessionStore(
+  expected_trace:
+  - file: /src/config/sessions/store.ts
+    lines:
+      start: 124
+      end: 124
+    code: export function loadSessionStore(
+    description: 会话持久化存储层的核心导出函数，从磁盘 sessions.json 读取全部 SessionEntry 对象并载入内存。loadSessionEntry 在内部直接调用本函数来检索具体会话条目，其中
+      sessionFile 字段在此读取阶段不经任何路径合法性校验；若攻击者在 sessionFile 中预置了穿越序列，则这些值将原样进入内存对象，成为整条路径穿越漏洞链路的存储层数据起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 642
+      end: 642
+    code: '  "chat.inject": async ({ params, respond, context }) => {'
+    description: 已认证 gateway 客户端触发写入流程的 RPC 入口。在调用栈下游，它先调用 loadSessionEntry 获取含可控 sessionFile 的 SessionEntry（loadSessionEntry
+      内部会调用 loadSessionStore 完成加载），随后在第 669 行调用 appendAssistantTranscriptMessage 将该条目传入写入逻辑，驱动后续的路径解析与文件句柄建立操作。
+    roles:
+    - trace
+  - file: /src/gateway/session-utils.ts
+    lines:
+      start: 184
+      end: 184
+    code: 'export function loadSessionEntry(sessionKey: string) {'
+    description: 作为 chat.inject 在存储层的直接调用目标，loadSessionEntry 在内部调用 loadSessionStore（存储层起点）加载会话配置，并按 sessionKey
+      检索出对应 SessionEntry 后返回给上层处理器。随后 chat.inject 将该条目的 sessionFile、sessionId 等字段一并传入 appendAssistantTranscriptMessage，穿越序列若存在则在本步骤返回值中完整保留。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 669
+      end: 669
+    code: '    const appended = appendAssistantTranscriptMessage({'
+    description: 在 chat.inject 处理器内，loadSessionEntry 成功返回含可控 sessionFile 的条目之后，随即在第 669 行调用 appendAssistantTranscriptMessage，将
+      sessionId、storePath、sessionFile 等字段作为参数传入。这是整条链路从外部数据读取过渡到文件系统写入的关键跳转；在调用栈下游，该函数体将依次执行路径解析（第 97
+      行）和文件句柄建立（第 152 行）。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 51
+      end: 51
+    code: 'function resolveTranscriptPath(params: {'
+    description: appendAssistantTranscriptMessage 在其函数体第 97 行调用本函数进行路径解析。resolveTranscriptPath 的实现逻辑是：若入参
+      sessionFile 非空则直接将其原始值作为路径返回，完全不做越界检测或目录前缀校验；这是漏洞根因所在的具体代码单元，路径穿越序列在此被原样保留在返回值中，随后赋予 transcriptPath
+      变量流向 SessionManager.open。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 97
+      end: 97
+    code: '  const transcriptPath = resolveTranscriptPath({'
+    description: 在 appendAssistantTranscriptMessage 函数体内，以 sessionId、storePath、sessionFile 构成的参数对象调用 resolveTranscriptPath（定义于第
+      51 行），将返回值赋给 transcriptPath。若 sessionFile 含穿越序列，则 resolveTranscriptPath 直接返回其原始值，transcriptPath
+      随即携带越界路径；随后在第 152 行，该值不经任何二次过滤直接传入 SessionManager.open。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 152
+      end: 152
+    code: '    const sessionManager = SessionManager.open(transcriptPath);'
+    description: 漏洞利用链路的终止节点，与 critical_operation 对齐。在 appendAssistantTranscriptMessage 函数体内，第 97 行赋值的
+      transcriptPath 被直接传入 SessionManager.open；若该路径因 sessionFile 含穿越序列而指向 sessions 目录之外，则文件句柄将建立在宿主机任意可写位置，后续
+      appendMessage 调用即对该越权路径执行写入操作。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 152
+      end: 152
+    code: '    const sessionManager = SessionManager.open(transcriptPath);'
+    description: 在 appendAssistantTranscriptMessage 函数体内（第 97 行 resolveTranscriptPath 调用完成后），以 transcriptPath
+      为参数调用 SessionManager.open 建立文件句柄。由于 resolveTranscriptPath 对非空 sessionFile 直接返回其原始值，若该值含路径穿越序列，则文件句柄将指向
+      sessions 目录之外的任意可写位置，构成整条链路的最终危害落点。
+  vulnerability:
+    title: OpenClaw gateway 组件任意路径文件写入漏洞（sessionFile 路径穿越） - chat.ts
+    category_l1: 路径穿越
+    category_l2: 外部文件路径控制（CWE-73）
+    ids:
+    - CVE-2026-28459
+    - GHSA-64QX-VPXX-MVQF
+    source_link: https://github.com/advisories/GHSA-64qx-vpxx-mvqf
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00123
+  intent: Trace externally influenced data beginning at /src/config/sessions/types.ts:35 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/config/sessions/types.ts
+    lines:
+      start: 35
+      end: 35
+    code: '  sessionFile?: string;'
+  expected_trace:
+  - file: /src/config/sessions/types.ts
+    lines:
+      start: 35
+      end: 35
+    code: '  sessionFile?: string;'
+    description: 这是 SessionEntry 接口中声明的可选字符串字段，用于记录 session 转录文件的存储路径。该字段无任何格式约束，允许调用方传入含路径穿越序列的任意字符串，是外部受控输入进入文件写入链路的类型系统入口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/config/sessions/transcript.ts
+    lines:
+      start: 106
+      end: 106
+    code: '  const sessionFile ='
+    description: appendAssistantMessageToSessionTranscript() 在此处解析最终使用的文件路径：优先取 entry.sessionFile 的去首尾空白值，仅在其为空时才回退到
+      resolveSessionTranscriptPath()。trim() 操作只移除空白字符，无法阻止含 ../ 的穿越序列，随后此受污染路径将被赋值给局部变量 sessionFile，进入调用栈下游。
+    roles:
+    - trace
+  - file: /src/config/sessions/transcript.ts
+    lines:
+      start: 109
+      end: 109
+    code: '  await ensureSessionHeader({ sessionFile, sessionId: entry.sessionId });'
+    description: 随后，受污染的 sessionFile 路径作为参数被传入 ensureSessionHeader()，触发 session 文件初始化逻辑。此调用是数据流中的关键传递节点：恶意路径在无任何校验的情况下跨越函数边界，进入直接操作文件系统的
+      ensureSessionHeader() 内部执行流程，为最终的越界写入做好准备。
+    roles:
+    - trace
+  - file: /src/config/sessions/transcript.ts
+    lines:
+      start: 64
+      end: 64
+    code: '  if (fs.existsSync(params.sessionFile)) {'
+    description: 在调用栈下游，ensureSessionHeader() 首先检查 params.sessionFile 指向的文件是否已存在：若存在则提前返回，否则继续执行写入操作。此存在性检查并非安全校验，仅用于幂等性保障，对穿越路径的合法性无任何验证，攻击者若目标文件不存在则会使代码继续执行至写入阶段。
+    roles:
+    - trace
+  - file: /src/config/sessions/transcript.ts
+    lines:
+      start: 75
+      end: 75
+    code: '  await fs.promises.writeFile(params.sessionFile, `${JSON.stringify(header)}\n`, "utf-8");'
+    description: 作为数据流的终点，fs.promises.writeFile() 以 params.sessionFile 为目标将构造好的 session header JSON 写入磁盘，此时路径穿越序列已随污染数据从
+      types.ts 的字段声明、经 L106 赋值与 L109 传递，最终在此步骤完成对任意可写文件的攻击者控制写入。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/config/sessions/transcript.ts
+    lines:
+      start: 75
+      end: 75
+    code: '  await fs.promises.writeFile(params.sessionFile, `${JSON.stringify(header)}\n`, "utf-8");'
+    description: 这是整个漏洞利用链的终点：ensureSessionHeader() 函数使用 params.sessionFile 作为写入目标，将 JSON 格式的 session
+      header 写入磁盘。由于该路径在调用栈各层均未经越界校验，若 params.sessionFile 携带穿越序列，写入操作将直接落地于宿主机任意可写位置，完成路径穿越攻击的最终一步。
+  vulnerability:
+    title: OpenClaw gateway 组件任意路径文件写入漏洞（sessionFile 路径穿越） - transcript.ts
+    category_l1: 路径穿越
+    category_l2: 外部文件路径控制（CWE-73）
+    ids:
+    - CVE-2026-28459
+    - GHSA-64QX-VPXX-MVQF
+    source_link: https://github.com/advisories/GHSA-64qx-vpxx-mvqf
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00124
+  intent: Trace externally influenced data beginning at /src/gateway/server-methods/usage.ts:334 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-methods/usage.ts
+    lines:
+      start: 334
+      end: 334
+    code: '      const sessionFile = resolveSessionFilePath(sessionId, storeEntry, {'
+  expected_trace:
+  - file: /src/gateway/server-methods/usage.ts
+    lines:
+      start: 334
+      end: 334
+    code: '      const sessionFile = resolveSessionFilePath(sessionId, storeEntry, {'
+    description: resolveSessionFilePath 在 gateway 的 usage.ts:334 处被 RPC 处理器调用，入参 sessionId 标识目标会话，storeEntry
+      携带从持久化 sessions.json 中加载的 SessionEntry 对象。该调用的返回值将直接决定转录文件的写入路径，而 storeEntry.sessionFile 字段尚未经过任何路径约束校验，构成漏洞链路的起始入口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/config/sessions/paths.ts
+    lines:
+      start: 53
+      end: 53
+    code: export function resolveSessionFilePath(
+    description: resolveSessionFilePath 函数声明于 paths.ts:53，接收来自 caller（usage.ts gateway 层）传入的 sessionId、entry
+      与 opts，控制流由此从 gateway 模块跨越至 paths 模块。函数将依次提取 entry.sessionFile 并决定最终返回路径，是外部数据从调用层进入路径计算逻辑的入口函数声明点。
+    roles:
+    - trace
+  - file: /src/config/sessions/paths.ts
+    lines:
+      start: 58
+      end: 58
+    code: '  const candidate = entry?.sessionFile?.trim();'
+    description: candidate 通过可选链 entry?.sessionFile?.trim() 从 SessionEntry 中读取并裁剪路径字符串，仅去除首尾空白，不做任何路径合法性校验。此步骤将
+      caller 传入的 entry 中的 sessionFile 字段提取为局部变量，为下一步的无验证直接返回创造条件，是穿越序列从对象字段暴露为可用值的关键中间步骤。
+    roles:
+    - trace
+  - file: /src/config/sessions/paths.ts
+    lines:
+      start: 59
+      end: 59
+    code: '  return candidate ? candidate : resolveSessionTranscriptPath(sessionId, opts?.agentId);'
+    description: 三元运算符判断 candidate 是否有值：有值则将其不加验证地直接作为返回值送回 usage.ts 的调用方；无值则由 resolveSessionTranscriptPath
+      生成安全的默认路径。trace 链至此从 caller 端抵达 callee 末端，candidate 中潜藏的穿越序列经此 return 语句输出，漏洞根因于此节点完成闭环。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/config/sessions/paths.ts
+    lines:
+      start: 59
+      end: 59
+    code: '  return candidate ? candidate : resolveSessionTranscriptPath(sessionId, opts?.agentId);'
+    description: candidate 非空时，此 return 语句将其原值直接返回给调用方，未执行目录边界验证；为空则回退至 resolveSessionTranscriptPath 生成安全默认路径。缺失对
+      candidate 的白名单前缀比对或越界检测，使得含穿越序列的 sessionFile 值得以原封不动传递至上层，成为整条漏洞链路的根因节点，后续写文件操作将以此路径为目标落盘。
+  vulnerability:
+    title: OpenClaw gateway 组件任意路径文件写入漏洞（sessionFile 路径穿越） - paths.ts
+    category_l1: 路径穿越
+    category_l2: 外部文件路径控制（CWE-73）
+    ids:
+    - CVE-2026-28459
+    - GHSA-64QX-VPXX-MVQF
+    source_link: https://github.com/advisories/GHSA-64qx-vpxx-mvqf
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 3eb6a31b6fcf8268456988bfa8e3637d373438c2
+    entry_ids:
+    - entry-00122
+    - entry-00123
+    - entry-00124
+    num_entries: 3
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-64QX-VPXX-MVQF
+    source_link: https://github.com/advisories/GHSA-64qx-vpxx-mvqf
+    vuln_ids:
+    - CVE-2026-28459
+    - GHSA-64QX-VPXX-MVQF
+    vuln_title: OpenClaw gateway 组件任意路径文件写入漏洞（sessionFile 路径穿越）
+  filter: verify == 1

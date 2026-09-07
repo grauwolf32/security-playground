@@ -1,0 +1,176 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00496
+  intent: Trace externally influenced data beginning at /src/agents/bash-tools.exec-runtime.ts:151 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/bash-tools.exec-runtime.ts
+    lines:
+      start: 151
+      end: 151
+    code: '  host: Type.Optional('
+  expected_trace:
+  - file: /src/agents/bash-tools.exec-runtime.ts
+    lines:
+      start: 151
+      end: 151
+    code: '  host: Type.Optional('
+    description: execSchema 的 host 字段以 Type.Optional 包裹，声明该执行目标参数为可选项，schema 层不对其值域做权限前置校验。这一设计使任意调用方可在单次
+      exec 请求中自由传入 node、gateway 等目标值，将路由决策权完全委托给下游授权函数，成为整条漏洞链路的外部输入起点。
+    roles:
+    - entrypoint
+  - file: /src/agents/bash-tools.exec-runtime.ts
+    lines:
+      start: 151
+      end: 155
+    code: "  host: Type.Optional(\n    Type.String({\n      description: \"Exec host/target (auto|sandbox|gateway|node).\"\
+      ,\n    }),\n  ),"
+    description: execSchema 在 151–155 行完整定义 host 字段：Type.Optional 包裹 Type.String，描述字段列出 auto、sandbox、gateway、node
+      四个候选值，但整个 schema 层不对调用方身份或沙箱状态做任何预判。该五行定义将外部传入的字符串值完整保留，作为第一步向 resolveExecTarget 等下游函数透传的原始输入。
+    roles:
+    - trace
+  - file: /src/agents/bash-tools.exec-runtime.ts
+    lines:
+      start: 244
+      end: 253
+    code: "}) {\n  const configuredTarget = params.configuredTarget ?? \"auto\";\n  const requestedTarget\
+      \ = params.requestedTarget ?? null;\n  if (\n    requestedTarget &&\n    !isRequestedExecTargetAllowed({\n\
+      \      configuredTarget,\n      requestedTarget,\n      sandboxAvailable: params.sandboxAvailable,\n\
+      \    })"
+    description: 随后，resolveExecTarget 函数体入口处将 configuredTarget 默认补全为 auto，再将三个参数组包传入 isRequestedExecTargetAllowed
+      执行授权判断。若该检查返回 false 则提前终止；但由于检查函数存在单侧校验缺口，当 requestedTarget 为 node 时判断将通过，函数继续向下游执行路由赋值逻辑。
+    roles:
+    - trace
+  - file: /src/agents/bash-tools.exec-runtime.ts
+    lines:
+      start: 228
+      end: 237
+    code: "    return true;\n  }\n  if (params.configuredTarget === \"auto\") {\n    if (params.sandboxAvailable\
+      \ && params.requestedTarget === \"gateway\") {\n      return false;\n    }\n    return true;\n \
+      \ }\n  return false;\n}"
+    description: 在调用栈下游，isRequestedExecTargetAllowed 的 auto 分支中仅对 requestedTarget 等于 gateway 且 sandboxAvailable
+      为真时返回 false；对于 node 值，执行路径直接落入无条件放行的 return true 语句。这段代码是授权绕过的核心缺陷：缺失对 node 目标的沙箱状态约束，使沙箱会话中的 node
+      路由请求被错误授权通过。
+    roles:
+    - trace
+  - file: /src/agents/bash-tools.exec-runtime.ts
+    lines:
+      start: 268
+      end: 277
+    code: "  const selectedTarget = requestedTarget ?? configuredTarget;\n  const resolvedTarget = params.elevatedRequested\n\
+      \    ? selectedTarget === \"node\"\n      ? \"node\"\n      : \"gateway\"\n    : selectedTarget;\n\
+      \  const effectiveHost =\n    resolvedTarget === \"auto\" ? (params.sandboxAvailable ? \"sandbox\"\
+      \ : \"gateway\") : resolvedTarget;\n  return {\n    configuredTarget,"
+    description: resolveExecTarget 后半段将授权通过的 requestedTarget 赋给 selectedTarget，并基于 elevatedRequested 推导出
+      resolvedTarget；当 resolvedTarget 不为 auto 时，effectiveHost 直接取其字面值而非回退到沙箱路径。至此 node 值经由上游授权缺口流入 effectiveHost，exec
+      请求被最终路由至远程节点，沙箱隔离边界完全失效。
+    roles:
+    - trace
+  - file: /src/agents/bash-tools.exec-runtime.ts
+    lines:
+      start: 231
+      end: 231
+    code: '    if (params.sandboxAvailable && params.requestedTarget === "gateway") {'
+    description: isRequestedExecTargetAllowed 在 configuredTarget 为 auto 的分支中，仅对 requestedTarget 等于 gateway
+      且沙箱可用时返回拒绝，对 requestedTarget 为 node 的情况缺少对等约束，函数随即执行后续的无条件放行语句。这一单侧校验缺口是整条授权绕过链路的核心缺陷所在。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/agents/bash-tools.exec-runtime.ts
+    lines:
+      start: 231
+      end: 231
+    code: '    if (params.sandboxAvailable && params.requestedTarget === "gateway") {'
+    description: isRequestedExecTargetAllowed 在 configuredTarget 为 auto 的分支中，仅对 requestedTarget 等于 gateway
+      且沙箱可用时返回拒绝，对 requestedTarget 为 node 的情况缺少对等约束，函数随即执行后续的无条件放行语句。这一单侧校验缺口是整条授权绕过链路的核心缺陷所在。
+  vulnerability:
+    title: openclaw 沙箱 exec 路由授权绕过 (GHSA-736r-jwj6-4w23) - bash-tools.exec-runtime.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - GHSA-736R-JWJ6-4W23
+    source_link: https://github.com/advisories/GHSA-736r-jwj6-4w23
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00497
+  intent: Trace externally influenced data beginning at /src/agents/exec-defaults.ts:56 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/exec-defaults.ts
+    lines:
+      start: 56
+      end: 61
+    code: "export function canExecRequestNode(params: {\n  cfg?: OpenClawConfig;\n  sessionEntry?: SessionEntry;\n\
+      \  agentId?: string;\n  sessionKey?: string;\n}): boolean {"
+  expected_trace:
+  - file: /src/agents/exec-defaults.ts
+    lines:
+      start: 56
+      end: 61
+    code: "export function canExecRequestNode(params: {\n  cfg?: OpenClawConfig;\n  sessionEntry?: SessionEntry;\n\
+      \  agentId?: string;\n  sessionKey?: string;\n}): boolean {"
+    roles:
+    - entrypoint
+  - file: /src/agents/exec-defaults.ts
+    lines:
+      start: 56
+      end: 65
+    code: "export function canExecRequestNode(params: {\n  cfg?: OpenClawConfig;\n  sessionEntry?: SessionEntry;\n\
+      \  agentId?: string;\n  sessionKey?: string;\n}): boolean {\n  const { host } = resolveExecConfigState(params);\n\
+      \  return isRequestedExecTargetAllowed({\n    configuredTarget: host,\n    requestedTarget: \"node\"\
+      ,"
+    roles:
+    - trace
+  - file: /src/agents/exec-defaults.ts
+    lines:
+      start: 115
+      end: 118
+    code: "    canRequestNode: isRequestedExecTargetAllowed({\n      configuredTarget: host,\n      requestedTarget:\
+      \ \"node\",\n    }),"
+    roles:
+    - trace
+  - file: /src/agents/exec-defaults.ts
+    lines:
+      start: 63
+      end: 66
+    code: "  return isRequestedExecTargetAllowed({\n    configuredTarget: host,\n    requestedTarget:\
+      \ \"node\",\n  });"
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/agents/exec-defaults.ts
+    lines:
+      start: 63
+      end: 66
+    code: "  return isRequestedExecTargetAllowed({\n    configuredTarget: host,\n    requestedTarget:\
+      \ \"node\",\n  });"
+  vulnerability:
+    title: openclaw 沙箱 exec 路由授权绕过 (GHSA-736r-jwj6-4w23) - exec-defaults.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - GHSA-736R-JWJ6-4W23
+    source_link: https://github.com/advisories/GHSA-736r-jwj6-4w23
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 777c6f7580918e6711c4457cbd91161cbaefe311
+    entry_ids:
+    - entry-00496
+    - entry-00497
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-736R-JWJ6-4W23
+    source_link: https://github.com/advisories/GHSA-736r-jwj6-4w23
+    vuln_ids:
+    - GHSA-736R-JWJ6-4W23
+    vuln_title: openclaw 沙箱 exec 路由授权绕过 (GHSA-736r-jwj6-4w23)
+  filter: verify == 1

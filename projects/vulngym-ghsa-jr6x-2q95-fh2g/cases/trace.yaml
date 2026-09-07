@@ -1,0 +1,287 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00199
+  intent: Trace externally influenced data beginning at /src/gateway/server-methods/agent.ts:594 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-methods/agent.ts
+    lines:
+      start: 594
+      end: 594
+    code: '    void agentCommand('
+  expected_trace:
+  - file: /src/gateway/server-methods/agent.ts
+    lines:
+      start: 594
+      end: 594
+    code: '    void agentCommand('
+    description: agentCommand 以 fire-and-forget 方式被调用，标志着 gateway 在接受 agent 请求后将控制权移交给异步执行流。此处是权限检查与实际执行之间的分界点，调用者的
+      write-scope 身份未随调用一起传递，为下游错误赋值创造了条件。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/method-scopes.ts
+    lines:
+      start: 79
+      end: 79
+    code: '  [WRITE_SCOPE]: ['
+    description: WRITE_SCOPE 条目将 agent 方法列入 write-scope 可调用列表，确立了操作者 token 可触发该端点的权限边界。这一作用域配置是整条利用链得以成立的前提，拥有
+      write-scope 凭证的调用者可以合法抵达 agentCommand 的执行位置。
+    roles:
+    - trace
+  - file: /src/commands/agent.ts
+    lines:
+      start: 729
+      end: 729
+    code: '          return runAgentAttempt({'
+    description: runAgentAttempt 在此处被调用，将本次 agent 执行所需的全部参数组装后进入 LLM 调度路径。runAgentAttempt 内部在构建传给 runEmbeddedPiAgent
+      的参数时，senderIsOwner 字段被硬编码赋值而非取自调用者的实际权限，错误的身份标识由此在调用链中固化下来。
+    roles:
+    - trace
+  - file: /src/agents/pi-tools.ts
+    lines:
+      start: 500
+      end: 500
+    code: '  const senderIsOwner = options?.senderIsOwner === true;'
+    description: senderIsOwner 从 options 中以严格布尔判断取值，仅当上游显式传入 true 时才置为 true，否则视为 false。由于 runAgentAttempt
+      已将该字段硬编码，此处读取的值恒为 true，令后续工具策略函数始终误判当前调用者具备 owner 身份。
+    roles:
+    - trace
+  - file: /src/agents/tool-policy.ts
+    lines:
+      start: 41
+      end: 41
+    code: 'export function applyOwnerOnlyToolPolicy(tools: AnyAgentTool[], senderIsOwner: boolean) {'
+    description: applyOwnerOnlyToolPolicy 接收工具列表与 senderIsOwner 标志，对标有 ownerOnly 属性的工具执行条件过滤：senderIsOwner
+      为 false 时将其从列表中剔除，为 true 时则全部保留。由于传入的 senderIsOwner 恒为 true，该函数的过滤分支实际上永远不会执行。
+    roles:
+    - trace
+  - file: /src/agents/tools/gateway-tool.ts
+    lines:
+      start: 75
+      end: 75
+    code: '    ownerOnly: true,'
+    description: 'gateway 工具通过 ownerOnly: true 声明自身为仅限 owner 调用的高权限工具，其功能涵盖网关重启和配置变更等控制面操作。按照设计 applyOwnerOnlyToolPolicy
+      应将该工具从非 owner 调用者的可用集中移除，但受 senderIsOwner 传值错误影响，该声明在实际运行中形同虚设。'
+    roles:
+    - trace
+  - file: /src/agents/tools/cron-tool.ts
+    lines:
+      start: 212
+      end: 212
+    code: '    ownerOnly: true,'
+    description: 'cron 工具以 ownerOnly: true 将自身标记为受限工具，其职责是管理定时任务的创建、修改、删除与手动触发。与 gateway 工具的情况相同，ownerOnly
+      标记依赖 applyOwnerOnlyToolPolicy 正确过滤才能生效；由于 senderIsOwner 值已在上游固化，cron 工具被同样错误地暴露给 write-scope 调用者。'
+    roles:
+    - trace
+  - file: /src/agents/pi-tools.ts
+    lines:
+      start: 501
+      end: 501
+    code: '  const toolsByAuthorization = applyOwnerOnlyToolPolicy(toolsForMessageProvider, senderIsOwner);'
+    description: toolsByAuthorization 收到 applyOwnerOnlyToolPolicy 的返回值后，工具集中包含了 gateway 和 cron 在内的受限工具。这组未经有效过滤的工具集随后进入
+      LLM 的上下文，模型因此可以感知并调用受 ownerOnly 保护的控制面工具，越权访问链路在此处最终闭合。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/agents/pi-tools.ts
+    lines:
+      start: 501
+      end: 501
+    code: '  const toolsByAuthorization = applyOwnerOnlyToolPolicy(toolsForMessageProvider, senderIsOwner);'
+    description: toolsByAuthorization 通过将 toolsForMessageProvider 和 senderIsOwner 传入 applyOwnerOnlyToolPolicy
+      来决定工具集范围。由于 senderIsOwner 在上游被硬编码为 true，此处的授权过滤始终走 owner 分支，导致 gateway 和 cron 两个受限工具被包含在最终向 LLM
+      暴露的工具列表中。
+  vulnerability:
+    title: openclaw agent 执行路径硬编码 senderIsOwner=true 导致 owner-only 工具访问控制失效 (GHSA-jr6x-2q95-fh2g) - agent.ts
+    category_l1: 业务逻辑
+    category_l2: BL-PRIV-ESC(特权提升)
+    ids:
+    - GHSA-JR6X-2Q95-FH2G
+    source_link: https://github.com/advisories/GHSA-jr6x-2q95-fh2g
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00200
+  intent: Trace externally influenced data beginning at /src/gateway/openai-http.ts:250 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/openai-http.ts
+    lines:
+      start: 250
+      end: 250
+    code: const result = await agentCommand(commandInput, defaultRuntime, deps);
+  expected_trace:
+  - file: /src/gateway/openai-http.ts
+    lines:
+      start: 250
+      end: 250
+    code: const result = await agentCommand(commandInput, defaultRuntime, deps);
+    description: agentCommand 在 openai-http.ts 请求处理函数末端被调用，将 buildAgentCommandInput() 组装的 commandInput
+      连同 defaultRuntime、deps 一并跨越 gateway/commands 模块边界传入命令执行层。commandInput 结构不包含调用者 token 的实际权限范围字段，gateway
+      层对 token scope 的鉴别结果未随此调用向下传递。这一调用是漏洞路径中 HTTP 网关入口进入 agent 执行层的桥接节点，权限信息在此缺席，为下游函数以固定值填充所有者标志埋下结构性前提。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/commands/agent.ts
+    lines:
+      start: 126
+      end: 126
+    code: 'function runAgentAttempt(params: {'
+    description: 随后，在调用栈下游，runAgentAttempt 接收来自 agentCommand 函数体（caller）的调用，构成从 agentCommand 内部逻辑流向 runAgentAttempt
+      函数入口（callee）的链路第二段。runAgentAttempt 定义处（agent.ts:126）是真正驱动 agent 运行循环的入口，参数签名不携带调用者权限字段；函数体内所有者标志被硬编码后传入
+      runEmbeddedPiAgent，彻底覆盖上游本应传递的权限状态，使 applyOwnerOnlyToolPolicy 对任意调用者均视作 owner，owner-only 工具的访问过滤在此路径上永久失效。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/commands/agent.ts
+    lines:
+      start: 126
+      end: 126
+    code: 'function runAgentAttempt(params: {'
+    description: runAgentAttempt 在 src/commands/agent.ts 中定义，其参数签名接收 commandInput、runId 等执行上下文字段，但不含调用者权限级别参数。函数体在构造传给
+      runEmbeddedPiAgent 的参数对象时，将代表发送者所有者身份的标志位赋予固定值，既不读取也不传播来自上层调用链的真实权限状态。这是整条漏洞链路的核心缺陷节点：经由此函数进入 agent
+      执行路径的所有请求，其真实权限范围均被此处的固定赋值覆盖，导致 owner-only 工具过滤逻辑对全部调用者失效。
+  vulnerability:
+    title: openclaw agent 执行路径硬编码 senderIsOwner=true 导致 owner-only 工具访问控制失效 (GHSA-jr6x-2q95-fh2g) - agent.ts
+    category_l1: 业务逻辑
+    category_l2: BL-PRIV-ESC(特权提升)
+    ids:
+    - GHSA-JR6X-2Q95-FH2G
+    source_link: https://github.com/advisories/GHSA-jr6x-2q95-fh2g
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00201
+  intent: Trace externally influenced data beginning at /src/gateway/openresponses-http.ts:246 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/openresponses-http.ts
+    lines:
+      start: 246
+      end: 246
+    code: return agentCommand(
+  expected_trace:
+  - file: /src/gateway/openresponses-http.ts
+    lines:
+      start: 246
+      end: 246
+    code: return agentCommand(
+    description: openresponses-http.ts 第 246 行调用 agentCommand()，是 OpenResponses HTTP 网关处理 agent 请求的分发出口。此时调用者携带的是
+      operator.write 级别的 scoped token，但该调用未将调用者实际权限传入下游，漏洞链路从这里展开，后续执行上下文将无法感知真实的权限边界。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/commands/agent.ts
+    lines:
+      start: 197
+      end: 197
+    code: 'senderIsOwner: true,'
+    description: 随后调用栈流转至 agent.ts 第 197 行的 runAgentAttempt()，在组装 runEmbeddedPiAgent() 调用参数时，senderIsOwner
+      被直接设为 true，与上游调用者的实际权限完全脱钩；该值决定了 applyOwnerOnlyToolPolicy() 的路径选择，硬编码导致 owner-only 工具过滤失效，是整条漏洞链路的终端触发点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/commands/agent.ts
+    lines:
+      start: 197
+      end: 197
+    code: 'senderIsOwner: true,'
+    description: runAgentAttempt() 在构造传给 runEmbeddedPiAgent() 的参数时，将 senderIsOwner 字段硬编码为 true，而非从调用上下文中读取实际值。这一固定赋值使
+      applyOwnerOnlyToolPolicy() 的过滤逻辑永远走 owner 分支，gateway 和 cron 等 ownerOnly 工具因此对所有调用者开放，是权限绕过链路的根本触发点。
+  vulnerability:
+    title: openclaw agent 执行路径硬编码 senderIsOwner=true 导致 owner-only 工具访问控制失效 (GHSA-jr6x-2q95-fh2g) - agent.ts
+    category_l1: 业务逻辑
+    category_l2: BL-PRIV-ESC(特权提升)
+    ids:
+    - GHSA-JR6X-2Q95-FH2G
+    source_link: https://github.com/advisories/GHSA-jr6x-2q95-fh2g
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00202
+  intent: Trace externally influenced data beginning at /src/gateway/server-node-events.ts:293 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-node-events.ts
+    lines:
+      start: 293
+      end: 293
+    code: void agentCommand(
+  expected_trace:
+  - file: /src/gateway/server-node-events.ts
+    lines:
+      start: 293
+      end: 293
+    code: void agentCommand(
+    description: server-node-events.ts 中处理 voice.transcript 事件的回调在第 293 行发起 agentCommand() 调用，构造参数时包含
+      sessionId、sessionKey 及消息内容，但未传入 senderIsOwner 字段。调用者在 gateway 层持有的权限信息由此被丢弃，未能沿调用链向下传递。这一步是整个漏洞路径的起点：operator.write
+      范围的凭据绕过了应有的所有者校验入口，直接进入 agent 执行流程。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/server-node-events.ts
+    lines:
+      start: 423
+      end: 423
+    code: '      void agentCommand('
+    description: 随后，在 server-node-events.ts 第 423 行的 agent.request 事件处理路径中，agentCommand() 再次被调用，从此处调用者流向
+      agentCommand 被调用者；参数包含 message、images、sessionId、deliver、thinking 等字段，同样缺失 senderIsOwner 的透传。与 trace[0]
+      的 voice.transcript 路径并列，这条路径表明权限字段的省略贯穿多个独立事件入口，使得漏洞具备更宽的触发面，两条路径最终均汇入同一个存在硬编码缺陷的 runAgentAttempt()
+      调用点。
+    roles:
+    - trace
+  - file: /src/commands/agent.ts
+    lines:
+      start: 197
+      end: 197
+    code: '    senderIsOwner: true,'
+    description: 在调用栈下游，agentCommand() 将控制权移交 runAgentAttempt()，后者在第 197 行构造传入 runEmbeddedPiAgent() 的参数对象时，将
+      senderIsOwner 固定写死为 true。这一从 runAgentAttempt 调用至 runEmbeddedPiAgent 的跨越点即 critical_operation 所指位置：无论
+      trace[0] 或 trace[1] 中的上游调用者实际持有何种权限范围，到达此处均被强制升级为 owner 级别，导致 applyOwnerOnlyToolPolicy 的过滤条件永远不生效，漏洞在此步骤完成最终闭合。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/commands/agent.ts
+    lines:
+      start: 197
+      end: 197
+    code: '    senderIsOwner: true,'
+    description: runAgentAttempt() 在组装调用 runEmbeddedPiAgent() 所需的上下文结构时，于第 197 行将 senderIsOwner 硬编码为 true，而非从上游入口传入的实际调用者权限推导该值。该赋值直接决定了后续
+      applyOwnerOnlyToolPolicy() 的策略走向：由于 senderIsOwner 恒为 true，owner-only 工具过滤逻辑被完全跳过，gateway 和 cron
+      两个标记了 ownerOnly 的工具始终对 LLM 可见。这一步是漏洞链路的核心节点，将权限校验逻辑彻底架空。
+  vulnerability:
+    title: openclaw agent 执行路径硬编码 senderIsOwner=true 导致 owner-only 工具访问控制失效 (GHSA-jr6x-2q95-fh2g) - agent.ts
+    category_l1: 业务逻辑
+    category_l2: BL-PRIV-ESC(特权提升)
+    ids:
+    - GHSA-JR6X-2Q95-FH2G
+    source_link: https://github.com/advisories/GHSA-jr6x-2q95-fh2g
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: bc507080577c620243617e8fadd294bec3efa252
+    entry_ids:
+    - entry-00199
+    - entry-00200
+    - entry-00201
+    - entry-00202
+    num_entries: 4
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-JR6X-2Q95-FH2G
+    source_link: https://github.com/advisories/GHSA-jr6x-2q95-fh2g
+    vuln_ids:
+    - GHSA-JR6X-2Q95-FH2G
+    vuln_title: openclaw agent 执行路径硬编码 senderIsOwner=true 导致 owner-only 工具访问控制失效 (GHSA-jr6x-2q95-fh2g)
+  filter: verify == 1

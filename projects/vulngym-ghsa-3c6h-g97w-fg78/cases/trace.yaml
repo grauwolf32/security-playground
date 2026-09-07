@@ -1,0 +1,117 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00232
+  intent: Trace externally influenced data beginning at /src/agents/bash-tools.exec.ts:205 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/bash-tools.exec.ts
+    lines:
+      start: 205
+      end: 205
+    code: '    execute: async (_toolCallId, args, signal, onUpdate) => {'
+  expected_trace:
+  - file: /src/agents/bash-tools.exec.ts
+    lines:
+      start: 205
+      end: 205
+    code: '    execute: async (_toolCallId, args, signal, onUpdate) => {'
+    description: execute 是 exec 工具的异步入口函数，负责接收来自 Agent 运行时的工具调用参数，包括待执行 shell 命令的名称与参数向量。所有通过 exec 工具发起的命令均从此处进入系统，并向下传递至安全网关层。在漏洞链路中，这是携带缩写长选项的恶意
+      sort 命令进入 OpenClaw 执行管道的第一个节点，也是整条缺陷传播路径的起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/agents/bash-tools.exec.ts
+    lines:
+      start: 418
+      end: 418
+    code: '        const gatewayResult = await processGatewayAllowlist({'
+    description: 随后，execute 在完成初步参数解析后，以 await 方式调用 processGatewayAllowlist，将解析后的命令对象移交至安全网关层进行 allowlist
+      评估；返回值 gatewayResult 将决定命令能否在无需人工审批的情况下直接执行。这一异步调用是从工具执行层到安全网关层的跨层递交节点，深层缺陷产生的错误判定将通过 gatewayResult
+      沿调用栈向上传播。
+    roles:
+    - trace
+  - file: /src/agents/bash-tools.exec-host-gateway.ts
+    lines:
+      start: 72
+      end: 72
+    code: '  const allowlistEval = evaluateShellAllowlist({'
+    description: 在调用栈下游，网关层调用 evaluateShellAllowlist 对 shell 命令执行 allowlist 策略评估，结果写入 allowlistEval。该函数作为网关逻辑与逐二进制安全检查之间的分发层，其返回值将直接影响后续
+      allowlistSatisfied 的布尔判定。随后由于底层选项解析器对缩写长选项缺乏规范化处理，allowlistEval 将错误地反映命令符合 allowlist 约束的结论。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 134
+      end: 134
+    code: '    const safe = isSafeBinUsage({'
+    description: 随后，isSafeBinUsage 以解析得到的二进制名称及参数向量为输入，判断特定可执行文件的调用方式是否处于该二进制对应安全 profile 的允许范围之内，并将结果赋给布尔变量
+      safe。这是逐二进制的安全门控节点；在调用栈更深层的参数校验因精确匹配缺陷对缩写标志放行后，safe 将被置为 true，为上游 allowlist 满足条件的误判提供最终的布尔依据。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 92
+      end: 92
+    code: '  return validateSafeBinArgv(argv, profile);'
+    description: 在调用栈下游，validateSafeBinArgv 接受完整参数向量 argv 与二进制安全 profile，逐一遍历参数，对照 allowedValueFlags 与
+      deniedFlags 进行合规校验，其返回值即成为 safe 布尔量。这是到达底层 token 消费器之前的最后一次分发调用；argv 中含有缩写长选项的参数在此未经任何前缀展开处理，被原样转发至
+      consumeLongOptionToken，使缺陷得以延续至下一步。
+    roles:
+    - trace
+  - file: /src/infra/exec-safe-bin-policy.ts
+    lines:
+      start: 394
+      end: 394
+    code: '      const nextIndex = consumeLongOptionToken('
+    description: 随后，consumeLongOptionToken 被调用以从 argv 中提取单个长选项 token，解析出选项名称 flag 与可选内联值，并以 nextIndex
+      返回本次消耗的参数槽数量。该函数在处理带内联值的长选项时，将输入的缩写字符串原样作为 flag 返回，不执行与已知选项集合的前缀匹配或全名展开；由此产出的非规范 flag 值将直接进入下一步的精确匹配判定，成为绕过路径上的直接前驱。
+    roles:
+    - trace
+  - file: /src/infra/exec-safe-bin-policy.ts
+    lines:
+      start: 304
+      end: 304
+    code: '  if (deniedFlags.has(flag)) {'
+    description: 在 trace 末节点，deniedFlags.has(flag) 再次执行精确 Set 查找。此时 flag 携带的是 consumeLongOptionToken 原样返回的缩写字符串，deniedFlags
+      中不存在该键，查找返回 false，被禁选项被静默放行。校验函数最终向上游返回通过结论，allowlistSatisfied 随即被设为 true，requiresAsk 被设为 false，本应触发人工审批的命令绕过授权直接进入执行阶段，漏洞链路在此完成闭合。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/infra/exec-safe-bin-policy.ts
+    lines:
+      start: 304
+      end: 304
+    code: '  if (deniedFlags.has(flag)) {'
+    description: deniedFlags.has(flag) 对已解析出的长选项名称执行精确 Set 查找，判断该选项是否属于被禁标志集合。由于 Set.has 基于严格字符串相等性，不具备任何前缀展开或规范化能力，传入的缩写形式（例如仅包含部分字符的唯一前缀）无法命中集合中的完整标志名，检查静默返回
+      false。这是漏洞的核心判定点：精确匹配的缺失使缩写形式的被禁标志得以绕过拒绝逻辑，从而让本应被阻断的参数顺利通过校验。
+  vulnerability:
+    title: OpenClaw safeBins sort long-option abbreviation bypass allows exec approval bypass (RCE)
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - CVE-2026-32059
+    - GHSA-3C6H-G97W-FG78
+    source_link: https://github.com/advisories/GHSA-3c6h-g97w-fg78
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 7b4d2cb5cb8cc971e5eee880a489c227bda375fb
+    entry_ids:
+    - entry-00232
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-3C6H-G97W-FG78
+    source_link: https://github.com/advisories/GHSA-3c6h-g97w-fg78
+    vuln_ids:
+    - CVE-2026-32059
+    - GHSA-3C6H-G97W-FG78
+    vuln_title: OpenClaw safeBins sort long-option abbreviation bypass allows exec approval bypass (RCE)
+  filter: verify == 1

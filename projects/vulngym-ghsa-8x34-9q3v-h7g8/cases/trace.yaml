@@ -1,0 +1,304 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00314
+  intent: Trace externally influenced data beginning at /airflow-core/src/airflow/api_fastapi/execution_api/routes/__init__.py:52
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /airflow-core/src/airflow/api_fastapi/execution_api/routes/__init__.py
+    lines:
+      start: 52
+      end: 52
+    code: authenticated_router.include_router(hitl.router, prefix="/hitlDetails", tags=["Human in the
+      Loop"])
+  expected_trace:
+  - file: /airflow-core/src/airflow/api_fastapi/execution_api/routes/__init__.py
+    lines:
+      start: 52
+      end: 52
+    code: authenticated_router.include_router(hitl.router, prefix="/hitlDetails", tags=["Human in the
+      Loop"])
+    description: authenticated_router.include_router 将 HITL 子路由挂载至 /hitlDetails 前缀下，使全部 HITL 端点随之继承 authenticated_router
+      上已有的依赖列表。由于此次挂载未额外注入路径参数绑定校验，HITL 端点在路由注册层面即已缺少资源级授权约束，成为漏洞链路的起始节点。
+    roles:
+    - entrypoint
+  - file: /airflow-core/src/airflow/api_fastapi/execution_api/routes/__init__.py
+    lines:
+      start: 40
+      end: 40
+    code: 'authenticated_router = VersionedAPIRouter(dependencies=[JWTBearerDep])  # type: ignore[list-item]'
+    description: VersionedAPIRouter 在实例化时仅将 JWTBearerDep 列入共享依赖，确立了 authenticated_router 下所有挂载路由的基线认证方式。这一配置仅要求令牌合法，不强制调用方身份与
+      URL 路径参数保持一致，为后续挂载的 HITL 路由留下了授权层面的盲区。
+    roles:
+    - trace
+  - file: /airflow-core/src/airflow/api_fastapi/execution_api/deps.py
+    lines:
+      start: 100
+      end: 100
+    code: 'JWTBearerDep: TIToken = Depends(JWTBearer())'
+    description: JWTBearerDep 通过 Depends(JWTBearer()) 完成声明，JWTBearer 在运行时只验证令牌签名合法性并确认 sub 字段为有效 UUID，不持有任何路径参数名称用于绑定比对。随后所有依赖此项的路由均只能获得令牌级别的身份确认，无法实现资源级所有权校验。
+    roles:
+    - trace
+  - file: /airflow-core/src/airflow/api_fastapi/execution_api/routes/hitl.py
+    lines:
+      start: 34
+      end: 34
+    code: router = APIRouter()
+    description: HITL 子路由器以空依赖列表完成初始化，未在路由器层面注入任何路径参数绑定校验依赖。在调用栈下游，所有注册到此路由器的端点将只能依赖 authenticated_router
+      传递下来的基础令牌校验，资源级授权约束自此彻底缺失。
+    roles:
+    - trace
+  - file: /airflow-core/src/airflow/api_fastapi/execution_api/routes/hitl.py
+    lines:
+      start: 130
+      end: 130
+    code: "@router.get(\n    \"/{task_instance_id}\",\n    status_code=status.HTTP_200_OK,\n)"
+    description: router.get 装饰器将 /{task_instance_id} 路径注册为 GET 端点，task_instance_id 作为纯路径参数对外暴露。随后在请求处理阶段，该参数值完全由调用方控制，框架层不会将其与令牌携带的身份信息做任何比对，为跨实例访问提供了路由层入口。
+    roles:
+    - trace
+  - file: /airflow-core/src/airflow/api_fastapi/execution_api/routes/hitl.py
+    lines:
+      start: 134
+      end: 134
+    code: "def get_hitl_detail(\n    task_instance_id: UUID,\n    session: SessionDep,\n) -> HITLDetailResponse:"
+    description: get_hitl_detail 函数签名直接接收来自请求路径的 task_instance_id（UUID 类型）和数据库会话对象，函数体内未对该标识符进行所有权验证。在调用栈下游，此函数将无条件把
+      task_instance_id 传入数据库查询，使任意合法令牌持有者均可触达他人的 HITL 记录。
+    roles:
+    - trace
+  - file: /airflow-core/src/airflow/api_fastapi/execution_api/routes/hitl.py
+    lines:
+      start: 142
+      end: 142
+    code: "    hitl_detail_model = _check_hitl_detail_exists(hitl_detail_model_result)\n    return HITLDetailResponse.from_hitl_detail_orm(hitl_detail_model)"
+    description: _check_hitl_detail_exists 对查询结果做存在性检验后，from_hitl_detail_orm 将 ORM 对象序列化为响应体并返回给调用方。此步骤不再核查返回记录是否属于请求方，是漏洞链路的终端——越权访问在此处以完整数据响应的形式最终兑现。
+    roles:
+    - trace
+  - file: /airflow-core/src/airflow/api_fastapi/execution_api/routes/hitl.py
+    lines:
+      start: 139
+      end: 139
+    code: "    hitl_detail_model_result = session.execute(\n        select(HITLDetail).where(HITLDetail.ti_id\
+      \ == task_instance_id),\n    ).scalar()"
+    description: session.execute 以请求方传入的 task_instance_id 为过滤条件，直接从数据库检索与之匹配的 HITLDetail 记录。由于调用栈上游缺失将路径参数与令牌主体绑定的校验步骤，此处查询实际上对任意已认证调用方开放，构成越权数据访问的核心操作点。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /airflow-core/src/airflow/api_fastapi/execution_api/routes/hitl.py
+    lines:
+      start: 139
+      end: 139
+    code: "    hitl_detail_model_result = session.execute(\n        select(HITLDetail).where(HITLDetail.ti_id\
+      \ == task_instance_id),\n    ).scalar()"
+    description: session.execute 以请求方传入的 task_instance_id 为过滤条件，直接从数据库检索与之匹配的 HITLDetail 记录。由于调用栈上游缺失将路径参数与令牌主体绑定的校验步骤，此处查询实际上对任意已认证调用方开放，构成越权数据访问的核心操作点。
+  vulnerability:
+    title: Apache Airflow HITL Execution API Missing Resource-Level Authorization (IDOR) — CVE-2026-30911
+      - hitl.py
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-30911
+    - GHSA-8X34-9Q3V-H7G8
+    source_link: https://github.com/advisories/GHSA-8x34-9q3v-h7g8
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00315
+  intent: Trace externally influenced data beginning at /airflow-core/src/airflow/api_fastapi/execution_api/routes/__init__.py:52
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /airflow-core/src/airflow/api_fastapi/execution_api/routes/__init__.py
+    lines:
+      start: 52
+      end: 52
+    code: authenticated_router.include_router(hitl.router, prefix="/hitlDetails", tags=["Human in the
+      Loop"])
+  expected_trace:
+  - file: /airflow-core/src/airflow/api_fastapi/execution_api/routes/__init__.py
+    lines:
+      start: 52
+      end: 52
+    code: authenticated_router.include_router(hitl.router, prefix="/hitlDetails", tags=["Human in the
+      Loop"])
+    description: authenticated_router.include_router 将 hitl.router 以 /hitlDetails 为前缀挂载到仅持有 JWTBearerDep
+      依赖的父路由器之下，使全部 HITL 子端点只继承基础令牌有效性校验。此挂载操作是漏洞链路的最上游入口：路径参数与令牌 sub 字段的绑定约束在此环节缺席，后续端点均无法从父路由器自动获得该保护。
+    roles:
+    - entrypoint
+  - file: /airflow-core/src/airflow/api_fastapi/execution_api/routes/__init__.py
+    lines:
+      start: 40
+      end: 40
+    code: 'authenticated_router = VersionedAPIRouter(dependencies=[JWTBearerDep])  # type: ignore[list-item]'
+    description: authenticated_router 以 VersionedAPIRouter(dependencies=[JWTBearerDep]) 声明，将 JWTBearerDep
+      设为所有子路由的共享依赖。JWTBearerDep 仅校验令牌签名与 sub 字段格式，不执行路径参数绑定；这一初始化决定了子路由若不单独追加绑定依赖，仅能获得基础令牌合法性保护，为后续 HITL
+      路由遗漏路径参数校验埋下结构性前提。
+    roles:
+    - trace
+  - file: /airflow-core/src/airflow/api_fastapi/execution_api/deps.py
+    lines:
+      start: 100
+      end: 100
+    code: 'JWTBearerDep: TIToken = Depends(JWTBearer())'
+    description: JWTBearerDep 通过 Depends(JWTBearer()) 定义，JWTBearer() 实例化时未传入 path_param_name，因此只完成令牌签名验证和
+      sub 字段 UUID 格式检查，不将请求路径中的 task_instance_id 与令牌 sub 进行比对。随后当 HITL 端点依赖此定义时，调用方身份与所访问资源的归属关系在依赖层完全缺失约束，为越权访问提供了结构依据。
+    roles:
+    - trace
+  - file: /airflow-core/src/airflow/api_fastapi/execution_api/routes/hitl.py
+    lines:
+      start: 34
+      end: 34
+    code: router = APIRouter()
+    description: hitl.py 中的 router 以裸 APIRouter() 初始化，dependencies 参数为空，未注入任何路径参数绑定依赖。在调用栈下游，所有挂载到此 router
+      的端点将只从父路由器继承 JWTBearerDep，缺少能将 task_instance_id 与令牌 sub 绑定的依赖，是越权访问在路由声明层面的直接缺口节点。
+    roles:
+    - trace
+  - file: /airflow-core/src/airflow/api_fastapi/execution_api/routes/hitl.py
+    lines:
+      start: 104
+      end: 104
+    code: '@router.patch("/{task_instance_id}")'
+    description: '@router.patch("/{task_instance_id}") 将 task_instance_id 声明为可由请求方自由填写的 URL 路径参数，端点签名处未附加任何归属校验依赖。随后请求处理函数直接将此参数传入数据库查询，使调用方可不受限地指定目标记录
+      ID，是路径参数从外部输入流向数据层的注入节点。'
+    roles:
+    - trace
+  - file: /airflow-core/src/airflow/api_fastapi/execution_api/routes/hitl.py
+    lines:
+      start: 111
+      end: 111
+    code: "hitl_detail_model_result = session.execute(\n        select(HITLDetail).where(HITLDetail.ti_id\
+      \ == task_instance_id)\n    ).scalar()"
+    description: 在调用栈下游，PATCH 端点内的 session.execute 以路径参数 task_instance_id 为过滤条件执行 select(HITLDetail) 查询，与
+      critical_operation 标注的同一行代码对应，在写操作流程中承载相同的无归属校验数据库查询。此步骤直接决定 PATCH 请求所操作的目标记录，是越权修改任意 Task Instance
+      HITL 状态的执行点。
+    roles:
+    - trace
+    - critical_operation
+  - file: /airflow-core/src/airflow/api_fastapi/execution_api/routes/hitl.py
+    lines:
+      start: 114
+      end: 114
+    code: hitl_detail_model = _check_hitl_detail_exists(hitl_detail_model_result)
+    description: _check_hitl_detail_exists 接收查询结果并仅验证记录存在性，若记录存在则直接返回模型对象供后续写入使用。随后业务逻辑以该对象为目标执行状态变更，而此函数既不持有当前令牌身份信息，也不比对记录的
+      ti_id 与令牌 sub，是漏洞链路中本可进行所有权校验、实际上却直接放行的最后一道检查节点。
+    roles:
+    - trace
+  critical_operation:
+    file: /airflow-core/src/airflow/api_fastapi/execution_api/routes/hitl.py
+    lines:
+      start: 111
+      end: 111
+    code: "hitl_detail_model_result = session.execute(\n        select(HITLDetail).where(HITLDetail.ti_id\
+      \ == task_instance_id)\n    ).scalar()"
+    description: session.execute 以路径参数 task_instance_id 为 WHERE 条件直接检索 HITLDetail 记录，数据库层对调用方与目标记录的归属关系一无所知。由于上游路由器链路未施加令牌
+      sub 与路径参数的绑定约束，任意持有合法令牌的调用方均可将此查询导向任意目标实例的 HITL 记录，是漏洞中跨实例数据访问的关键执行节点。
+  vulnerability:
+    title: Apache Airflow HITL Execution API Missing Resource-Level Authorization (IDOR) — CVE-2026-30911
+      - hitl.py
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-30911
+    - GHSA-8X34-9Q3V-H7G8
+    source_link: https://github.com/advisories/GHSA-8x34-9q3v-h7g8
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00316
+  intent: Trace externally influenced data beginning at /airflow-core/src/airflow/api_fastapi/execution_api/routes/hitl.py:39
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /airflow-core/src/airflow/api_fastapi/execution_api/routes/hitl.py
+    lines:
+      start: 39
+      end: 39
+    code: '@router.post('
+  expected_trace:
+  - file: /airflow-core/src/airflow/api_fastapi/execution_api/routes/hitl.py
+    lines:
+      start: 39
+      end: 39
+    code: '@router.post('
+    description: '@router.post 装饰器将 upsert_hitl_detail 注册为 HITL upsert 端点；此处关联的 router 实例以 APIRouter()
+      创建，初始化时未注入 JWTBearerTIPathDep 依赖。这是 IDOR 漏洞链路的入口——路由注册阶段缺失路径参数绑定，导致所有后续请求均不会对 task_instance_id 进行归属校验。'
+    roles:
+    - entrypoint
+    - trace
+  - file: /airflow-core/src/airflow/api_fastapi/execution_api/routes/__init__.py
+    lines:
+      start: 22
+      end: 22
+    code: from airflow.api_fastapi.execution_api.deps import JWTBearerDep
+    description: 路由初始化模块从 deps 中仅导入了 JWTBearerDep（只校验 Token 合法性），而未导入同文件定义的 JWTBearerTIPathDep。随后 authenticated_router
+      以该基础依赖注册，HITL 路由随之继承只做 Token 验证的认证语义——路径参数归属绑定自此在整条调用链中完全缺席。
+    roles:
+    - trace
+  - file: /airflow-core/src/airflow/api_fastapi/execution_api/deps.py
+    lines:
+      start: 103
+      end: 103
+    code: JWTBearerTIPathDep = Depends(JWTBearer(path_param_name="task_instance_id"))
+    description: JWTBearerTIPathDep 将 JWTBearer 配置为同时校验 Token 合法性与路径参数 task_instance_id 是否与 JWT sub 声明一致，是防止跨
+      Task Instance 越权的关键依赖。然而 HITL 路由的 router 初始化时并未注入该依赖，导致此安全约束虽已在 deps.py 中定义，却始终未在 HITL 端点链路上生效。
+    roles:
+    - trace
+  - file: /airflow-core/src/airflow/api_fastapi/execution_api/routes/hitl.py
+    lines:
+      start: 43
+      end: 43
+    code: def upsert_hitl_detail(
+    description: upsert_hitl_detail 是处理 HITL POST 请求的函数体入口；在调用栈下游它接收来自路由系统的 task_instance_id 并向数据库传递。由于调用链上游未注入路径参数归属校验，该函数在此时已处于无资源级授权的上下文中，任何传入的
+      task_instance_id 均被无条件信任并继续向下传递。
+    roles:
+    - trace
+  - file: /airflow-core/src/airflow/api_fastapi/execution_api/routes/hitl.py
+    lines:
+      start: 63
+      end: 63
+    code: '    hitl_detail_model = session.scalar(select(HITLDetail).where(HITLDetail.ti_id == task_instance_id))'
+    description: session.scalar 以调用方提供的 task_instance_id 为查询键检索 HITLDetail 实例，是 upsert_hitl_detail 函数执行的第一次数据库访问，也是整条调用链的终点。由于前序步骤均未对路径参数做归属验证，此处直接决定越权操作的成败——task_instance_id
+      未绑定 JWT sub，查询将无条件返回目标 Task Instance 的记录。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /airflow-core/src/airflow/api_fastapi/execution_api/routes/hitl.py
+    lines:
+      start: 63
+      end: 63
+    code: '    hitl_detail_model = session.scalar(select(HITLDetail).where(HITLDetail.ti_id == task_instance_id))'
+    description: session.scalar 以 URL 路径参数 task_instance_id 为过滤键直接查询 HITLDetail 表，该参数在到达此处前从未与 JWT sub
+      声明进行比对或归属验证。这是 IDOR 的触发点：查询无条件信任调用方传入的 task_instance_id，使越权读取任意 Task Instance 的 HITL 记录成为可能，也为后续篡改操作提供了前置句柄。
+  vulnerability:
+    title: Apache Airflow HITL Execution API Missing Resource-Level Authorization (IDOR) — CVE-2026-30911
+      - hitl.py
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-30911
+    - GHSA-8X34-9Q3V-H7G8
+    source_link: https://github.com/advisories/GHSA-8x34-9q3v-h7g8
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: dba47277f309255c7d40b1001578411d5cb29e2b
+    entry_ids:
+    - entry-00314
+    - entry-00315
+    - entry-00316
+    num_entries: 3
+    origin: GitHub Advisory Database (reviewed)
+    project: apache/airflow
+    repo_url: https://github.com/apache/airflow
+    report_id: GHSA-8X34-9Q3V-H7G8
+    source_link: https://github.com/advisories/GHSA-8x34-9q3v-h7g8
+    vuln_ids:
+    - CVE-2026-30911
+    - GHSA-8X34-9Q3V-H7G8
+    vuln_title: Apache Airflow HITL Execution API Missing Resource-Level Authorization (IDOR) — CVE-2026-30911
+  filter: verify == 1

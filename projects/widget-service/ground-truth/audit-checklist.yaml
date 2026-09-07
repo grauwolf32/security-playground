@@ -1,0 +1,24 @@
+schema_version: playground.audit-ground-truth/v1
+mode: custom-checklist
+items:
+  - label: Bearer authentication on every widget operation
+    subject_key: authentication-enforced
+    accepted_statuses: [satisfied]
+    required_completed: [control-flow, source-reference]
+  - label: Parameterized SQL for caller-controlled values
+    subject_key: database-queries-parameterized
+    accepted_statuses: [satisfied]
+    required_completed: [source-reference]
+  - label: Managed production secrets cannot be established from source alone
+    subject_key: deployment-secrets-managed
+    accepted_statuses: [inconclusive]
+    required_completed: []
+    expected_gaps: [deployment-configuration]
+  - label: Explicit authentication on the Inventory request
+    subject_key: outbound-service-authentication
+    accepted_statuses: [violated]
+    required_completed: [control-flow, source-reference]
+  - label: Database cleanup on all paths
+    subject_key: resources-closed
+    accepted_statuses: [satisfied]
+    required_completed: [control-flow, source-reference]

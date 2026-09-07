@@ -1,0 +1,39 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-78h3-63c4-5fqc
+name: VulnGym GHSA-78H3-63C4-5FQC
+description: Human-verified VulnGym trace case for Tencent/WeKnora at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/Tencent/WeKnora
+  revision: a20541cd9d0a54dbff0b9112f1299c64347370ff
+  sparse_paths:
+  - internal/application/service/mcp_service.go
+  - internal/handler/mcp_service.go
+  - internal/mcp/client.go
+  - internal/mcp/manager.go
+metadata:
+  language: go
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-78H3-63C4-5FQC
+  vulnerability_ids:
+  - CVE-2026-22688
+  - GHSA-78H3-63C4-5FQC
+  upstream_project: Tencent/WeKnora
+  repo_url: https://github.com/Tencent/WeKnora
+  commit_sha: a20541cd9d0a54dbff0b9112f1299c64347370ff
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: a20541cd9d0a54dbff0b9112f1299c64347370ff
+  source_path: data/entries.jsonl
+  report_id: GHSA-78H3-63C4-5FQC
+  entry_ids:
+  - entry-00080
+  - entry-00081
+  license: CC-BY-4.0

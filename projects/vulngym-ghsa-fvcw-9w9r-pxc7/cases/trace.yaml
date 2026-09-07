@@ -1,0 +1,212 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00277
+  intent: Trace externally influenced data beginning at /packages/server/src/controllers/predictions/index.ts:14
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/server/src/controllers/predictions/index.ts
+    lines:
+      start: 14
+      end: 14
+    code: 'const createPrediction = async (req: Request, res: Response, next: NextFunction) => {'
+  expected_trace:
+  - file: /packages/server/src/controllers/predictions/index.ts
+    lines:
+      start: 14
+      end: 14
+    code: 'const createPrediction = async (req: Request, res: Response, next: NextFunction) => {'
+    description: createPrediction 控制器函数接收 HTTP POST 请求，从 req.body 读取 chatflow 标识与用户传入的配置参数（含 overrideConfig）；默认部署下不强制鉴权，攻击者可将内网
+      URL 写入请求体，此处是整条 SSRF 漏洞链的外部不可信输入入口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/server/src/controllers/predictions/index.ts
+    lines:
+      start: 79
+      end: 79
+    code: '                    const apiResponse = await predictionsServices.buildChatflow(req)'
+    description: 紧随入口，createPrediction 以整个 req 对象为参数调用 predictionsServices.buildChatflow，将攻击者嵌入的 URL 字段原封不动地跨越控制器与服务层边界，apiResponse
+      承接其后续所有执行结果，污染数据在此向下传递。
+    roles:
+    - trace
+  - file: /packages/server/src/utils/buildChatflow.ts
+    lines:
+      start: 473
+      end: 473
+    code: '        return executeAgentFlow({'
+    description: buildChatflow 判定当前流类型为 agentflow 后调用 executeAgentFlow，把携带攻击者注入 URL 的完整 chatflow 配置交由代理流引擎处理，数据流由此从通用构建层进入
+      AgentFlow 节点的专属调度路径。
+    roles:
+    - trace
+  - file: /packages/server/src/utils/buildAgentflow.ts
+    lines:
+      start: 1105
+      end: 1105
+    code: '        const reactFlowNodeData: INodeData = await resolveVariables('
+    description: 进入 executeAgentFlow 后，resolveVariables 对节点配置执行变量展开，将 $flow.* 或 $vars.* 模板中攻击者注入的 URL
+      解析并写入 reactFlowNodeData，完成从模板字符串到结构化节点参数 INodeData 的转化，污染源在此固化进配置对象。
+    roles:
+    - trace
+  - file: /packages/server/src/utils/buildAgentflow.ts
+    lines:
+      start: 1192
+      end: 1192
+    code: '        let results = await newNodeInstance.run(reactFlowNodeData, finalInput, runParams)'
+    description: 携带攻击者 URL 的 reactFlowNodeData 被传入 newNodeInstance.run，调度器据此将执行分发至对应的 HTTP 节点实例，数据流由通用
+      agentflow 引擎下沉至具体组件层，results 将承载该出站请求的响应内容，出站行为即将触发。
+    roles:
+    - trace
+  - file: /packages/components/nodes/agentflow/HTTP/HTTP.ts
+    lines:
+      start: 206
+      end: 206
+    code: '        const url = nodeData.inputs?.url as string'
+    description: HTTP 节点 run 方法从 nodeData.inputs.url 直接读取字符串 url，此处不对字段来源做可信度校验，将攻击者写入的内网目标地址原样带入后续请求配置组装步骤，为最终的
+      SSRF 出站请求准备了目标地址。
+    roles:
+    - trace
+  - file: /packages/components/nodes/agentflow/HTTP/HTTP.ts
+    lines:
+      start: 303
+      end: 303
+    code: '            const response = await secureAxiosRequest(requestConfig)'
+    description: HTTP 节点将含攻击者 URL 的 requestConfig 传入 secureAxiosRequest，函数名暗示存在安全防护，但其核心依赖 checkDenyList
+      的运行时配置状态；这一调用是触发失效门控、正式发出出站请求的直接入口点。
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 69
+      end: 71
+    code: "    if (currentUrl) {\n        await checkDenyList(currentUrl)\n    }"
+    description: secureAxiosRequest 内部以 currentUrl 为条件调用 checkDenyList；当 HTTP_DENY_LIST 未设置时过滤逻辑被提前跳过，axios
+      直接向攻击者指定的内网地址发出请求，SSRF 漏洞在此处完全触发，与 critical_operation 标记的薄弱点汇合收尾。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 69
+      end: 71
+    code: "    if (currentUrl) {\n        await checkDenyList(currentUrl)\n    }"
+    description: secureAxiosRequest 在发出出站请求前以 currentUrl 为参数调用 checkDenyList，该分支是唯一的 IP/域名过滤门控；当 HTTP_DENY_LIST
+      环境变量未配置时 checkDenyList 提前返回，门控完全失效，攻击者注入的内网地址得以穿透，构成漏洞链的决定性缺口。
+  vulnerability:
+    title: Flowise HTTP Node 默认无 SSRF 防护 (CVE-2026-31829) - httpSecurity.ts
+    category_l1: SSRF
+    category_l2: 服务端请求伪造
+    ids:
+    - CVE-2026-31829
+    - GHSA-FVCW-9W9R-PXC7
+    source_link: https://github.com/advisories/GHSA-fvcw-9w9r-pxc7
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00278
+  intent: Trace externally influenced data beginning at /packages/server/src/routes/predictions/index.ts:10
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/server/src/routes/predictions/index.ts
+    lines:
+      start: 10
+      end: 10
+    code: router.post(
+  expected_trace:
+  - file: /packages/server/src/routes/predictions/index.ts
+    lines:
+      start: 10
+      end: 10
+    code: router.post(
+    description: router.post( 在路由层将 POST 预测接口的 / 与 /:id 路径绑定至 prediction 处理中间件。该路由被服务端白名单放行，无需 API Key
+      鉴权，任意外部请求可直接进入 chatflow 调度链路，是整条 SSRF 利用路径的无鉴权网络入口，使后续对内网地址的请求构造成为可能。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/server/src/utils/buildChatflow.ts
+    lines:
+      start: 778
+      end: 778
+    code: '        let result = await endingNodeInstance.run(endingNodeData, finalQuestion, runParams)'
+    description: 在 buildChatflow 调度层，endingNodeInstance.run 将执行控制权从流程编排器移交给末端节点（本利用路径中为 RequestsGet 工具节点）。run
+      调用携带节点配置数据与用户输入，包含可控的目标 URL，随后将参数传入节点执行层，向下游 HTTP 请求构造阶段传递控制权。
+    roles:
+    - trace
+  - file: /packages/components/nodes/tools/RequestsGet/core.ts
+    lines:
+      start: 96
+      end: 96
+    code: '        const inputUrl = this.url'
+    description: 在 RequestsGet 节点的 run 方法内，inputUrl = this.url 从节点实例属性中读取目标 URL，该值来源于用户可控的 chatflow 配置或输入注入。这是服务端
+      HTTP 请求目标被攻击者控制的关键赋值点，后续 finalUrl 由此构造并最终传入 secureFetch。
+    roles:
+    - trace
+  - file: /packages/components/nodes/tools/RequestsGet/core.ts
+    lines:
+      start: 170
+      end: 170
+    code: '            const res = await secureFetch(finalUrl, {'
+    description: 随后 secureFetch(finalUrl, ...) 将构造完成的目标 URL 从 RequestsGet 业务逻辑层传入 httpSecurity 安全封装层。该调用名义上借助
+      secureFetch 内部防护链拦截内网地址，但实际防护依赖 checkDenyList，而后者在默认配置下已提前返回，请求将被无限制地转发至目标地址。
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 175
+      end: 175
+    code: '    await checkDenyList(currentUrl)'
+    description: 在 secureFetch 函数体内，await checkDenyList(currentUrl) 以待发送的 URL 为参数进入拒绝列表过滤函数，构成从安全封装层到
+      URL 过滤防护函数的唯一跨越点。这是整条链路本应拦截内网地址的最后关卡；由于 HTTP_DENY_LIST 环境变量未配置，callee 在入口处直接返回，防护失效。
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 38
+      end: 38
+    code: 'export async function checkDenyList(url: string): Promise<void> {'
+    description: checkDenyList 函数在此声明并接收 secureFetch 传入的目标 URL 参数，是调用链的终止点。HTTP_DENY_LIST 环境变量在默认部署中未设置，函数入口逻辑提前返回，对私有地址段、回环地址及云元数据端点均不执行过滤，与调用链起点的无鉴权路由共同构成完整的
+      SSRF 利用闭环。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 38
+      end: 38
+    code: 'export async function checkDenyList(url: string): Promise<void> {'
+    description: checkDenyList 函数声明处接收来自 secureFetch 传入的目标 URL，是系统中唯一负责拒绝列表校验的防护函数。由于 HTTP_DENY_LIST 环境变量在默认部署下未配置，函数入口处立即提前返回，对私有地址段、回环地址及云元数据端点均不执行过滤，是整条
+      SSRF 利用链成立的根因所在。
+  vulnerability:
+    title: Flowise HTTP Node 默认无 SSRF 防护 (CVE-2026-31829) - httpSecurity.ts
+    category_l1: SSRF
+    category_l2: 服务端请求伪造
+    ids:
+    - CVE-2026-31829
+    - GHSA-FVCW-9W9R-PXC7
+    source_link: https://github.com/advisories/GHSA-fvcw-9w9r-pxc7
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 55b6913c03f0dba37cc207975f0c0d0786e0f3c7
+    entry_ids:
+    - entry-00277
+    - entry-00278
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: Flowise
+    repo_url: https://github.com/FlowiseAI/Flowise
+    report_id: GHSA-FVCW-9W9R-PXC7
+    source_link: https://github.com/advisories/GHSA-fvcw-9w9r-pxc7
+    vuln_ids:
+    - CVE-2026-31829
+    - GHSA-FVCW-9W9R-PXC7
+    vuln_title: Flowise HTTP Node 默认无 SSRF 防护 (CVE-2026-31829)
+  filter: verify == 1

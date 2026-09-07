@@ -1,0 +1,340 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00130
+  intent: Trace externally influenced data beginning at /src/telegram/webhook.ts:23 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/telegram/webhook.ts
+    lines:
+      start: 23
+      end: 23
+    code: 'export async function startTelegramWebhook(opts: {'
+  expected_trace:
+  - file: /src/telegram/webhook.ts
+    lines:
+      start: 23
+      end: 23
+    code: 'export async function startTelegramWebhook(opts: {'
+    description: 该函数作为Telegram Webhook的启动入口，接收外部配置参数并初始化HTTP监听服务。其中secret字段被声明为可选参数，当部署环境未显式配置时将以undefined形式向下游传播，构成校验缺失的起始条件。
+    roles:
+    - entrypoint
+  - file: /src/telegram/webhook.ts
+    lines:
+      start: 30
+      end: 30
+    code: 'secret?: string;'
+    description: 在函数签名中secret参数以可选类型声明且无默认值填充，随后该undefined值将作为密钥配置直接传入grammy框架的回调构建函数，未经任何非空断言或回退逻辑。
+    roles:
+    - trace
+  - file: /src/telegram/webhook.ts
+    lines:
+      start: 50
+      end: 52
+    code: "  const handler = webhookCallback(bot, \"http\", {\n    secretToken: opts.secret,\n  });"
+    description: 随后opts.secret被原样传递给grammy的webhookCallback作为secretToken选项参数。当该值为undefined时，grammy内部将完全跳过对入站请求中X-Telegram-Bot-Api-Secret-Token头部的校验流程。
+    roles:
+    - trace
+    - critical_operation
+  - file: /src/telegram/webhook.ts
+    lines:
+      start: 81
+      end: 81
+    code: const handled = handler(req, res);
+    description: 在调用栈下游，HTTP服务器收到的入站请求被直接分派给grammy handler处理。由于上游secretToken为undefined导致校验被跳过，任何发往该webhook路径的POST请求均被视为合法的Telegram更新消息。
+    roles:
+    - trace
+  - file: /src/telegram/webhook.ts
+    lines:
+      start: 126
+      end: 129
+    code: "      bot.api.setWebhook(publicUrl, {\n        secret_token: opts.secret,\n        allowed_updates:\
+      \ resolveTelegramAllowedUpdates(),\n      }),"
+    description: 该返回值流入Telegram API的setWebhook调用，将secret_token设为undefined通知Telegram服务端不附加密钥头部。这与本地handler跳过校验形成双向缺失闭环，使伪造请求无法被任何一层拦截。
+    roles:
+    - trace
+  critical_operation:
+    file: /src/telegram/webhook.ts
+    lines:
+      start: 50
+      end: 52
+    code: "  const handler = webhookCallback(bot, \"http\", {\n    secretToken: opts.secret,\n  });"
+    description: webhookCallback接收undefined的secretToken后构建出无校验的HTTP处理器，该处理器在后续请求分派中不对来源进行任何身份验证，最终与setWebhook的空密钥配置共同构成完整的请求伪造攻击面。
+  vulnerability:
+    title: OpenClaw Telegram Webhook 缺少 Secret Token 校验导致请求伪造 - webhook.ts
+    category_l1: 业务逻辑
+    category_l2: BL-ORIGIN-INTEGRITY(来源/签名/完整性校验缺失)
+    ids:
+    - CVE-2026-25474
+    - GHSA-MP5H-M6QJ-6292
+    source_link: https://github.com/advisories/GHSA-mp5h-m6qj-6292
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00131
+  intent: Trace externally influenced data beginning at /src/config/zod-schema.providers-core.ts:127 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/config/zod-schema.providers-core.ts
+    lines:
+      start: 127
+      end: 127
+    code: '    webhookUrl: z.string().optional(),'
+  expected_trace:
+  - file: /src/config/zod-schema.providers-core.ts
+    lines:
+      start: 127
+      end: 127
+    code: '    webhookUrl: z.string().optional(),'
+    description: webhookUrl 在 Telegram 配置 Zod Schema 中被声明为可选字符串，用于激活 webhook 监听模式。由于该字段与 webhookSecret
+      之间缺乏强制的跨字段联动校验，Schema 层允许仅提供 URL 而略去密钥的配置通过验证；在漏洞链路中，这是配置入口——正是此处的 optional 标注，为无密钥状态下的 webhook
+      启动提供了 Schema 层许可。
+    roles:
+    - entrypoint
+  - file: /src/config/zod-schema.providers-core.ts
+    lines:
+      start: 162
+      end: 162
+    code: '}).superRefine((value, ctx) => {'
+    description: 接下来，superRefine 回调从字段声明阶段流向 Zod Schema 的联合校验阶段，承接 webhookUrl 与 webhookSecret 两字段的合并值并执行跨字段约束检查。此处是
+      Schema 层向运行时传递配置结论的过渡节点：若 superRefine 在此补充了 URL 存在时 secret 不得为空的互斥规则，无密钥配置即在此被拦截；修复前该约束缺失，致使漏洞场景顺利流入后续
+      webhook 启动阶段。
+    roles:
+    - trace
+  - file: /src/telegram/webhook.ts
+    lines:
+      start: 30
+      end: 30
+    code: '  secret?: string;'
+    description: 随后，opts 的类型接口在 webhook.ts 中将 secret 声明为可选属性，从 Zod Schema 层过渡到 startTelegramWebhook 函数的入参定义层。该接口明确允许调用方不传
+      secret，与 Schema 层 webhookSecret 的可选性形成呼应；在漏洞链路中，这一步确认了 secret 在类型系统层面可以缺席，为后续以 undefined 值调用 grammy
+      回调埋下伏笔。
+    roles:
+    - trace
+  - file: /src/telegram/webhook.ts
+    lines:
+      start: 51
+      end: 51
+    code: '    secretToken: opts.secret,'
+    description: 最终，opts.secret 不经非空校验直接赋值给 secretToken 参数后传入 grammy 的回调函数；当 opts.secret 为 undefined 或空字符串时，grammy
+      跳过入站请求头中 secret token 的身份比对，致使任意不带令牌的请求均被视作合法的 Telegram 消息处理，这是整条漏洞链路中身份校验实际失效的终点。
+    roles:
+    - trace
+  - file: /src/config/zod-schema.providers-core.ts
+    lines:
+      start: 128
+      end: 128
+    code: '    webhookSecret: z.string().optional().register(sensitive),'
+    description: webhookSecret 在 Zod Schema 中同样被标注为可选字符串，并以 sensitive 标记其为敏感字段；但 optional() 修饰符使该字段缺失时不触发校验失败，是漏洞链路的关键操作点。正是这一可选性，导致传递给
+      startTelegramWebhook 的 opts.secret 可能为空，进而使 grammy 的 secretToken 比对逻辑被绕过，令 webhook 请求无需密钥即可通过。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/config/zod-schema.providers-core.ts
+    lines:
+      start: 128
+      end: 128
+    code: '    webhookSecret: z.string().optional().register(sensitive),'
+    description: webhookSecret 在 Zod Schema 中同样被标注为可选字符串，并以 sensitive 标记其为敏感字段；但 optional() 修饰符使该字段缺失时不触发校验失败，是漏洞链路的关键操作点。正是这一可选性，导致传递给
+      startTelegramWebhook 的 opts.secret 可能为空，进而使 grammy 的 secretToken 比对逻辑被绕过，令 webhook 请求无需密钥即可通过。
+  vulnerability:
+    title: OpenClaw Telegram Webhook 缺少 Secret Token 校验导致请求伪造 - zod-schema.providers-core.ts
+    category_l1: 业务逻辑
+    category_l2: BL-ORIGIN-INTEGRITY(来源/签名/完整性校验缺失)
+    ids:
+    - CVE-2026-25474
+    - GHSA-MP5H-M6QJ-6292
+    source_link: https://github.com/advisories/GHSA-mp5h-m6qj-6292
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00132
+  intent: Trace externally influenced data beginning at /src/telegram/webhook.ts:23 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/telegram/webhook.ts
+    lines:
+      start: 23
+      end: 23
+    code: 'export async function startTelegramWebhook(opts: {'
+  expected_trace:
+  - file: /src/telegram/webhook.ts
+    lines:
+      start: 23
+      end: 23
+    code: 'export async function startTelegramWebhook(opts: {'
+    description: startTelegramWebhook 作为 Telegram webhook 服务的对外初始化入口，接收携带可选 secret 字段的 opts 配置对象，并驱动后续所有
+      handler 创建与服务启动步骤。函数顶部未对 opts.secret 执行非空前置检查，允许调用方以缺省 secret 状态进入函数体，为漏洞链路提供了起始条件。
+    roles:
+    - entrypoint
+  - file: /src/telegram/webhook.ts
+    lines:
+      start: 30
+      end: 30
+    code: '  secret?: string;'
+    description: 'opts 接口中 secret 字段被声明为可选类型（secret?: string），调用方可合法省略该字段而不触发任何类型检查错误；此处缺少非空联合约束，是漏洞链路从
+      caller 流向 startTelegramWebhook 时的第一道缺口，使携带空值或缺省 secret 的配置对象能够无障碍地进入函数体。'
+    roles:
+    - trace
+  - file: /src/telegram/webhook.ts
+    lines:
+      start: 50
+      end: 50
+    code: '  const handler = webhookCallback(bot, "http", {'
+    description: 'webhookCallback(bot, "http", {...}) 在此处被调用以创建处理请求的 handler 闭包，随后紧跟的选项对象包含 secretToken:
+      opts.secret；该闭包在被创建时即捕获了空或缺省的 secretToken，从 grammy 内部配置角度完成了无效令牌的绑定，使得后续每次 handler 被调用时均会跳过令牌校验，标志着漏洞从配置传入到
+      handler 工厂的关键数据流转完成。'
+    roles:
+    - trace
+  - file: /src/telegram/webhook.ts
+    lines:
+      start: 81
+      end: 81
+    code: '    const handled = handler(req, res);'
+    description: handler(req, res) 在每次 HTTP 请求到达时被调用，将请求传入 grammy webhookCallback 闭包处理；由于 handler 在创建时已绑定空
+      secretToken，在调用栈下游 grammy 内部的令牌比对逻辑实际上已被旁路，任意不携带有效 X-Telegram-Bot-Api-Secret-Token 的请求均会被当作合法 Telegram
+      update 继续分发，是漏洞从配置缺陷转化为运行时攻击的执行节点。
+    roles:
+    - trace
+  - file: /src/telegram/webhook.ts
+    lines:
+      start: 127
+      end: 127
+    code: '        secret_token: opts.secret,'
+    description: 'secret_token: opts.secret 在向 Telegram Bot API 注册 webhook 时将同一空值 secret 透传至 setWebhook
+      请求参数；Telegram 服务端因此不会对该 bot 的 webhook URL 配置令牌校验，即使平台本可为每次回调附加 X-Telegram-Bot-Api-Secret-Token，此处空值已使该安全机制在注册源头就已失效，与上游
+      secretToken 赋值共同构成双层认证缺失。'
+    roles:
+    - trace
+  - file: /src/telegram/webhook.ts
+    lines:
+      start: 132
+      end: 132
+    code: '  await new Promise<void>((resolve) => server.listen(port, host, resolve));'
+    description: server.listen(port, host, resolve) 将 HTTP 服务器绑定到配置地址并开始接受连接，标志着整个 webhook 服务正式进入运行态；此时无
+      secret 校验的 handler 已完成绑定、Telegram 侧注册已完成，外部可达的 webhook 端点从此刻起对任意未经认证的请求开放，是漏洞链路中攻击面暴露的最终节点。
+    roles:
+    - trace
+  - file: /src/telegram/webhook.ts
+    lines:
+      start: 51
+      end: 51
+    code: '    secretToken: opts.secret,'
+    description: secretToken 属性直接使用 opts.secret 赋值，将可能为空字符串或 undefined 的 secret 传入 grammy 的 webhookCallback
+      配置；grammy 在 secretToken 为空时会跳过对请求头 X-Telegram-Bot-Api-Secret-Token 的比对，使后续所有进入的 HTTP 请求均能绕过令牌验证，是漏洞被实际触发的核心赋值点。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/telegram/webhook.ts
+    lines:
+      start: 51
+      end: 51
+    code: '    secretToken: opts.secret,'
+    description: secretToken 属性直接使用 opts.secret 赋值，将可能为空字符串或 undefined 的 secret 传入 grammy 的 webhookCallback
+      配置；grammy 在 secretToken 为空时会跳过对请求头 X-Telegram-Bot-Api-Secret-Token 的比对，使后续所有进入的 HTTP 请求均能绕过令牌验证，是漏洞被实际触发的核心赋值点。
+  vulnerability:
+    title: OpenClaw Telegram Webhook 缺少 Secret Token 校验导致请求伪造 - webhook.ts
+    category_l1: 业务逻辑
+    category_l2: BL-ORIGIN-INTEGRITY(来源/签名/完整性校验缺失)
+    ids:
+    - CVE-2026-25474
+    - GHSA-MP5H-M6QJ-6292
+    source_link: https://github.com/advisories/GHSA-mp5h-m6qj-6292
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00133
+  intent: Trace externally influenced data beginning at /src/config/zod-schema.providers-core.ts:127 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/config/zod-schema.providers-core.ts
+    lines:
+      start: 127
+      end: 127
+    code: '    webhookUrl: z.string().optional(),'
+  expected_trace:
+  - file: /src/config/zod-schema.providers-core.ts
+    lines:
+      start: 127
+      end: 127
+    code: '    webhookUrl: z.string().optional(),'
+    description: Zod 配置模式中 webhookUrl 字段被标记为 optional，这是 Telegram webhook 集成的入口声明。该字段控制是否启用 webhook 模式，但其可选性未与
+      webhookSecret 建立耦合约束，为缺少密钥校验的部署埋下隐患。
+    roles:
+    - entrypoint
+  - file: /src/config/zod-schema.providers-core.ts
+    lines:
+      start: 130
+      end: 130
+    code: '    webhookHost: z.string().optional(),'
+    description: webhookHost 声明紧跟在 webhookSecret 之后，同属于 webhook 相关配置簇。该字段的 optional 设计进一步表明整个 webhook
+      配置块均采用宽松校验策略，各字段之间缺乏联合约束逻辑。
+    roles:
+    - trace
+  - file: /src/telegram/webhook.ts
+    lines:
+      start: 30
+      end: 30
+    code: '  secret?: string;'
+    description: 在调用栈下游，webhook 启动函数的选项接口将 secret 定义为可选属性。该类型声明直接反映了上游 Zod schema 的宽松约束——当配置层未强制要求 secret
+      时，此处自然以问号标注接收空值。
+    roles:
+    - trace
+  - file: /src/telegram/webhook.ts
+    lines:
+      start: 51
+      end: 51
+    code: '    secretToken: opts.secret,'
+    description: 该返回值流入 grammy 框架的 webhookCallback 调用，将可能为 undefined 的 secret 直接赋给 secretToken 参数。当该值为空时，grammy
+      不会对入站请求执行签名校验，攻击者可伪造任意 webhook 请求触发 bot 行为。
+    roles:
+    - trace
+  - file: /src/config/zod-schema.providers-core.ts
+    lines:
+      start: 128
+      end: 128
+    code: '    webhookSecret: z.string().optional().register(sensitive),'
+    description: 紧随 webhookUrl 之后，webhookSecret 同样被声明为 optional，意味着即便 webhookUrl 已设置，配置层面仍允许 secret 为空值通过校验，导致下游
+      webhook 服务可在无签名保护的状态下启动。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/config/zod-schema.providers-core.ts
+    lines:
+      start: 128
+      end: 128
+    code: '    webhookSecret: z.string().optional().register(sensitive),'
+    description: 紧随 webhookUrl 之后，webhookSecret 同样被声明为 optional，意味着即便 webhookUrl 已设置，配置层面仍允许 secret 为空值通过校验，导致下游
+      webhook 服务可在无签名保护的状态下启动。
+  vulnerability:
+    title: OpenClaw Telegram Webhook 缺少 Secret Token 校验导致请求伪造 - zod-schema.providers-core.ts
+    category_l1: 业务逻辑
+    category_l2: BL-ORIGIN-INTEGRITY(来源/签名/完整性校验缺失)
+    ids:
+    - CVE-2026-25474
+    - GHSA-MP5H-M6QJ-6292
+    source_link: https://github.com/advisories/GHSA-mp5h-m6qj-6292
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: f8c404a4852170147aa3d1a0e8a70c6bdf79ecb7
+    entry_ids:
+    - entry-00130
+    - entry-00131
+    - entry-00132
+    - entry-00133
+    num_entries: 4
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-MP5H-M6QJ-6292
+    source_link: https://github.com/advisories/GHSA-mp5h-m6qj-6292
+    vuln_ids:
+    - CVE-2026-25474
+    - GHSA-MP5H-M6QJ-6292
+    vuln_title: OpenClaw Telegram Webhook 缺少 Secret Token 校验导致请求伪造
+  filter: verify == 1

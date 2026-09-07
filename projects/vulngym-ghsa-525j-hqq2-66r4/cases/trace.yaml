@@ -1,0 +1,179 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00498
+  intent: Trace externally influenced data beginning at /src/agents/sandbox/types.ts:38 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/sandbox/types.ts
+    lines:
+      start: 38
+      end: 38
+    code: 'cdpSourceRange?: string;  // 可选字段，默认 undefined — 无 source-range 限制时不注入环境变量'
+  expected_trace:
+  - file: /src/agents/sandbox/types.ts
+    lines:
+      start: 38
+      end: 38
+    code: 'cdpSourceRange?: string;  // 可选字段，默认 undefined — 无 source-range 限制时不注入环境变量'
+    description: 'cdpSourceRange 字段在 SandboxBrowserConfig 接口中被声明为可选字符串（?: string），未设置任何默认值。这是缺失约束的源头：用户配置中一旦省略该字段，值将以
+      undefined 形式流入后续调用链，整个链路中不存在 fail-closed 回路，最终使容器内 source-range 环境变量保持缺失状态。'
+    roles:
+    - entrypoint
+  - file: /src/agents/sandbox/config.ts
+    lines:
+      start: 148
+      end: 148
+    code: 'cdpSourceRange: agentBrowser?.cdpSourceRange ?? globalBrowser?.cdpSourceRange,  // 无默认值，用户未配置则
+      undefined'
+    description: 配置合并函数从 agentBrowser 和 globalBrowser 两层配置中读取 cdpSourceRange 字段，以空值合并运算符（??）向上一层回退，但两层均无默认值，因此用户未配置时结果为
+      undefined。该赋值是从类型声明层流向运行时配置对象的传递节点，undefined 值随后作为 browser 配置的一部分被传入浏览器启动流程。
+    roles:
+    - trace
+  - file: /src/agents/sandbox/browser.ts
+    lines:
+      start: 157
+      end: 157
+    code: const cdpSourceRange = normalizeOptionalString(params.cfg.browser.cdpSourceRange);  // undefined
+      → null/undefined
+    description: normalizeOptionalString 调用接收来自 params.cfg.browser 的 cdpSourceRange 属性，将可能为 undefined
+      或空字符串的输入统一归一化为 falsy 值并赋给局部变量 cdpSourceRange。该步骤处于从配置读取层流向容器参数构建层的中间段，归一化后的 falsy 结果直接控制下游条件注入逻辑的走向。
+    roles:
+    - trace
+  - file: /src/agents/sandbox/browser.ts
+    lines:
+      start: 270
+      end: 270
+    code: "if (cdpSourceRange) {\n  args.push(\"-e\", `${CDP_SOURCE_RANGE_ENV_KEY}=${cdpSourceRange}`);\n\
+      }  // cdpSourceRange 为 falsy 时跳过，容器内 OPENCLAW_BROWSER_CDP_SOURCE_RANGE 不注入 → 空字符串"
+    description: if(cdpSourceRange) 条件块在 cdpSourceRange 为 falsy 时跳过向 args 追加 -e 参数的操作，导致容器启动命令中不包含 OPENCLAW_BROWSER_CDP_SOURCE_RANGE
+      环境变量注入。该分支是从 Node.js 宿主进程流向容器内 shell 环境的关键截断点，随后容器内脚本将因该环境变量缺失而以空字符串初始化 CDP_SOURCE_RANGE。
+    roles:
+    - trace
+  - file: /scripts/sandbox-browser-entrypoint.sh
+    lines:
+      start: 12
+      end: 12
+    code: CDP_SOURCE_RANGE="${OPENCLAW_BROWSER_CDP_SOURCE_RANGE:-}"  // 默认空字符串
+    description: 容器启动脚本在初始化阶段将 CDP_SOURCE_RANGE 赋值为 OPENCLAW_BROWSER_CDP_SOURCE_RANGE 的展开值，若该环境变量未被注入则默认取空字符串。该赋值是从宿主进程环境变量层流入容器内
+      shell 变量层的接收节点，空字符串的结果随后传入下游的 -n 检测逻辑，决定是否向 SOCAT_LISTEN_ADDR 附加 range= 约束。
+    roles:
+    - trace
+  - file: /scripts/sandbox-browser-entrypoint.sh
+    lines:
+      start: 178
+      end: 178
+    code: "if [[ -n \"${CDP_SOURCE_RANGE}\" ]]; then\n  SOCAT_LISTEN_ADDR=\"${SOCAT_LISTEN_ADDR},range=${CDP_SOURCE_RANGE}\"\
+      \nfi  // CDP_SOURCE_RANGE 为空 → 跳过 range= 附加，socat 以无限制模式启动"
+    description: -n 检测块判断 CDP_SOURCE_RANGE 是否为非空字符串，仅当非空时才向 SOCAT_LISTEN_ADDR 追加 range= 参数以限制连接来源；CDP_SOURCE_RANGE
+      为空字符串时条件不成立，range= 子句被跳过。在调用栈下游，SOCAT_LISTEN_ADDR 保持仅含 bind=0.0.0.0 的形式，直接传入 socat 命令执行，使中继服务在无来源过滤的状态下启动。
+    roles:
+    - trace
+  - file: /scripts/sandbox-browser-entrypoint.sh
+    lines:
+      start: 182
+      end: 182
+    code: socat "${SOCAT_LISTEN_ADDR}" "TCP:127.0.0.1:${CHROME_CDP_PORT}" &
+    description: socat 命令以 SOCAT_LISTEN_ADDR（值为 TCP-LISTEN:${CDP_PORT},fork,reuseaddr,bind=0.0.0.0，不含
+      range= 子句）监听并将连接转发至 127.0.0.1:${CHROME_CDP_PORT}。该调用是整条缺失约束链路的终点：由于上游各层均未提供 source-range 限制，socat
+      绑定所有网络接口并接受任意 IP 的连接，任何处于同一 Docker 网络的容器均可建立到 Chromium CDP 端口的代理通道。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /scripts/sandbox-browser-entrypoint.sh
+    lines:
+      start: 182
+      end: 182
+    code: socat "${SOCAT_LISTEN_ADDR}" "TCP:127.0.0.1:${CHROME_CDP_PORT}" &
+    description: socat 命令以 SOCAT_LISTEN_ADDR（值为 TCP-LISTEN:${CDP_PORT},fork,reuseaddr,bind=0.0.0.0，不含
+      range= 子句）监听并将连接转发至 127.0.0.1:${CHROME_CDP_PORT}。该调用是整条缺失约束链路的终点：由于上游各层均未提供 source-range 限制，socat
+      绑定所有网络接口并接受任意 IP 的连接，任何处于同一 Docker 网络的容器均可建立到 Chromium CDP 端口的代理通道。
+  vulnerability:
+    title: openclaw 沙箱 CDP 中继器默认绑定 0.0.0.0 且无来源限制，导致同 Docker 网络容器可未授权访问 Chrome DevTools Protocol - sandbox-browser-entrypoint.sh
+    category_l1: 业务逻辑
+    category_l2: BL-INSECURE-DEFAULT(不安全默认配置)
+    ids:
+    - GHSA-525J-HQQ2-66R4
+    source_link: https://github.com/advisories/GHSA-525j-hqq2-66r4
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00499
+  intent: Trace externally influenced data beginning at /src/security/audit-extra.sync.ts:848 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/security/audit-extra.sync.ts
+    lines:
+      start: 848
+      end: 848
+    code: 'const browserExposurePaths: string[] = [];  // 安全审计入口：检查 CDP bridge 是否 unrestricted'
+  expected_trace:
+  - file: /src/security/audit-extra.sync.ts
+    lines:
+      start: 848
+      end: 848
+    code: 'const browserExposurePaths: string[] = [];  // 安全审计入口：检查 CDP bridge 是否 unrestricted'
+    roles:
+    - entrypoint
+  - file: /src/security/audit-extra.sync.ts
+    lines:
+      start: 850
+      end: 850
+    code: "if (\n  defaultBrowser.enabled &&\n  normalizeOptionalLowercaseString(defaultBrowser.network)\
+      \ === \"bridge\" &&\n  !defaultBrowser.cdpSourceRange?.trim()\n) {  // 仅检查默认 bridge 网络 + 未配置 cdpSourceRange\
+      \ 的情形"
+    roles:
+    - trace
+  - file: /src/security/audit-extra.sync.ts
+    lines:
+      start: 873
+      end: 873
+    code: "if (browserExposurePaths.length > 0) {\n  findings.push({ checkId: \"sandbox.browser_cdp_bridge_unrestricted\"\
+      , severity: \"warn\", ... })\n}  // 结果仅为 warn，不阻断流程；且 audit 为离线检查，不影响运行中容器"
+    roles:
+    - trace
+  - file: /src/security/audit-extra.sync.ts
+    lines:
+      start: 875
+      end: 875
+    code: 'checkId: "sandbox.browser_cdp_bridge_unrestricted",
+
+      severity: "warn",  // 此处应有却缺失的约束：安全审计仅以 warn 级别提示，未阻断容器启动；且仅针对 network=bridge 做检查，其他 network 模式的暴露漏检'
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/security/audit-extra.sync.ts
+    lines:
+      start: 875
+      end: 875
+    code: 'checkId: "sandbox.browser_cdp_bridge_unrestricted",
+
+      severity: "warn",  // 此处应有却缺失的约束：安全审计仅以 warn 级别提示，未阻断容器启动；且仅针对 network=bridge 做检查，其他 network 模式的暴露漏检'
+  vulnerability:
+    title: openclaw 沙箱 CDP 中继器默认绑定 0.0.0.0 且无来源限制，导致同 Docker 网络容器可未授权访问 Chrome DevTools Protocol - audit-extra.sync.ts
+    category_l1: 业务逻辑
+    category_l2: BL-INSECURE-DEFAULT(不安全默认配置)
+    ids:
+    - GHSA-525J-HQQ2-66R4
+    source_link: https://github.com/advisories/GHSA-525j-hqq2-66r4
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 67ae576b9e8713bbc4aec24f2b325ad8bc84e787
+    entry_ids:
+    - entry-00498
+    - entry-00499
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-525J-HQQ2-66R4
+    source_link: https://github.com/advisories/GHSA-525j-hqq2-66r4
+    vuln_ids:
+    - GHSA-525J-HQQ2-66R4
+    vuln_title: openclaw 沙箱 CDP 中继器默认绑定 0.0.0.0 且无来源限制，导致同 Docker 网络容器可未授权访问 Chrome DevTools Protocol
+  filter: verify == 1

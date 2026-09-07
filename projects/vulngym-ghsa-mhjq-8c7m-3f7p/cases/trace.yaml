@@ -1,0 +1,131 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00058
+  intent: Trace externally influenced data beginning at /internal/distributed/proxy/service.go:245 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /internal/distributed/proxy/service.go
+    lines:
+      start: 245
+      end: 245
+    code: "\t\t\tproxy.GrpcAuthInterceptor(proxy.AuthenticationInterceptor),"
+  expected_trace:
+  - file: /internal/distributed/proxy/service.go
+    lines:
+      start: 245
+      end: 245
+    code: "\t\t\tproxy.GrpcAuthInterceptor(proxy.AuthenticationInterceptor),"
+    description: proxy.GrpcAuthInterceptor(proxy.AuthenticationInterceptor) 在此以函数调用形式出现，将认证函数 AuthenticationInterceptor
+      封装后挂入 gRPC UnaryInterceptor 链。这是漏洞链的注册入口：所有入站 gRPC 请求经过此位置后，后续中间件执行序列将必然触达认证逻辑，使 validSourceID 分支成为可利用路径。
+    roles:
+    - entrypoint
+  - file: /internal/distributed/proxy/service.go
+    lines:
+      start: 240
+      end: 249
+    code: "\tif enableCustomInterceptor {\n\t\tunaryServerOption = grpc.UnaryInterceptor(grpc_middleware.ChainUnaryServer(\n\
+      \t\t\tproxy.DatabaseInterceptor(),\n\t\t\tUnaryRequestStatsInterceptor,\n\t\t\taccesslog.UnaryAccessLogInterceptor,\n\
+      \t\t\tproxy.GrpcAuthInterceptor(proxy.AuthenticationInterceptor),\n\t\t\tproxy.UnaryServerHookInterceptor(),\n\
+      \t\t\tproxy.UnaryServerInterceptor(proxy.PrivilegeInterceptor),\n\t\t\tlogutil.UnaryTraceLoggerInterceptor,\n\
+      \t\t\tproxy.RateLimitInterceptor(limiter),"
+    description: 此段从 gRPC 服务初始化（caller）流向中间件链组装（callee）：enableCustomInterceptor 为 true 时，ChainUnaryServer
+      按序构建包含数据库、日志、认证等拦截器的 UnaryInterceptor 链，proxy.GrpcAuthInterceptor(proxy.AuthenticationInterceptor)
+      位于第四位。这是漏洞链的起点，认证函数在此被纳入所有入站 gRPC 请求的必经路径。
+    roles:
+    - trace
+  - file: /internal/proxy/authentication_interceptor.go
+    lines:
+      start: 50
+      end: 59
+    code: "func GrpcAuthInterceptor(authFunc grpc_auth.AuthFunc) grpc.UnaryServerInterceptor {\n\treturn\
+      \ func(ctx context.Context, req interface{}, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler)\
+      \ (interface{}, error) {\n\t\tvar newCtx context.Context\n\t\tvar err error\n\t\tif overrideSrv,\
+      \ ok := info.Server.(grpc_auth.ServiceAuthFuncOverride); ok {\n\t\t\tnewCtx, err = overrideSrv.AuthFuncOverride(ctx,\
+      \ info.FullMethod)\n\t\t} else {\n\t\t\tnewCtx, err = authFunc(ctx)\n\t\t}\n\t\tif err != nil {"
+    description: GrpcAuthInterceptor 从 caller（trace[0] 的注册调用）接收 AuthenticationInterceptor 作为 authFunc，将其包装为
+      grpc.UnaryServerInterceptor 闭包返回。请求到达时，该闭包调用 authFunc(ctx) 进入 AuthenticationInterceptor 的具体逻辑（即
+      trace[4] 所示代码块），完成从拦截器注册到认证函数执行的流转。
+    roles:
+    - trace
+  - file: /internal/proxy/authentication_interceptor.go
+    lines:
+      start: 39
+      end: 48
+    code: "\t\treturn false\n\t}\n\t// token format: base64<sourceID>\n\ttoken := authorization[0]\n\t\
+      sourceID, err := crypto.Base64Decode(token)\n\tif err != nil {\n\t\treturn false\n\t}\n\treturn\
+      \ sourceID == util.MemberCredID\n}"
+    description: validSourceID 的末尾执行路径从 caller（trace[4] 中的条件判断）流入此处：取 authorization[0] 经 crypto.Base64Decode
+      解码为 sourceID，再与 util.MemberCredID 做字符串比较并返回结果。解码逻辑本身无误，但 MemberCredID 是硬编码的已知常量（见 trace[3]），任何能构造请求的客户端均可提前知晓并伪造匹配值。
+    roles:
+    - trace
+  - file: /pkg/util/constant.go
+    lines:
+      start: 49
+      end: 52
+    code: "\t// HeaderSourceID identify requests from Milvus members and client requests\n\tHeaderSourceID\
+      \ = \"sourceId\"\n\t// MemberCredID id for Milvus members (data/index/query node/coord component)\n\
+      \tMemberCredID        = \"@@milvus-member@@\""
+    description: HeaderSourceID（"sourceId"）与 MemberCredID（"@@milvus-member@@"）在此定义，分别被 trace[4] 的 AuthenticationInterceptor
+      用于定位 gRPC metadata 头名称、被 trace[2] 的 validSourceID 用于比对解码结果。两个值均公开可查，任何外部调用方均可构造满足条件的 sourceId 头，无需内部凭证。
+    roles:
+    - trace
+  - file: /internal/proxy/authentication_interceptor.go
+    lines:
+      start: 83
+      end: 92
+    code: "\tif Params.CommonCfg.AuthorizationEnabled.GetAsBool() {\n\t\tif !validSourceID(ctx, md[strings.ToLower(util.HeaderSourceID)])\
+      \ {\n\t\t\tauthStrArr := md[strings.ToLower(util.HeaderAuthorize)]\n\n\t\t\tif len(authStrArr) <\
+      \ 1 {\n\t\t\t\tlog.Warn(\"key not found in header\")\n\t\t\t\treturn nil, status.Error(codes.Unauthenticated,\
+      \ \"missing authorization in header\")\n\t\t\t}\n\n\t\t\t// token format: base64<username:password>"
+    description: AuthenticationInterceptor 从 caller（GrpcAuthInterceptor 闭包，即 trace[1]）接收 ctx 后，首先确认 AuthorizationEnabled
+      为 true，随即调用 validSourceID（trace[2]）检查 sourceId 头；若返回 true 则认证通过、跳过凭证验证块；若返回 false 则提取 HeaderAuthorize
+      执行实际凭证校验。这是 critical_operation 所在的直接承载函数体。
+    roles:
+    - trace
+  - file: /internal/proxy/authentication_interceptor.go
+    lines:
+      start: 84
+      end: 84
+    code: "\t\tif !validSourceID(ctx, md[strings.ToLower(util.HeaderSourceID)]) {"
+    description: validSourceID(ctx, md[strings.ToLower(util.HeaderSourceID)]) 的返回值在此直接控制认证分支走向：返回 true
+      则 if 块体不执行，用户名/密码及 API Key 的全部校验被跳过；返回 false 才进入凭证验证。这是认证绕过的核心控制点——sourceId 头的值未经网络来源约束即被当作可信内部成员标识。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /internal/proxy/authentication_interceptor.go
+    lines:
+      start: 84
+      end: 84
+    code: "\t\tif !validSourceID(ctx, md[strings.ToLower(util.HeaderSourceID)]) {"
+    description: validSourceID(ctx, md[strings.ToLower(util.HeaderSourceID)]) 的返回值在此直接控制认证分支走向：返回 true
+      则 if 块体不执行，用户名/密码及 API Key 的全部校验被跳过；返回 false 才进入凭证验证。这是认证绕过的核心控制点——sourceId 头的值未经网络来源约束即被当作可信内部成员标识。
+  vulnerability:
+    title: Milvus Proxy sourceID 头认证绕过 (CVE-2025-64513)
+    category_l1: 业务逻辑
+    category_l2: BL-AUTH-BYPASS(身份认证绕过)
+    ids:
+    - CVE-2025-64513
+    - GHSA-MHJQ-8C7M-3F7P
+    source_link: https://github.com/advisories/GHSA-mhjq-8c7m-3f7p
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 2fad5b34f7d3cf44cf0436ae7f1f31fabf17b6a0
+    entry_ids:
+    - entry-00058
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: milvus-io/milvus
+    repo_url: https://github.com/milvus-io/milvus
+    report_id: GHSA-MHJQ-8C7M-3F7P
+    source_link: https://github.com/advisories/GHSA-mhjq-8c7m-3f7p
+    vuln_ids:
+    - CVE-2025-64513
+    - GHSA-MHJQ-8C7M-3F7P
+    vuln_title: Milvus Proxy sourceID 头认证绕过 (CVE-2025-64513)
+  filter: verify == 1

@@ -8,6 +8,12 @@
     "schema_version": {"const": "playground.result/v1"},
     "run_id": {"type": "string", "minLength": 1},
     "contractor_run_id": {"type": "string", "minLength": 1},
+    "contractor_audit_id": {"type": "string", "minLength": 1},
+    "contractor_run_ids": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "uniqueItems": true
+    },
     "suite": {"type": "string", "minLength": 1},
     "subject": {"type": "string", "minLength": 1},
     "started_at": {"type": "string", "format": "date-time"},

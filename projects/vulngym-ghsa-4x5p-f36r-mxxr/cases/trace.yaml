@@ -1,0 +1,154 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00101
+  intent: Trace externally influenced data beginning at /mlflow/pyfunc/__init__.py:2049 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /mlflow/pyfunc/__init__.py
+    lines:
+      start: 2049
+      end: 2049
+    code: def spark_udf(
+  expected_trace:
+  - file: /mlflow/pyfunc/__init__.py
+    lines:
+      start: 2049
+      end: 2049
+    code: def spark_udf(
+    description: spark_udf() 是 MLflow 对外暴露的 Spark UDF 推理函数，负责将已注册模型包装为可在 Spark 集群中分布式执行的推理逻辑。在漏洞链路中，此函数是最外层的公开攻击入口：外部调用者通过
+      Spark 任务触发此函数后，将间接启动模型制品下载流程，进而引发存在权限缺陷的临时目录创建操作，是整条漏洞路径的外部触发节点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /mlflow/pyfunc/__init__.py
+    lines:
+      start: 2334
+      end: 2334
+    code: '    local_model_path = _download_artifact_from_uri('
+    description: 随后，spark_udf() 在执行体内通过此行调用 _download_artifact_from_uri()，完成从推理入口向制品下载逻辑的控制流传递。作为调用方，spark_udf()
+      将模型 URI 传入被调用方 _download_artifact_from_uri()；被调用方在拉取制品时需要本地临时存储，由此进一步向下游的目录创建函数传递执行权。
+    roles:
+    - trace
+  - file: /mlflow/pyfunc/__init__.py
+    lines:
+      start: 1482
+      end: 1482
+    code: 'def _create_model_downloading_tmp_dir(should_use_nfs):'
+    description: 在调用栈下游，_download_artifact_from_uri() 的执行路径最终触达 _create_model_downloading_tmp_dir()，由该函数承担为模型下载过程分配临时工作目录的职责。此处标志着从通用制品下载逻辑到具体目录管理逻辑的流转：函数依据
+      should_use_nfs 参数路由，随后进入 get_or_create_tmp_dir()，权限缺陷正是在后者的调用范围内引入。
+    roles:
+    - trace
+  - file: /mlflow/utils/file_utils.py
+    lines:
+      start: 758
+      end: 758
+    code: '        tmp_dir = tempfile.mkdtemp()'
+    description: 随后，在 get_or_create_tmp_dir() 内部，tempfile.mkdtemp() 被调用以创建临时目录，操作系统以安全的 0o700 权限初始化该目录，仅允许属主访问而其他用户无任何读写权限。然而此安全状态极为短暂，紧接下一行的
+      chmod 调用将立即将权限覆盖为全局可写，使 mkdtemp() 提供的权限保护完全失效。
+    roles:
+    - trace
+  - file: /mlflow/utils/file_utils.py
+    lines:
+      start: 761
+      end: 761
+    code: '        os.chmod(tmp_dir, 0o777)'
+    description: 调用链在此处终结：os.chmod(tmp_dir, 0o777) 在 get_or_create_tmp_dir() 内紧随 mkdtemp() 执行，将目录权限扩展为全局可写，完成链路末端的权限变更操作。此步骤执行完毕后竞态窗口随即开启，在
+      MLflow 向目录写入模型文件之前，本地用户已可向该目录写入任意文件，攻击者可借此植入恶意脚本。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /mlflow/utils/file_utils.py
+    lines:
+      start: 761
+      end: 761
+    code: '        os.chmod(tmp_dir, 0o777)'
+    description: os.chmod(tmp_dir, 0o777) 将临时目录权限从 mkdtemp() 建立时的 0o700 强制扩展为全局可写的 0o777，是本漏洞的核心危险操作。该行执行后目录立即对所有本地用户开放写权限，在
+      MLflow 随后向目录写入可执行文件之前形成可利用的竞态时间窗口，本地攻击者可趁此注入恶意脚本并在模型加载阶段触发任意代码执行。
+  vulnerability:
+    title: MLflow 临时目录世界可写权限致本地竞态条件代码执行 - file_utils.py
+    category_l1: 权限绕过
+    category_l2: 不安全的临时文件/目录权限
+    ids:
+    - CVE-2025-10279
+    - GHSA-4X5P-F36R-MXXR
+    source_link: https://github.com/advisories/GHSA-4x5p-f36r-mxxr
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00102
+  intent: Trace externally influenced data beginning at /mlflow/utils/file_utils.py:768 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /mlflow/utils/file_utils.py
+    lines:
+      start: 768
+      end: 768
+    code: 'def get_or_create_nfs_tmp_dir():'
+  expected_trace:
+  - file: /mlflow/utils/file_utils.py
+    lines:
+      start: 768
+      end: 768
+    code: 'def get_or_create_nfs_tmp_dir():'
+    description: 函数 get_or_create_nfs_tmp_dir 作为 NFS 临时目录的统一获取或创建入口，在非 Databricks 运行时路径下依次调用 tempfile.mkdtemp
+      和 os.chmod，是整个不安全权限链路的起始节点，外部调用者通过此处进入后续可能触发竞态的操作序列。
+    roles:
+    - entrypoint
+    - trace
+  - file: /mlflow/utils/file_utils.py
+    lines:
+      start: 791
+      end: 791
+    code: '        tmp_nfs_dir = tempfile.mkdtemp(dir=nfs_root_dir)'
+    description: 控制流由函数入口向下到达此行，在确认处于非 Databricks 路径后，调用 tempfile.mkdtemp 在 NFS 根目录下生成一个初始权限为 0o700 的随机命名临时目录并赋值给
+      tmp_nfs_dir，为紧随其后的权限修改操作准备目标对象。
+    roles:
+    - trace
+  - file: /mlflow/utils/file_utils.py
+    lines:
+      start: 794
+      end: 794
+    code: '        os.chmod(tmp_nfs_dir, 0o777)'
+    description: 控制流在完成目录创建后立即到达此处，对 tmp_nfs_dir 执行权限提升；与作为漏洞根因的定性视角不同，此步骤在时序链中紧接 mkdtemp 而来，两行代码之间不存在任何安全校验，竞态窗口即从本行执行完毕起向本地用户开放。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /mlflow/utils/file_utils.py
+    lines:
+      start: 794
+      end: 794
+    code: '        os.chmod(tmp_nfs_dir, 0o777)'
+    description: 此处将 tempfile.mkdtemp 所创建目录的权限从初始的 0o700 改写为 0o777，使系统上所有本地用户均可向该目录写入文件。此次权限扩展与后续可执行内容写入之间形成竞态窗口，本地攻击者可趁机植入恶意脚本，是该漏洞得以成立的关键操作节点。
+  vulnerability:
+    title: MLflow 临时目录世界可写权限致本地竞态条件代码执行 - file_utils.py
+    category_l1: 权限绕过
+    category_l2: 不安全的临时文件/目录权限
+    ids:
+    - CVE-2025-10279
+    - GHSA-4X5P-F36R-MXXR
+    source_link: https://github.com/advisories/GHSA-4x5p-f36r-mxxr
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: ba41980d604d7fd7964b038945989a5077d1a645
+    entry_ids:
+    - entry-00101
+    - entry-00102
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: mlflow
+    repo_url: https://github.com/mlflow/mlflow
+    report_id: GHSA-4X5P-F36R-MXXR
+    source_link: https://github.com/advisories/GHSA-4x5p-f36r-mxxr
+    vuln_ids:
+    - CVE-2025-10279
+    - GHSA-4X5P-F36R-MXXR
+    vuln_title: MLflow 临时目录世界可写权限致本地竞态条件代码执行
+  filter: verify == 1

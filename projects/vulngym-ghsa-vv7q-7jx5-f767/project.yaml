@@ -1,0 +1,38 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-vv7q-7jx5-f767
+name: VulnGym GHSA-VV7Q-7JX5-F767
+description: Human-verified VulnGym trace case for fastmcp at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/PrefectHQ/fastmcp
+  revision: c861862aededc7294cea5634d77e6926444ca101
+  sparse_paths:
+  - src/fastmcp/server/providers/openapi/components.py
+  - src/fastmcp/utilities/openapi/director.py
+metadata:
+  language: python
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-VV7Q-7JX5-F767
+  vulnerability_ids:
+  - CVE-2026-32871
+  - GHSA-VV7Q-7JX5-F767
+  upstream_project: fastmcp
+  repo_url: https://github.com/PrefectHQ/fastmcp
+  commit_sha: c861862aededc7294cea5634d77e6926444ca101
+  verified_entries: 3
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: c861862aededc7294cea5634d77e6926444ca101
+  source_path: data/entries.jsonl
+  report_id: GHSA-VV7Q-7JX5-F767
+  entry_ids:
+  - entry-00392
+  - entry-00394
+  - entry-00395
+  license: CC-BY-4.0

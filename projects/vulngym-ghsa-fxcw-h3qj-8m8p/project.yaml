@@ -1,0 +1,39 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-fxcw-h3qj-8m8p
+name: VulnGym GHSA-FXCW-H3QJ-8M8P
+description: Human-verified VulnGym trace case for n8n at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/n8n-io/n8n
+  revision: 6d2e489e54d1d463dcd40e8b9c46fcd36c09f5e1
+  sparse_paths:
+  - packages/cli/src/credentials/credentials.controller.ts
+  - packages/cli/src/credentials/credentials.service.ts
+  - packages/cli/src/public-api/v1/handlers/credentials/credentials.handler.ts
+  - packages/cli/src/public-api/v1/handlers/credentials/credentials.service.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-FXCW-H3QJ-8M8P
+  vulnerability_ids:
+  - CVE-2026-33722
+  - GHSA-FXCW-H3QJ-8M8P
+  upstream_project: n8n
+  repo_url: https://github.com/n8n-io/n8n
+  commit_sha: 6d2e489e54d1d463dcd40e8b9c46fcd36c09f5e1
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 6d2e489e54d1d463dcd40e8b9c46fcd36c09f5e1
+  source_path: data/entries.jsonl
+  report_id: GHSA-FXCW-H3QJ-8M8P
+  entry_ids:
+  - entry-00356
+  - entry-00357
+  license: CC-BY-4.0

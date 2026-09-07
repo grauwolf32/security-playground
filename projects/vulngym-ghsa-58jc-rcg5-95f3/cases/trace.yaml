@@ -1,0 +1,355 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00084
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/RespondToWebhook/RespondToWebhook.node.ts:485
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/RespondToWebhook/RespondToWebhook.node.ts
+    lines:
+      start: 485
+      end: 485
+    code: "\t\t\t\tif (hasHtmlContentType || !headers['content-type']) {"
+  expected_trace:
+  - file: /packages/nodes-base/nodes/RespondToWebhook/RespondToWebhook.node.ts
+    lines:
+      start: 485
+      end: 485
+    code: "\t\t\t\tif (hasHtmlContentType || !headers['content-type']) {"
+    description: RespondToWebhook 节点对外发 HTML 类型响应时，在此处检查响应头中 content-type 是否指向 HTML 或完全缺失。条件成立后，代码进入专用的
+      HTML 沙盒处理分支，将原始响应体交给 sandboxHtmlResponse 进行 iframe 封装。这是整条漏洞利用链的起点判断：攻击者控制的 HTML 内容一旦通过此门控，便会被包裹进一个带有过宽
+      sandbox 属性的 iframe 中，为后续沙盒逃逸埋下隐患。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/nodes-base/nodes/RespondToWebhook/RespondToWebhook.node.ts
+    lines:
+      start: 486
+      end: 486
+    code: "\t\t\t\t\tresponseBody = sandboxHtmlResponse(rawBody);"
+    description: 紧接前一步的条件判断，节点将原始响应体 rawBody 直接传入 sandboxHtmlResponse，并将返回值赋给 responseBody。此调用标志着控制流从
+      RespondToWebhook 节点（caller）跨模块流入 html-sandbox.ts 中的封装函数（callee）：攻击者控制的 HTML 内容在此进入 iframe 构建阶段，随后将被嵌入带有过宽
+      sandbox 属性集的 srcdoc iframe 中。
+    roles:
+    - trace
+  - file: /packages/core/src/html-sandbox.ts
+    lines:
+      start: 47
+      end: 47
+    code: "\tconst escapedHtml = text.replaceAll('&', '&amp;').replaceAll('\"', '&quot;');"
+    description: 随后在 sandboxHtmlResponse 内部，对输入文本进行局部字符转义：将 & 替换为 HTML 实体，将双引号替换为 &quot;，以防止内容破坏外层 srcdoc
+      属性的引号边界。此转义步骤仅保护属性语法完整性，不能阻止 iframe 内脚本执行；真正的防御缺口在于 sandbox 属性令牌集合的配置，而非此处的字符替换。转义后的内容将被嵌入 srcdoc，进入
+      iframe 元素构造的下一步。
+    roles:
+    - trace
+  - file: /packages/core/src/html-sandbox.ts
+    lines:
+      start: 50
+      end: 50
+    code: "\t\t\tstyle=\"position:fixed; top:0; left:0; width:100vw; height:100vh; border:none; overflow:auto;\""
+    description: 在调用栈内部 sandboxHtmlResponse 构造 iframe 元素时，此行写入全屏覆盖样式：iframe 被固定定位并撑满整个视口，视觉上与普通页面无从区分。样式本身不直接引入安全漏洞，但全屏布局紧邻
+      sandbox 属性定义，二者共同使攻击者能够构造用户无法察觉的欺骗性界面，诱导用户产生触发顶层窗口导航所需的手势交互，从而激活沙盒逃逸条件。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/RespondToWebhook/RespondToWebhook.node.ts
+    lines:
+      start: 576
+      end: 576
+    code: "\t\t\tresponse = {"
+    description: sandboxHtmlResponse 返回封装后的 iframe 字符串后，控制流回到 RespondToWebhook 节点，此处以对象字面量形式组装最终 response，将沙盒化的响应体、HTTP
+      状态码及响应头纳入其中。此步骤标志着从 html-sandbox.ts（callee）返回节点主逻辑（caller），漏洞载荷完成构建并进入传递阶段：组装好的 response 将在下一步被移交给运行时的发送机制。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/RespondToWebhook/RespondToWebhook.node.ts
+    lines:
+      start: 583
+      end: 583
+    code: "\t\t\t\tthis.sendResponse(response);"
+    description: response 对象组装完毕后，节点调用 this.sendResponse 将其向上传递给 n8n 运行时的 webhook 基础设施。此调用是从节点执行层（caller）跨层流向请求处理器层（callee）的边界：携带过宽
+      sandbox 属性的 iframe 响应内容至此离开节点作用域，进入 webhook-request-handler.ts 的控制流，后续处理器将最终决定该响应如何写入 HTTP 流并发往客户端。
+    roles:
+    - trace
+  - file: /packages/cli/src/webhooks/webhook-request-handler.ts
+    lines:
+      start: 69
+      end: 69
+    code: "\t\t\tif (isWebhookResponse(response)) {"
+    description: 请求处理器收到响应对象后，首先检查其是否满足 isWebhookResponse 的结构谓词。此条件判断将处理器主逻辑（caller）的控制流导向专用 webhook 响应发送路径（callee），与上游节点层的
+      sendResponse 调用形成衔接。分支成立时，程序随即执行对 sendWebhookResponse 的异步调用，携带 iframe 载荷的响应对象继续沿调用链向下游流动。
+    roles:
+    - trace
+  - file: /packages/cli/src/webhooks/webhook-request-handler.ts
+    lines:
+      start: 70
+      end: 70
+    code: "\t\t\t\tawait this.sendWebhookResponse(res, response);"
+    description: 随后处理器以 await 异步调用 sendWebhookResponse，将 Express res 对象与结构化 webhook 响应一并传入。此调用是从请求处理主逻辑（caller）流向专职发送方法（callee）的入口；沙盒化的响应体在此进入最后一段
+      HTTP 写入前的处理逻辑，包含内容类型检测和可能的二次沙盒化决策，是漏洞载荷从传递阶段进入最终发送阶段的关键跨步。
+    roles:
+    - trace
+  - file: /packages/cli/src/webhooks/webhook-request-handler.ts
+    lines:
+      start: 112
+      end: 112
+    code: "\t\tif (isWebhookStaticResponse(webhookResponse)) {"
+    description: 在调用栈下游 sendWebhookResponse 内部，isWebhookStaticResponse 谓词检查当前 webhookResponse 是否为静态响应类型。分支成立后，控制流进入处理静态响应体的代码段，其中包括内容类型检测、沙盒化决策及最终的
+      res.send 调用。此步骤将执行路径从通用分发逻辑收窄至漏洞核心代码段，为后续 needsSandbox 计算和 sandboxHtmlResponse 调用提供执行前提。
+    roles:
+    - trace
+  - file: /packages/cli/src/webhooks/webhook-request-handler.ts
+    lines:
+      start: 148
+      end: 148
+    code: "\t\t\tconst needsSandbox = !contentType || isHtmlRenderedContentType(contentType);"
+    description: 在调用栈最底层的静态响应处理段，代码检测 contentType 是否为空或指向需要渲染的 HTML 类型，并将布尔结果写入 needsSandbox。此判断与 RespondToWebhook
+      节点侧的 HTML 类型检测相互呼应，构成漏洞链路上的第二个沙盒决策点；当 needsSandbox 为真时，下一行将再次调用 sandboxHtmlResponse，生成携带过宽 sandbox
+      属性的 iframe 并作为 bodyToSend 发往客户端。
+    roles:
+    - trace
+  - file: /packages/cli/src/webhooks/webhook-request-handler.ts
+    lines:
+      start: 149
+      end: 149
+    code: "\t\t\tconst bodyToSend = needsSandbox ? sandboxHtmlResponse(body) : body;"
+    description: 基于上一步 needsSandbox 的计算结果，三元表达式决定最终的 bodyToSend：若需要沙盒则调用 sandboxHtmlResponse(body) 生成
+      iframe 包裹，否则直接传递原始 body。此处是 sendWebhookResponse（caller）再次进入 sandboxHtmlResponse（callee）的入口；该函数在此生成的
+      iframe 所携带的 sandbox 属性权限集过宽，是漏洞在发送阶段完成最终构造的关键节点，随后一行立即将其写入响应流。
+    roles:
+    - trace
+  - file: /packages/cli/src/webhooks/webhook-request-handler.ts
+    lines:
+      start: 150
+      end: 150
+    code: "\t\t\tres.send(bodyToSend);"
+    description: 最终，res.send 将 bodyToSend 写入 HTTP 响应流并发往客户端，完成整条调用链的末端输出，与 critical_operation 锚点位置重合。携带过宽
+      sandbox 权限的 iframe 内容在此刻离开服务端控制范围；浏览器渲染该 iframe 后，沙盒内脚本借助用户手势触发顶层窗口导航，实现对顶层上下文的脚本注入。服务端在此步骤未设置任何
+      CSP 头，无二次防线拦截。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/cli/src/webhooks/webhook-request-handler.ts
+    lines:
+      start: 150
+      end: 150
+    code: "\t\t\tres.send(bodyToSend);"
+    description: 此处是整条利用链的终端输出：经沙盒包裹后的 HTML 响应体以 bodyToSend 的形式通过 res.send 写入 HTTP 响应流，发往发起请求的浏览器客户端。由于上游
+      sandboxHtmlResponse 生成的 iframe 携带了允许用户手势触发顶层窗口导航的 sandbox 令牌，浏览器渲染此响应后即为沙盒内脚本提供了逃逸条件。服务端在此步骤不附加任何
+      CSP 头，漏洞在此完成最终暴露。
+  vulnerability:
+    title: n8n Stored XSS in 'Respond to Webhook' Node via iframe Sandbox Bypass - webhook-request-handler.ts
+    category_l1: XSS
+    category_l2: Stored XSS
+    ids:
+    - CVE-2025-61914
+    - GHSA-58JC-RCG5-95F3
+    source_link: https://github.com/advisories/GHSA-58jc-rcg5-95f3
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00085
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/RespondToWebhook/RespondToWebhook.node.ts:411
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/RespondToWebhook/RespondToWebhook.node.ts
+    lines:
+      start: 411
+      end: 411
+    code: "\t\t\t\tconst responseBodyParameter = this.getNodeParameter('responseBody', 0) as string;"
+  expected_trace:
+  - file: /packages/nodes-base/nodes/RespondToWebhook/RespondToWebhook.node.ts
+    lines:
+      start: 411
+      end: 411
+    code: "\t\t\t\tconst responseBodyParameter = this.getNodeParameter('responseBody', 0) as string;"
+    description: responseBodyParameter 由 getNodeParameter('responseBody', 0) 赋值，从节点参数注册表中取出用户定义的响应体字符串。此处是攻击者可控的
+      HTML 内容进入运行时的最初位置，未经净化的字符串从此开始沿调用栈向下游传递，奠定了漏洞链路全程的输入基础。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/nodes-base/nodes/RespondToWebhook/RespondToWebhook.node.ts
+    lines:
+      start: 405
+      end: 405
+    code: "\t\t\tconst hasHtmlContentType ="
+    description: hasHtmlContentType 在 responseBodyParameter 完成赋值后随即被计算，代表从参数读取阶段向内容类型判断阶段的过渡，是 caller（参数读取逻辑）流向
+      callee（内容类型分支逻辑）的关键中间量。该布尔值为 true 时将激活下游的沙箱封装条件，在漏洞链路中充当决定 HTML 处理路径是否被触发的分流开关。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/RespondToWebhook/RespondToWebhook.node.ts
+    lines:
+      start: 568
+      end: 568
+    code: "\t\t\t\thasHtmlContentType &&"
+    description: hasHtmlContentType 作为条件表达式的组成部分，标志着控制流从内容类型检测阶段（caller）流向沙箱包装阶段（callee）的转折。当该值为 true
+      时，执行路径进入 HTML 专用分支，随后 sandboxHtmlResponse 被调用以封装响应体，在漏洞链路中是触发缺陷沙箱包装的条件门控。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/RespondToWebhook/RespondToWebhook.node.ts
+    lines:
+      start: 573
+      end: 573
+    code: "\t\t\t\tresponseBody = sandboxHtmlResponse(JSON.stringify(responseBody as string));"
+    description: responseBody 在此处被 sandboxHtmlResponse 的返回值覆写，标志着从原始字符串阶段（caller 侧的 responseBody）流向 iframe
+      封装阶段（callee 侧的 sandboxHtmlResponse）的关键转变。JSON.stringify 将响应体序列化后传入包装函数，所生成的 iframe 携带存在权限缺陷的 sandbox
+      属性，随后向下游的 webhook 请求处理层传递，在漏洞链路中完成节点侧的沙箱包装动作。
+    roles:
+    - trace
+  - file: /packages/cli/src/webhooks/webhook-request-handler.ts
+    lines:
+      start: 152
+      end: 152
+    code: "\t\t\tconst needsSandbox = contentType && isHtmlRenderedContentType(contentType);"
+    description: needsSandbox 在 webhook-request-handler 层被赋值，标志着调用链从 RespondToWebhook 节点层（caller）跨越至 webhook
+      请求处理层（callee）。isHtmlRenderedContentType(contentType) 对内容类型做二次判断，其结果决定是否再次调用 sandboxHtmlResponse；在漏洞链路中，此步骤是到达最终响应发送前的最后一道内容类型分流判断。
+    roles:
+    - trace
+  - file: /packages/cli/src/webhooks/webhook-request-handler.ts
+    lines:
+      start: 154
+      end: 154
+    code: "\t\t\t\tres.send(sandboxHtmlResponse(body));"
+    description: res.send(sandboxHtmlResponse(body)) 是调用链的末端段，从 webhook 请求处理层（caller 侧的处理逻辑）向客户端浏览器（callee
+      侧的 HTTP 响应接收方）输出最终响应。在调用栈下游，sandboxHtmlResponse 对 body 再次封装为 srcdoc iframe 并经 res.send 写入响应流，使携带恶意脚本的
+      HTML 抵达受害者浏览器，是漏洞链路中脚本逃逸的最终实现点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/cli/src/webhooks/webhook-request-handler.ts
+    lines:
+      start: 154
+      end: 154
+    code: "\t\t\t\tres.send(sandboxHtmlResponse(body));"
+    description: res.send(sandboxHtmlResponse(body)) 将 iframe 封装后的响应体写入 HTTP 输出流并发送至客户端。sandboxHtmlResponse
+      在此处构造带有 sandbox 属性的 srcdoc iframe，但属性集中包含允许用户手势触发顶层导航的令牌，导致 iframe 内脚本可将浏览器顶层窗口重定向至恶意 URI，是漏洞链路的最终执行点。
+  vulnerability:
+    title: n8n Stored XSS in 'Respond to Webhook' Node via iframe Sandbox Bypass - webhook-request-handler.ts
+    category_l1: XSS
+    category_l2: Stored XSS
+    ids:
+    - CVE-2025-61914
+    - GHSA-58JC-RCG5-95F3
+    source_link: https://github.com/advisories/GHSA-58jc-rcg5-95f3
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00086
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/RespondToWebhook/RespondToWebhook.node.ts:491
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/RespondToWebhook/RespondToWebhook.node.ts
+    lines:
+      start: 491
+      end: 491
+    code: if (shouldStream) {
+  expected_trace:
+  - file: /packages/nodes-base/nodes/RespondToWebhook/RespondToWebhook.node.ts
+    lines:
+      start: 491
+      end: 491
+    code: if (shouldStream) {
+    description: shouldStream 条件在 RespondToWebhook 节点文本响应分支被求值，为真时执行流切入流式输出路径，rawBody 中的用户可控 HTML 内容随即通过
+      sendChunk 传向下游 CLI 层。此处是污点数据跨越模块边界进入流式管道的入口条件，也是下游 iframe 缺陷沙箱封装被激活的前提开关。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/nodes-base/nodes/RespondToWebhook/RespondToWebhook.node.ts
+    lines:
+      start: 493
+      end: 493
+    code: this.sendChunk('item', 0, rawBody);
+    description: 随后 sendChunk 以 'item' 类型把 rawBody 作为流数据块从节点层发出，完成 RespondToWebhook 节点上下文到 CLI 响应基础设施的跨层投递。在调用栈下游，webhook
+      请求处理器将接收到该流并依据 Content-Type 决定是否进入 createHtmlSandboxTransformStream 变换分支，这是污点内容穿越模块边界的第一次显式跳转。
+    roles:
+    - trace
+  - file: /packages/cli/src/webhooks/webhook-request-handler.ts
+    lines:
+      start: 130
+      end: 130
+    code: const needsSandbox = contentType && isHtmlRenderedContentType(contentType);
+    description: 在调用栈下游的 webhook 请求处理器中，isHtmlRenderedContentType 检测响应流的 Content-Type 并把布尔结果存入 needsSandbox。该值在下一行决定是否调用
+      createHtmlSandboxTransformStream 进行沙箱封装；为真时触发的变换器携带过度宽松的 sandbox 权限属性集，使此判断成为漏洞路径的条件激活点。
+    roles:
+    - trace
+  - file: /packages/cli/src/webhooks/webhook-request-handler.ts
+    lines:
+      start: 132
+      end: 132
+    code: 'const streamToSend = needsSandbox ? stream.pipe(createHtmlSandboxTransformStream()) : stream;'
+    description: streamToSend 根据 needsSandbox 在两条路径间分叉：HTML 类型时将原始流接入 createHtmlSandboxTransformStream，生成包含
+      iframe srcdoc 封装的变换流；否则直接引用未包装的原始流。HTML 分支触发的变换器在 suffix 缓冲区硬编码了含 allow-top-navigation-by-user-activation
+      的宽泛 sandbox 属性，此赋值是缺陷沙箱被引入输出链路的结构性分叉点。
+    roles:
+    - trace
+  - file: /packages/core/src/html-sandbox.ts
+    lines:
+      start: 110
+      end: 110
+    code: const prefix = Buffer.from('<iframe srcdoc="', 'utf8');
+    description: 在 createHtmlSandboxTransformStream 内部，prefix 缓冲区被构造为 iframe 标签起始与 srcdoc 属性开头的字节序列。随后变换器在
+      prefix 之后拼接经属性编码的用户 HTML，再附上 suffix 闭合标签及权限属性；prefix 确立了 DOM 包裹结构的起始位置，是 html-sandbox.ts 字节构造层面的首个节点。
+    roles:
+    - trace
+  - file: /packages/core/src/html-sandbox.ts
+    lines:
+      start: 111
+      end: 111
+    code: const suffix = Buffer.from(
+    description: 紧接 prefix 之后，suffix 从此行起声明 iframe 的闭合及 sandbox 属性集，其中硬编码了 allow-top-navigation-by-user-activation
+      与 allow-popups-to-escape-sandbox 等宽泛令牌并闭合 iframe 标签。前者允许沙箱内脚本在用户手势时导航顶层浏览上下文，后者允许弹窗继承非沙箱环境；此 Buffer
+      定义是沙箱防护失效的权限配置根因。
+    roles:
+    - trace
+  - file: /packages/cli/src/webhooks/webhook-request-handler.ts
+    lines:
+      start: 133
+      end: 133
+    code: 'streamToSend.pipe(res, { end: false });'
+    description: trace 链路的末端节点：streamToSend.pipe 把从 shouldStream 分支出发、经 sendChunk 跨层传递、再经 createHtmlSandboxTransformStream
+      变换的字节流最终写入 HTTP 响应 res。污点穿越节点层与 CLI 层的多模块路径在此形成完整闭环，含缺陷沙箱配置的 iframe HTML 到达浏览器，等待用户手势触发逃逸条件。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/cli/src/webhooks/webhook-request-handler.ts
+    lines:
+      start: 133
+      end: 133
+    code: 'streamToSend.pipe(res, { end: false });'
+    description: streamToSend.pipe 在此将经过沙箱变换的字节流写入 HTTP 响应对象 res，完成污点数据从节点层到客户端浏览器的最终交付。上游因 HTML Content-Type
+      触发 createHtmlSandboxTransformStream 后，此处送出的响应体包含带过度宽松 sandbox 权限的 iframe 封装；浏览器接收后，沙箱内脚本可在用户手势时逃逸并在顶层窗口执行，漏洞危害在此节点完成最终兑现。
+  vulnerability:
+    title: n8n Stored XSS in 'Respond to Webhook' Node via iframe Sandbox Bypass - webhook-request-handler.ts
+    category_l1: XSS
+    category_l2: Stored XSS
+    ids:
+    - CVE-2025-61914
+    - GHSA-58JC-RCG5-95F3
+    source_link: https://github.com/advisories/GHSA-58jc-rcg5-95f3
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 60670e1e40d304a4c46687a20ecaaf239e729632
+    entry_ids:
+    - entry-00084
+    - entry-00085
+    - entry-00086
+    num_entries: 3
+    origin: GitHub Advisory Database (reviewed)
+    project: n8n
+    repo_url: https://github.com/n8n-io/n8n
+    report_id: GHSA-58JC-RCG5-95F3
+    source_link: https://github.com/advisories/GHSA-58jc-rcg5-95f3
+    vuln_ids:
+    - CVE-2025-61914
+    - GHSA-58JC-RCG5-95F3
+    vuln_title: n8n Stored XSS in 'Respond to Webhook' Node via iframe Sandbox Bypass
+  filter: verify == 1

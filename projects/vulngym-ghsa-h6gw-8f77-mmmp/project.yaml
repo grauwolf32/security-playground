@@ -1,0 +1,36 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-h6gw-8f77-mmmp
+name: VulnGym GHSA-H6GW-8F77-MMMP
+description: Human-verified VulnGym trace case for WeKnora at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/Tencent/WeKnora
+  revision: a5d1233b969f66219cf183ec43349089169f1f88
+  sparse_paths:
+  - internal/agent/tools/web_fetch.go
+  - internal/utils/security.go
+metadata:
+  language: go
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-H6GW-8F77-MMMP
+  vulnerability_ids:
+  - CVE-2026-30858
+  - GHSA-H6GW-8F77-MMMP
+  upstream_project: WeKnora
+  repo_url: https://github.com/Tencent/WeKnora
+  commit_sha: a5d1233b969f66219cf183ec43349089169f1f88
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: a5d1233b969f66219cf183ec43349089169f1f88
+  source_path: data/entries.jsonl
+  report_id: GHSA-H6GW-8F77-MMMP
+  entry_ids:
+  - entry-00276
+  license: CC-BY-4.0

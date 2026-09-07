@@ -1,0 +1,183 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00296
+  intent: Trace externally influenced data beginning at /src/node-host/invoke-system-run.ts:185 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 185
+      end: 185
+    code: async function parseSystemRunPhase(
+  expected_trace:
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 185
+      end: 185
+    code: async function parseSystemRunPhase(
+    description: parseSystemRunPhase 是 system.run 调用处理的第一阶段解析函数，负责从请求选项中提取命令并将 opts.params.systemRunPlan
+      经 normalizeSystemRunApprovalPlan 反序列化为 approvalPlan 对象。若审批规划阶段未为当前命令绑定文件快照，此处生成的 approvalPlan 将携带值为
+      undefined 的 mutableFileOperand 字段贯穿后续所有执行阶段，为最终的 TOCTOU 重校验逻辑被跳过埋下根本条件。
+    roles:
+    - entrypoint
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 209
+      end: 209
+    code: '  const approvalPlan ='
+    description: approvalPlan 赋值语句在 parseSystemRunPhase 内部将 opts.params.systemRunPlan 经 normalizeSystemRunApprovalPlan
+      反序列化为审批计划对象，若参数为 undefined 则置 null。由 entry_point 传递下来的调用链在此确定审批计划中 mutableFileOperand 字段是否存在：若审批规划阶段未为该命令绑定文件快照，此处得到的计划对象中该字段将为
+      undefined，直接影响后续执行阶段 if 条件的短路求值。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 715
+      end: 715
+    code: 'export function buildSystemRunApprovalPlan(params: {'
+    description: buildSystemRunApprovalPlan 是对外导出的审批计划构建函数，在用户请求 system.run 命令审批时被调用，负责解析命令参数、执行路径加固，随后调用
+      resolveMutableFileOperandSnapshotSync 决定是否为当前命令绑定文件快照。该函数是漏洞链路在审批阶段的起始节点：其输出的 plan 中 mutableFileOperand
+      字段是否有效，决定了执行阶段能否触发 TOCTOU 重校验，对 tsx/jiti 命令而言此处输出的计划将不含文件绑定信息。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 746
+      end: 746
+    code: '  const mutableFileOperand = resolveMutableFileOperandSnapshotSync({'
+    description: 'resolveMutableFileOperandSnapshotSync 调用位于 buildSystemRunApprovalPlan 内部，传入经路径加固后的 argv、cwd
+      和 shellCommand，同步解析命令的可变文件操作数快照。随后其返回值的 snapshot 字段将写入 plan 的 mutableFileOperand 属性；对于 tsx/jiti
+      命令，此调用因解释器识别失败而返回 snapshot: null，是文件快照绑定缺失的直接来源，下游赋值将把该 null 转为 undefined 写入审批计划。'
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 412
+      end: 412
+    code: 'function resolveMutableFileOperandIndex(argv: string[], cwd: string | undefined): number |
+      null {'
+    description: resolveMutableFileOperandIndex 接收 argv 与 cwd，通过标准化 executable 名称后依次检查 POSIX shell 包装器、MUTABLE_ARGV1_INTERPRETER_PATTERNS
+      正则集合、bun 和 deno 的专用分支，最终回退到 isInterpreterLikeSafeBin 检查，以确定 argv 中可变文件操作数的索引位置。对于 tsx 或 jiti 等运行时，所有已知分支均不匹配，函数无法定位文件操作数，是整条快照绑定失败路径的核心判断逻辑。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 422
+      end: 422
+    code: '  if (MUTABLE_ARGV1_INTERPRETER_PATTERNS.some((pattern) => pattern.test(executable))) {'
+    description: MUTABLE_ARGV1_INTERPRETER_PATTERNS.some 检查 executable 是否匹配已知解释器正则模式集合，若匹配则将 argv[1] 视为脚本文件操作数并返回其索引。在调用栈下游，tsx
+      和 jiti 不在该正则集合涵盖的解释器范围内，此条件判断为假并跳过，argv[1] 中指向脚本文件的参数未被识别为可变操作数，随后控制流继续向 bun/deno 专用分支流转。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 428
+      end: 428
+    code: '  if (executable === "bun") {'
+    description: executable 与 "bun" 的等值判断（以及其后对 "deno" 的对应判断）为这两个运行时提供了专用的脚本参数解析逻辑。随后，tsx 和 jiti 既不满足
+      bun 条件也不满足 deno 条件，两个专用分支均被跳过，控制流进入 isInterpreterLikeSafeBin 检查；此环节表明系统仅对少数显式枚举的运行时实现了专用覆盖，tsx/jiti
+      等同类解释器型运行器在此无任何匹配路径。
+    roles:
+    - trace
+  - file: /src/infra/exec-safe-bin-runtime-policy.ts
+    lines:
+      start: 22
+      end: 22
+    code: const INTERPRETER_LIKE_SAFE_BINS = new Set([
+    description: INTERPRETER_LIKE_SAFE_BINS 集合定义了系统认可的类解释器安全二进制白名单，包含 node、perl、php、python、ruby、bun、deno
+      等运行时，但不含 tsx、jiti、ts-node 等 TypeScript 加载器。该集合通过 isInterpreterLikeSafeBin 函数对 resolveMutableFileOperandIndex
+      中的最终分支判断产生决定性影响：凡不在此集合中的 executable 均在 isInterpreterLikeSafeBin 检查处触发提前返回 null，是文件快照绑定覆盖不完整的静态根因所在。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 446
+      end: 446
+    code: '  if (!isInterpreterLikeSafeBin(executable)) {'
+    description: '!isInterpreterLikeSafeBin(executable) 条件对 tsx 和 jiti 成立，使 resolveMutableFileOperandIndex
+      在此处直接返回 null，终止所有文件操作数索引的查找。在调用栈下游，该 null 被 resolveMutableFileOperandSnapshotSync 的 argvIndex 变量接收，进入
+      argvIndex === null 的处理分支；由于 requiresStableInterpreterApprovalBindingWithShellCommand 对同样不在集合中的 tsx/jiti
+      也返回 false，最终以 snapshot: null 的成功结果退出，使审批计划得以在无文件绑定的情况下生成。'
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 479
+      end: 479
+    code: '  const argvIndex = resolveMutableFileOperandIndex(params.argv, params.cwd);'
+    description: 'argvIndex 赋值语句在 resolveMutableFileOperandSnapshotSync 内部调用 resolveMutableFileOperandIndex，对
+      tsx/jiti 命令取得 null 结果，随即进入 argvIndex === null 分支。随后 requiresStableInterpreterApprovalBindingWithShellCommand
+      检查因 tsx/jiti 同样不在 INTERPRETER_LIKE_SAFE_BINS 中而返回 false，两道检查均不阻断流程，函数以 { ok: true, snapshot: null
+      } 返回；这一结果直接导致上层 buildSystemRunApprovalPlan 将 mutableFileOperand 设为 undefined 写入审批计划。'
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 763
+      end: 763
+    code: '      mutableFileOperand: mutableFileOperand.snapshot ?? undefined,'
+    description: 'mutableFileOperand.snapshot ?? undefined 表达式将 resolveMutableFileOperandSnapshotSync
+      返回的 snapshot: null 显式转换为 undefined，作为 SystemRunApprovalPlan 对象的 mutableFileOperand 字段写出。由前一步传入的
+      null 快照在此被替换为 undefined，意味着生成的审批计划不携带任何文件内容绑定信息；计划序列化并在执行阶段被反序列化后，approvalPlan.mutableFileOperand
+      的 falsy 值将使 TOCTOU 重校验条件永远不满足。'
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 529
+      end: 529
+    code: '  const parsed = await parseSystemRunPhase(opts);'
+    description: handleSystemRunInvoke 对 parseSystemRunPhase 的异步调用启动整个命令执行流程，返回值 parsed 携带反序列化后的 approvalPlan。随后
+      handleSystemRunInvoke 顺序调用 evaluateSystemRunPolicyPhase 和 executeSystemRunPhase；由于 parsed 中的 approvalPlan.mutableFileOperand
+      为 undefined，执行阶段的 TOCTOU 重校验条件短路，为在审批通过后、脚本实际执行前替换磁盘文件创造了可利用的时间窗口，与 entry_point 的初始解析形成完整的首尾呼应。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 388
+      end: 388
+    code: '  if ('
+    description: 此处 if 条件通过可选链 phase.approvalPlan?.mutableFileOperand 判断审批计划是否携带有效文件快照，仅当该字段非空时才进入 revalidateApprovedMutableFileOperand
+      调用，执行脚本内容的执行前完整性校验。对于 tsx/jiti 等 TypeScript 运行时命令，approvalPlan.mutableFileOperand 在审批规划阶段已被设置为 undefined，导致整个条件表达式短路为
+      false，重校验分支永不触发；审批通过后被替换的脚本文件因此绕过内容验证，直接进入后续执行流程，是漏洞链路的最终触发点。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 388
+      end: 388
+    code: '  if ('
+    description: 此处 if 条件通过可选链 phase.approvalPlan?.mutableFileOperand 判断审批计划是否携带有效文件快照，仅当该字段非空时才进入 revalidateApprovedMutableFileOperand
+      调用，执行脚本内容的执行前完整性校验。对于 tsx/jiti 等 TypeScript 运行时命令，approvalPlan.mutableFileOperand 在审批规划阶段已被设置为 undefined，导致整个条件表达式短路为
+      false，重校验分支永不触发；审批通过后被替换的脚本文件因此绕过内容验证，直接进入后续执行流程，是漏洞链路的最终触发点。
+  vulnerability:
+    title: OpenClaw system.run 审批机制绕过：tsx/jiti 等 TypeScript 运行时的 TOCTOU 漏洞（CVE-2026-32978）
+    category_l1: 业务逻辑
+    category_l2: BL-RACE-LOGIC(业务层竞争条件)
+    ids:
+    - CVE-2026-32978
+    - GHSA-QC36-X95H-7J53
+    source_link: https://github.com/advisories/GHSA-qc36-x95h-7j53
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: a5ceb62d4401d311a4070b80dd9d61395d26c122
+    entry_ids:
+    - entry-00296
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-QC36-X95H-7J53
+    source_link: https://github.com/advisories/GHSA-qc36-x95h-7j53
+    vuln_ids:
+    - CVE-2026-32978
+    - GHSA-QC36-X95H-7J53
+    vuln_title: OpenClaw system.run 审批机制绕过：tsx/jiti 等 TypeScript 运行时的 TOCTOU 漏洞（CVE-2026-32978）
+  filter: verify == 1

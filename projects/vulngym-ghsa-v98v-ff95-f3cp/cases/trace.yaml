@@ -1,0 +1,209 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00082
+  intent: Trace externally influenced data beginning at /packages/workflow/src/expression.ts:6 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /packages/workflow/src/expression.ts
+    lines:
+      start: 6
+      end: 6
+    code: import { evaluateExpression, setErrorHandler } from './expression-evaluator-proxy';
+  expected_trace:
+  - file: /packages/workflow/src/expression.ts
+    lines:
+      start: 6
+      end: 6
+    code: import { evaluateExpression, setErrorHandler } from './expression-evaluator-proxy';
+    description: expression.ts 顶部通过模块导入将 evaluateExpression 与 setErrorHandler 引入 Expression 类的命名空间，使该类的全部表达式求值逻辑均委托给
+      expression-evaluator-proxy 模块。在漏洞链路中，此导入建立了用户可控表达式从上层业务代码流入 Tournament 求值引擎的模块边界，是整条调用链的起始跨模块依赖点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/workflow/src/expression.ts
+    lines:
+      start: 205
+      end: 205
+    code: "\t\t}"
+    description: 此闭合括号位于 Expression 类内部某一条件分支结构的末尾，是控制流完成局部判断后向调用栈下游延续的切换点。随后执行路径在 Expression 类内部继续向前推进，从辅助性的类型处理逻辑过渡到负责驱动表达式求值的核心方法；在漏洞链路中，此节点充当从上游辅助逻辑向
+      resolveSimpleParameterValue 调用路径收敛的中间过渡。
+    roles:
+    - trace
+  - file: /packages/workflow/src/expression.ts
+    lines:
+      start: 235
+      end: 235
+    code: "\tresolveSimpleParameterValue("
+    description: resolveSimpleParameterValue 是 Expression 类在运行时解析工作流节点参数的核心入口，负责识别以 = 开头的表达式字符串并触发求值流程。在调用栈下游，该方法将用户提供的原始表达式传入
+      evaluateExpression，是漏洞链路中攻击者注入的恶意表达式从工作流参数层首次进入代理求值层的关键跃迁点。
+    roles:
+    - trace
+  - file: /packages/workflow/src/expression-evaluator-proxy.ts
+    lines:
+      start: 19
+      end: 19
+    code: 'export const evaluateExpression: Evaluator = (expr, data) => {'
+    description: evaluateExpression 是 expression-evaluator-proxy 模块暴露给调用方的代理求值函数，接收来自 resolveSimpleParameterValue
+      传入的表达式字符串与运行时数据。随后该函数不附加任何安全校验，将调用直接转发给内部 evaluator 句柄；在漏洞链路中，这一函数是 caller 到 Tournament 引擎的透传层，其执行结果完全受引擎初始化时的钩子配置左右。
+    roles:
+    - trace
+  - file: /packages/workflow/src/expression-evaluator-proxy.ts
+    lines:
+      start: 13
+      end: 13
+    code: 'const evaluator: Evaluator = tournamentEvaluator.execute.bind(tournamentEvaluator);'
+    description: 'const evaluator 在模块加载阶段通过 bind 将 tournamentEvaluator.execute 固定绑定到 Tournament 实例，生成供后续所有求值请求复用的执行句柄。在调用栈下游，evaluateExpression
+      的每次运行时调用均经由此句柄进入引擎；由于被绑定的 Tournament 实例携带 before: [] 配置，通过此句柄发起的全部求值均继承了缺失前置 AST 转换的漏洞状态。'
+    roles:
+    - trace
+  - file: /packages/workflow/src/expression-evaluator-proxy.ts
+    lines:
+      start: 9
+      end: 9
+    code: const tournamentEvaluator = new Tournament(errorHandler, undefined, undefined, {
+    description: new Tournament(errorHandler, undefined, undefined, {...}) 在模块加载期间静态构造求值引擎实例，并将第四个参数中的钩子配置对象一次性写入实例状态。这是漏洞链路的静态初始化节点：before
+      字段的值在此时被固定，并随后通过 bind 封装为执行句柄，对该模块生命周期内的全部表达式求值持续生效。
+    roles:
+    - trace
+  - file: /packages/workflow/src/expression-evaluator-proxy.ts
+    lines:
+      start: 10
+      end: 10
+    code: "\tbefore: [],"
+    description: 'before: [] 作为 Tournament 构造函数第四个参数配置对象中的前置钩子数组，是调用链末端的漏洞根节点。在调用栈下游，Tournament 引擎对每条表达式求值前都会遍历此数组以执行
+      AST 预处理；数组为空导致 function(){} 中 this 的上下文重绑定步骤从未发生，this 在运行时保持指向 Node.js 全局对象，为通过 this 访问系统级接口打开了路径。'
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/workflow/src/expression-evaluator-proxy.ts
+    lines:
+      start: 10
+      end: 10
+    code: "\tbefore: [],"
+    description: 'before: [] 将 Tournament 实例的前置 AST 钩子数组置为空，使表达式送入引擎前不经历任何转换处理。若此数组包含 FunctionThisSanitizer
+      等钩子，function(){} 的 this 上下文将被重绑定到受控对象；钩子数组为空导致 this 绑定替换步骤完全缺失，是沙盒逃逸漏洞的直接根因，也是整条链路中配置性缺陷的核心所在。'
+  vulnerability:
+    title: n8n Expression Injection leading to Remote Code Execution via Unbound function() this Context
+      - expression-evaluator-proxy.ts
+    category_l1: 代码注入
+    category_l2: 表达式注入（Expression Injection）
+    ids:
+    - CVE-2025-68613
+    - GHSA-V98V-FF95-F3CP
+    source_link: https://github.com/advisories/GHSA-v98v-ff95-f3cp
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00083
+  intent: Trace externally influenced data beginning at /packages/workflow/src/expression.ts:56 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /packages/workflow/src/expression.ts
+    lines:
+      start: 56
+      end: 56
+    code: "\tstatic initializeGlobalContext(data: IDataObject) {"
+  expected_trace:
+  - file: /packages/workflow/src/expression.ts
+    lines:
+      start: 56
+      end: 56
+    code: "\tstatic initializeGlobalContext(data: IDataObject) {"
+    description: initializeGlobalContext 是 Expression 类的静态方法，接收外部传入的 data 对象并将其设置为工作流表达式的全局求值上下文。该方法是整条漏洞利用链的起始节点：Tournament
+      引擎随后将基于此上下文对用户注入的表达式求值，而 before 钩子数组为空意味着 function(){} 的 this 绑定在到达此方法时已无法由前置步骤重定向，为后续沙盒逃逸埋下结构性隐患。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/workflow/src/expression-evaluator-proxy.ts
+    lines:
+      start: 11
+      end: 11
+    code: "\tafter: [PrototypeSanitizer, DollarSignValidator],"
+    description: expression-evaluator-proxy.ts 中，Tournament 实例的 after 数组配置了 PrototypeSanitizer 和 DollarSignValidator，而
+      before 数组为空，FunctionThisSanitizer 从未被注册。随后在表达式求值阶段，function(){} 表达式的 this 上下文因缺少前置转换步骤而未被重绑定到受控对象，保留了对
+      Node.js 全局作用域的完整引用，构成沙盒逃逸的结构性根因。
+    roles:
+    - trace
+  - file: /packages/workflow/src/expression-sandboxing.ts
+    lines:
+      start: 121
+      end: 121
+    code: 'export const PrototypeSanitizer: ASTAfterHook = (ast, dataNode) => {'
+    description: PrototypeSanitizer 作为 ASTAfterHook 被声明，在 AST 构建完成后接收 ast 与 dataNode 并遍历属性访问节点。在调用栈下游，该钩子针对每个
+      MemberExpression 节点调用 isSafeObjectProperty 进行属性名校验；然而由于 before 阶段缺少 FunctionThisSanitizer，function(){}
+      的 this 绑定已在此之前确定，after 阶段的 AST 节点检查仅能作为补充防线而非根本阻断。
+    roles:
+    - trace
+  - file: /packages/workflow/src/expression-sandboxing.ts
+    lines:
+      start: 134
+      end: 134
+    code: "\t\t\t\tif (!isSafeObjectProperty(node.property.name)) {"
+    description: PrototypeSanitizer 内部对每个 MemberExpression 节点执行 isSafeObjectProperty(node.property.name)
+      校验，若返回 false 则抛出异常阻断访问。这一调用是从 expression-sandboxing.ts 流向 utils.ts 的关键接口点：属性名 mainModule、binding、_load
+      因未被列入 unsafeObjectProperties 集合，此处校验返回 true 并放行，危险属性访问得以通过整条防御链继续执行。
+    roles:
+    - trace
+  - file: /packages/workflow/src/utils.ts
+    lines:
+      start: 339
+      end: 339
+    code: ' * setting untrusted properties can alter the object''s prototype chain and introduce vulnerabilities.'
+    description: utils.ts 中的 JSDoc 注释明确警示：允许设置不受信任的属性可能改变对象原型链并引入漏洞。这条注释表明设计层面已意识到原型链污染风险，并在代码中配套设置了 unsafeObjectProperties
+      阻断名单。然而该名单的实际覆盖范围与注释所揭示的防御意图存在差距，mainModule、binding、_load 等可构成 RCE 路径的属性名未被纳入，注释的安全承诺在运行时无法完全兑现。
+    roles:
+    - trace
+  - file: /packages/workflow/src/utils.ts
+    lines:
+      start: 332
+      end: 332
+    code: "\treturn value !== null && typeof value === 'object' && value.hasOwnProperty(key);"
+    description: 从 isSafeObjectProperty 调用链下游到达 hasKey 函数返回点：value.hasOwnProperty(key) 以原生属性查询验证 key 是否直接存在于目标对象。上层
+      PrototypeSanitizer 依赖此处结果决定是否拦截属性访问；由于 mainModule 等属性名不在 unsafeObjectProperties 名单内，isSafeObjectProperty
+      对这些名称返回 true，hasKey 正常返回而非阻断，令 this.process.mainModule.require 的完整访问路径在沙盒内得以执行。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/workflow/src/utils.ts
+    lines:
+      start: 332
+      end: 332
+    code: "\treturn value !== null && typeof value === 'object' && value.hasOwnProperty(key);"
+    description: hasKey 函数的返回语句通过 value.hasOwnProperty(key) 对属性名执行存在性校验并将结果返回给调用方。isSafeObjectProperty
+      将此返回值与 unsafeObjectProperties 阻断名单共同用于判定属性访问是否安全；由于 mainModule、binding、_load 等属性名缺席该名单，hasKey 对这些名称正常返回而非引发拒绝，使得
+      PrototypeSanitizer 的阻断逻辑被悄然绕过，成为漏洞链路上的终端失守节点。
+  vulnerability:
+    title: n8n Expression Injection leading to Remote Code Execution via Unbound function() this Context
+      - utils.ts
+    category_l1: 代码注入
+    category_l2: 表达式注入（Expression Injection）
+    ids:
+    - CVE-2025-68613
+    - GHSA-V98V-FF95-F3CP
+    source_link: https://github.com/advisories/GHSA-v98v-ff95-f3cp
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 008cd8d08369ad188625fb5efaa6fa3707c1548e
+    entry_ids:
+    - entry-00082
+    - entry-00083
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: n8n
+    repo_url: https://github.com/n8n-io/n8n
+    report_id: GHSA-V98V-FF95-F3CP
+    source_link: https://github.com/advisories/GHSA-v98v-ff95-f3cp
+    vuln_ids:
+    - CVE-2025-68613
+    - GHSA-V98V-FF95-F3CP
+    vuln_title: n8n Expression Injection leading to Remote Code Execution via Unbound function() this
+      Context
+  filter: verify == 1

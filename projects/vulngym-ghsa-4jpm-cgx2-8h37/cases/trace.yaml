@@ -1,0 +1,133 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00429
+  intent: Trace externally influenced data beginning at /packages/server/src/utils/constants.ts:10 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /packages/server/src/utils/constants.ts
+    lines:
+      start: 10
+      end: 10
+    code: '    ''/api/v1/public-chatbotConfig'','
+  expected_trace:
+  - file: /packages/server/src/utils/constants.ts
+    lines:
+      start: 10
+      end: 10
+    code: '    ''/api/v1/public-chatbotConfig'','
+    description: 路径字符串 '/api/v1/public-chatbotConfig' 以独立条目的形式被写入 WHITELIST_URLS 数组，声明该前缀下的所有请求路径均无需认证校验。这一行代码是整条漏洞链路的静态根因：正是这条白名单条目使得认证中间件对到达该端点的请求直接放行，为后续无授权的敏感配置数据读取埋下了权限缺失的隐患。
+    roles:
+    - entrypoint
+  - file: /packages/server/src/utils/constants.ts
+    lines:
+      start: 6
+      end: 10
+    code: "export const WHITELIST_URLS = [\n    '/api/v1/verify/apikey/',\n    '/api/v1/chatflows/apikey/',\n\
+      \    '/api/v1/public-chatflows',\n    '/api/v1/public-chatbotConfig',"
+    description: WHITELIST_URLS 数组在此完整定义，将 '/api/v1/public-chatbotConfig' 与其他公开路径并列为认证豁免条目。从调用链上游看，这是豁免规则的数据来源，供下游认证中间件在处理每个入站请求时进行前缀匹配。这是漏洞链路的起点，决定了哪些请求路径可以绕过身份校验直达业务逻辑层。
+    roles:
+    - trace
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 221
+      end: 223
+    code: "                    const isWhitelisted = whitelistURLs.some((url) => req.path.startsWith(url))\n\
+      \                    if (isWhitelisted) {\n                        next()"
+    description: 随后，认证中间件从 whitelistURLs（即 WHITELIST_URLS 的运行时副本）出发，以 some() 检查当前 req.path 是否以任一条目为前缀。当请求路径命中
+      public-chatbotConfig 条目时，isWhitelisted 值为 true，中间件随即执行 next()，从 caller（中间件层）直接将请求传递给 callee（路由处理层），跳过了身份校验。这是静态配置在运行时产生认证豁免效果的关键节点。
+    roles:
+    - trace
+  - file: /packages/server/src/routes/public-chatbots/index.ts
+    lines:
+      start: 8
+      end: 8
+    code: router.get(['/', '/:id'], chatflowsController.getSinglePublicChatbotConfig)
+    description: 在调用栈下游，路由层将通过中间件放行后的 GET 请求映射到 chatflowsController.getSinglePublicChatbotConfig 处理函数，/:id
+      路径参数同时被捕获。这是从 Express 路由层（caller）流向控制器层（callee）的链路接入点——请求携带着外部提供的 chatflow id 参数，进入控制器前已无需任何身份凭证的约束。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/chatflows/index.ts
+    lines:
+      start: 246
+      end: 246
+    code: '        const apiResponse = await chatflowsService.getSinglePublicChatbotConfig(req.params.id)'
+    description: 随后控制器函数从 req.params.id 提取路径参数，通过 await chatflowsService.getSinglePublicChatbotConfig(req.params.id)
+      将调用转发至服务层。这是从 HTTP 控制器层（caller）流向业务服务层（callee）的跨越节点——外部传入的 chatflow UUID 未经任何归属或访问权限校验，直接作为参数下传，成为服务层数据库查询的唯一输入条件。
+    roles:
+    - trace
+  - file: /packages/server/src/services/chatflows/index.ts
+    lines:
+      start: 363
+      end: 371
+    code: "const getSinglePublicChatbotConfig = async (chatflowId: string): Promise<any> => {\n    try\
+      \ {\n        const appServer = getRunningExpressApp()\n        const dbResponse = await appServer.AppDataSource.getRepository(ChatFlow).findOneBy({\n\
+      \            id: chatflowId\n        })\n        if (!dbResponse) {\n            throw new InternalFlowiseError(StatusCodes.NOT_FOUND,\
+      \ `Chatflow ${chatflowId} not found`)\n        }"
+    description: '在调用栈下游，getSinglePublicChatbotConfig 接收 chatflowId，通过 AppDataSource.getRepository(ChatFlow).findOneBy({
+      id: chatflowId }) 向数据库发起查询，将完整的 ChatFlow 记录载入 dbResponse。这是从服务层入口（caller）流向数据访问层（callee）的节点——任意有效
+      UUID 均可触发此次查询并取回包含 flowData 的完整记录，无需验证调用方权限。'
+    roles:
+    - trace
+  - file: /packages/server/src/services/chatflows/index.ts
+    lines:
+      start: 382
+      end: 391
+    code: "                if (ttsConfig) {\n                    Object.keys(ttsConfig).forEach((provider)\
+      \ => {\n                        if (provider !== 'none' && ttsConfig?.[provider]?.status) {\n  \
+      \                          isTTSEnabled = true\n                        }\n                    })\n\
+      \                }\n                delete parsedConfig.allowedOrigins\n                delete parsedConfig.allowedOriginsError\n\
+      \                return { ...parsedConfig, uploads: uploadsConfig, flowData: dbResponse.flowData,\
+      \ isTTSEnabled }"
+    description: 在调用栈末端，函数对 ttsConfig 各 provider 状态迭代后，又通过 delete 语句移除 allowedOrigins 等字段，随后立即将 dbResponse.flowData
+      原始值并入返回对象，从服务层（caller）输出给控制器层（callee）。选择性删除若干字段与全量保留 flowData 的矛盾处理，揭示了凭证数据脱敏逻辑的系统性缺失，是漏洞链路中敏感数据实际外泄的执行段。
+    roles:
+    - trace
+  - file: /packages/server/src/services/chatflows/index.ts
+    lines:
+      start: 391
+      end: 391
+    code: '                return { ...parsedConfig, uploads: uploadsConfig, flowData: dbResponse.flowData,
+      isTTSEnabled }'
+    description: getSinglePublicChatbotConfig 在服务层末尾将 dbResponse.flowData 原始字段直接合并进返回对象，与 parsedConfig
+      展开值、uploadsConfig 和 isTTSEnabled 一同返回给控制层。这里没有对 flowData 所携带的节点凭证数据执行任何过滤或脱敏，是漏洞链路的实际数据泄露点——完整的
+      chatflow 节点配置（含明文密码字段）由此流出服务层。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /packages/server/src/services/chatflows/index.ts
+    lines:
+      start: 391
+      end: 391
+    code: '                return { ...parsedConfig, uploads: uploadsConfig, flowData: dbResponse.flowData,
+      isTTSEnabled }'
+    description: getSinglePublicChatbotConfig 在服务层末尾将 dbResponse.flowData 原始字段直接合并进返回对象，与 parsedConfig
+      展开值、uploadsConfig 和 isTTSEnabled 一同返回给控制层。这里没有对 flowData 所携带的节点凭证数据执行任何过滤或脱敏，是漏洞链路的实际数据泄露点——完整的
+      chatflow 节点配置（含明文密码字段）由此流出服务层。
+  vulnerability:
+    title: Flowise getSinglePublicChatbotConfig 未授权暴露完整 flowData 凭证 (GHSA-4jpm-cgx2-8h37)
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - GHSA-4JPM-CGX2-8H37
+    source_link: https://github.com/advisories/GHSA-4jpm-cgx2-8h37
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: f0c1294173a55f26e0b972c39c0c16917f5ca9e7
+    entry_ids:
+    - entry-00429
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: flowise
+    repo_url: https://github.com/FlowiseAI/Flowise
+    report_id: GHSA-4JPM-CGX2-8H37
+    source_link: https://github.com/advisories/GHSA-4jpm-cgx2-8h37
+    vuln_ids:
+    - GHSA-4JPM-CGX2-8H37
+    vuln_title: Flowise getSinglePublicChatbotConfig 未授权暴露完整 flowData 凭证 (GHSA-4jpm-cgx2-8h37)
+  filter: verify == 1

@@ -1,0 +1,40 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-r65x-2hqr-j5hf
+name: VulnGym GHSA-R65X-2HQR-J5HF
+description: Human-verified VulnGym trace case for openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: cf311978ea6117256659f29c902a7a441f63def3
+  sparse_paths:
+  - src/gateway/client.ts
+  - src/gateway/device-auth.ts
+  - src/gateway/node-command-policy.ts
+  - src/gateway/server/ws-connection/auth-context.ts
+  - src/gateway/server/ws-connection/message-handler.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-R65X-2HQR-J5HF
+  vulnerability_ids:
+  - CVE-2026-32014
+  - GHSA-R65X-2HQR-J5HF
+  upstream_project: openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: cf311978ea6117256659f29c902a7a441f63def3
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: cf311978ea6117256659f29c902a7a441f63def3
+  source_path: data/entries.jsonl
+  report_id: GHSA-R65X-2HQR-J5HF
+  entry_ids:
+  - entry-00213
+  - entry-00214
+  license: CC-BY-4.0

@@ -1,0 +1,37 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-x82f-27x3-q89c
+name: VulnGym GHSA-X82F-27X3-Q89C
+description: Human-verified VulnGym trace case for openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: bc507080577c620243617e8fadd294bec3efa252
+  sparse_paths:
+  - src/agents/apply-patch.ts
+  - src/gateway/server-methods/agents.ts
+  - src/infra/fs-safe.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-X82F-27X3-Q89C
+  vulnerability_ids:
+  - GHSA-X82F-27X3-Q89C
+  upstream_project: openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: bc507080577c620243617e8fadd294bec3efa252
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: bc507080577c620243617e8fadd294bec3efa252
+  source_path: data/entries.jsonl
+  report_id: GHSA-X82F-27X3-Q89C
+  entry_ids:
+  - entry-00192
+  - entry-00193
+  license: CC-BY-4.0

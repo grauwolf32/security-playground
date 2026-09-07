@@ -1,0 +1,287 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00135
+  intent: Trace externally influenced data beginning at /extensions/voice-call/src/webhook-security.ts:74
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /extensions/voice-call/src/webhook-security.ts
+    lines:
+      start: 74
+      end: 74
+    code: '  const { headers } = ctx;'
+  expected_trace:
+  - file: /extensions/voice-call/src/webhook-security.ts
+    lines:
+      start: 74
+      end: 74
+    code: '  const { headers } = ctx;'
+    description: reconstructWebhookUrl 函数解构 ctx.headers，将请求携带的全部头部集合引入局部作用域，是整条污染链的起点。X-Forwarded-Proto
+      及 X-Forwarded-Host 等客户端可任意伪造的字段此时尚未经过任何来源校验，便已进入函数内部；后续协议与主机的读取逻辑均依赖这个不受信任的 headers 对象。
+    roles:
+    - entrypoint
+    - trace
+  - file: /extensions/voice-call/src/webhook-security.ts
+    lines:
+      start: 76
+      end: 76
+    code: '  const proto = getHeader(headers, "x-forwarded-proto") || "https";'
+    description: 随后，getHeader 从 trace[0] 引入的 headers 中读取 x-forwarded-proto 字段并赋给 proto 变量，若该头缺失则回退至默认协议字符串。整个读取过程没有对字段值做格式验证，也不检查请求来源
+      IP 是否属于可信代理，攻击者注入的任意协议字符串将无阻碍地流入 proto，为后续 URL 拼接提供被污染的协议分量。
+    roles:
+    - trace
+  - file: /extensions/voice-call/src/webhook-security.ts
+    lines:
+      start: 78
+      end: 83
+    code: "  const forwardedHost =\n    getHeader(headers, \"x-forwarded-host\") ||\n    getHeader(headers,\
+      \ \"x-original-host\") ||\n    getHeader(headers, \"ngrok-forwarded-host\") ||\n    getHeader(headers,\
+      \ \"host\") ||\n    \"\";"
+    description: 在调用栈同层，forwardedHost 通过对 getHeader 的四次级联调用，依次尝试 x-forwarded-host、x-original-host、ngrok-forwarded-host、host
+      四个头部并取首个非空值。这种多头部回退策略把攻击面从单一字段扩展为四条等效注入通道，且每个字段均未经白名单验证，攻击者可选择其中任意一个头部注入恶意主机名，污染路径由此变宽。
+    roles:
+    - trace
+  - file: /extensions/voice-call/src/webhook-security.ts
+    lines:
+      start: 95
+      end: 95
+    code: '  const host = forwardedHost.split(":")[0] || forwardedHost;'
+    description: 在 forwardedHost 确定之后，host 变量通过对其按冒号拆分并取首段来去除可能附带的端口号，再以 forwardedHost 本身作为回退值。此步仅做格式规整，不含任何安全约束：若
+      forwardedHost 已由攻击者通过伪造头部注入，host 同样是攻击者可控值，并以更简洁的形态继续向下游传递，进入最终 URL 组装阶段。
+    roles:
+    - trace
+  - file: /extensions/voice-call/src/webhook-security.ts
+    lines:
+      start: 97
+      end: 97
+    code: '  return `${proto}://${host}${path}`;'
+    description: reconstructWebhookUrl 的返回语句将 proto、host、path 三者直接拼接为完整 URL 字符串并返回，是污染链从输入篡改到输出产出的关键一跃。proto
+      与 host 均源自攻击者可控的 HTTP 头部，此刻被完整编码进一个语义完整的 URL，后续调用方将把这个被污染的字符串用作 HMAC 签名验证的基准地址。
+    roles:
+    - trace
+  - file: /extensions/voice-call/src/webhook-security.ts
+    lines:
+      start: 100
+      end: 102
+    code: "function buildTwilioVerificationUrl(ctx: WebhookContext, publicUrl?: string): string {\n  if\
+      \ (!publicUrl) {\n    return reconstructWebhookUrl(ctx);"
+    description: buildTwilioVerificationUrl 函数在入参 publicUrl 为空时，直接以 ctx 调用 reconstructWebhookUrl 并将结果透传给上层，充当两段污染路径之间的桥接点。当管理员未配置
+      publicUrl 时，攻击者伪造转发头所产生的恶意 URL 将原封不动地成为 Twilio 签名验证的基准地址，reconstructWebhookUrl 的输出污染由此无损传递至下游校验逻辑。
+    roles:
+    - trace
+  - file: /extensions/voice-call/src/webhook-security.ts
+    lines:
+      start: 185
+      end: 185
+    code: '  const verificationUrl = buildTwilioVerificationUrl(ctx, options?.publicUrl);'
+    description: 随后，在 Twilio webhook 处理函数中，verificationUrl 被赋值为 buildTwilioVerificationUrl 的返回结果，成为携带攻击者可控内容的命名变量。该变量是污染数据从重建函数流向
+      HMAC 验证调用的命名交汇点；若 options.publicUrl 未配置，verificationUrl 的值等同于 reconstructWebhookUrl 输出的被污染 URL，并将直接传入签名校验函数。
+    roles:
+    - trace
+  - file: /extensions/voice-call/src/webhook-security.ts
+    lines:
+      start: 191
+      end: 191
+    code: '  const isValid = validateTwilioSignature(authToken, signature, verificationUrl, params);'
+    description: 在调用栈下游，validateTwilioSignature 以 verificationUrl 为基准 URL 执行 Twilio HMAC-SHA1 签名校验，将结果存入
+      isValid。由于 verificationUrl 携带攻击者伪造的协议与主机，攻击者可提前以该 URL 计算出合法签名使此处校验通过，isValid 被置为 true，Twilio 认证逻辑由此被完全绕过，后续
+      webhook 事件处理流程将被非法触发。
+    roles:
+    - trace
+  - file: /extensions/voice-call/src/webhook-security.ts
+    lines:
+      start: 425
+      end: 425
+    code: '    const ok = validatePlivoV3Signature({'
+    description: 在 Plivo 处理分支中，validatePlivoV3Signature 被调用并以 ok 接收 v3 HMAC-SHA256 校验结果，与 trace[7] 的 Twilio
+      路径对称地构成漏洞的另一个最终触发点。若传入的验证 URL 已由攻击者通过伪造转发头操控，ok 将被置为 true，Plivo 签名认证形同虚设，伪造的 Plivo webhook 事件得以通过认证并进入下游处理逻辑。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /extensions/voice-call/src/webhook-security.ts
+    lines:
+      start: 425
+      end: 425
+    code: '    const ok = validatePlivoV3Signature({'
+    description: validatePlivoV3Signature 在此执行 Plivo v3 HMAC-SHA256 签名校验，是整条漏洞利用链在 Plivo 路径上的最终触发点。若传入的验证
+      URL 已被攻击者通过伪造转发头操控，攻击者可提前以该 URL 计算出匹配签名，使此处校验通过，从而令伪造的 Plivo webhook 事件绕过认证并进入下游呼叫处理逻辑。
+  vulnerability:
+    title: '@openclaw/voice-call Webhook 认证绕过（转发头未验证）(CVE-2026-28465) - webhook-security.ts'
+    category_l1: 业务逻辑
+    category_l2: BL-ORIGIN-INTEGRITY(来源/签名/完整性校验缺失)
+    ids:
+    - CVE-2026-28465
+    - GHSA-3M3Q-X3GJ-F79X
+    source_link: https://github.com/advisories/GHSA-3m3q-x3gj-f79x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00136
+  intent: Trace externally influenced data beginning at /extensions/voice-call/src/webhook-security.ts:73
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /extensions/voice-call/src/webhook-security.ts
+    lines:
+      start: 73
+      end: 73
+    code: 'export function reconstructWebhookUrl(ctx: WebhookContext): string {'
+  expected_trace:
+  - file: /extensions/voice-call/src/webhook-security.ts
+    lines:
+      start: 73
+      end: 73
+    code: 'export function reconstructWebhookUrl(ctx: WebhookContext): string {'
+    description: reconstructWebhookUrl 函数以 WebhookContext 为参数，依次从请求头 x-forwarded-proto、x-forwarded-host、x-original-host、ngrok-forwarded-host、host
+      中提取协议与主机名并拼接为完整 URL 返回，全程不对这些头字段的来源 IP 或可信代理做任何白名单校验。这是漏洞链路的污点源头：任何能向 webhook 端口发送请求的实体均可伪造上述头字段，令函数输出攻击者控制的
+      URL，后续 HMAC 签名校验将以此为基准被操控。
+    roles:
+    - entrypoint
+    - trace
+  - file: /extensions/voice-call/src/webhook-security.ts
+    lines:
+      start: 398
+      end: 398
+    code: '  const reconstructed = reconstructWebhookUrl(ctx);'
+    description: reconstructWebhookUrl(ctx) 在 Plivo 签名验证函数内部被调用，调用结果赋给局部变量 reconstructed，污点 URL 从被调函数流回当前调用帧。随后这个含有攻击者可控协议与主机名的字符串成为
+      verificationUrl 的初始化来源，在调用栈下游承接入口函数的输出并向赋值步骤传递。
+    roles:
+    - trace
+  - file: /extensions/voice-call/src/webhook-security.ts
+    lines:
+      start: 399
+      end: 399
+    code: '  let verificationUrl = reconstructed;'
+    description: verificationUrl 以 reconstructed 直接初始化，此处不存在针对主机名或协议的过滤逻辑，污点值完成命名转移并进入后续判断分支。在调用栈下游，只有当
+      options.publicUrl 配置存在时该值才会被可信 URL 替换；若该配置缺失，由伪造转发头拼接的 URL 将原样传递至签名校验的 url 参数，漏洞完整触发。
+    roles:
+    - trace
+  - file: /extensions/voice-call/src/providers/plivo.ts
+    lines:
+      start: 463
+      end: 463
+    code: '      const u = new URL(reconstructWebhookUrl(ctx));'
+    description: baseWebhookUrlFromCtx 静态方法中独立调用 reconstructWebhookUrl(ctx)，将可控返回值直接传入 new URL() 构造函数，再取
+      origin 与 pathname 拼合后输出。该路径完全绕过了主验证函数中 options.publicUrl 的覆盖保护，在调用栈下游与主流程并行形成第二条污点传播路径，进一步扩大了漏洞的触发面。
+    roles:
+    - trace
+  - file: /extensions/voice-call/src/webhook-security.ts
+    lines:
+      start: 430
+      end: 430
+    code: '      url: verificationUrl,'
+    description: 'url: verificationUrl 出现在 validatePlivoV3Signature 参数对象中，将前序步骤层层传递下来的可控 URL 注入签名验证调用的
+      url 字段，是整条调用链的最后一跳。至此攻击者借助伪造转发头令 reconstructWebhookUrl 返回指定 URL、经 reconstructed 赋值后由 verificationUrl
+      继承，最终与预先以该 URL 计算的 HMAC 签名完全吻合，webhook 验证被绕过。'
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /extensions/voice-call/src/webhook-security.ts
+    lines:
+      start: 430
+      end: 430
+    code: '      url: verificationUrl,'
+    description: 'url: verificationUrl 将经转发头污染的 verificationUrl 字符串作为 url 字段传入 validatePlivoV3Signature
+      调用对象，直接决定签名比对所用的 URL 基准。这是漏洞链路最终汇聚的关键操作：当 verificationUrl 携带攻击者伪造的主机名与协议时，签名验证函数将以该 URL 与预先构造的签名做
+      HMAC 比对，导致校验通过，webhook 认证被成功绕过。'
+  vulnerability:
+    title: '@openclaw/voice-call Webhook 认证绕过（转发头未验证）(CVE-2026-28465) - webhook-security.ts'
+    category_l1: 业务逻辑
+    category_l2: BL-ORIGIN-INTEGRITY(来源/签名/完整性校验缺失)
+    ids:
+    - CVE-2026-28465
+    - GHSA-3M3Q-X3GJ-F79X
+    source_link: https://github.com/advisories/GHSA-3m3q-x3gj-f79x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00137
+  intent: Trace externally influenced data beginning at /extensions/voice-call/src/runtime.ts:44 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /extensions/voice-call/src/runtime.ts
+    lines:
+      start: 44
+      end: 47
+    code: "  const allowNgrokFreeTierLoopbackBypass =\n    config.tunnel?.provider === \"ngrok\" &&\n\
+      \    isLoopbackBind(config.serve?.bind) &&\n    (config.tunnel?.allowNgrokFreeTierLoopbackBypass\
+      \ || config.tunnel?.allowNgrokFreeTier || false);"
+  expected_trace:
+  - file: /extensions/voice-call/src/runtime.ts
+    lines:
+      start: 44
+      end: 47
+    code: "  const allowNgrokFreeTierLoopbackBypass =\n    config.tunnel?.provider === \"ngrok\" &&\n\
+      \    isLoopbackBind(config.serve?.bind) &&\n    (config.tunnel?.allowNgrokFreeTierLoopbackBypass\
+      \ || config.tunnel?.allowNgrokFreeTier || false);"
+    description: allowNgrokFreeTierLoopbackBypass 变量在插件运行时初始化阶段由管理员配置计算得出，三个子条件取逻辑与：tunnel.provider 为
+      ngrok、服务绑定地址为回环接口（isLoopbackBind 返回真），以及 config.tunnel 中任一旁路标志启用。该计算值随后被封装为 options.allowNgrokFreeTierLoopbackBypass
+      传入 webhook 安全验证层，是激活下游签名校验旁路分支的必要配置条件，在漏洞链路中充当配置层的逻辑开关。
+    roles:
+    - entrypoint
+    - trace
+  - file: /extensions/voice-call/src/webhook-security.ts
+    lines:
+      start: 198
+      end: 199
+    code: "  const isNgrokFreeTier =\n    verificationUrl.includes(\".ngrok-free.app\") || verificationUrl.includes(\"\
+      .ngrok.io\");"
+    description: 在调用栈下游的 webhook-security.ts 验证函数中，isNgrokFreeTier 通过检查 verificationUrl 是否包含 .ngrok-free.app
+      或 .ngrok.io 来判定当前是否为 ngrok 免费层环境。由于 verificationUrl 的构造依赖转发头，攻击者可通过伪造 X-Forwarded-Host 等字段令该值为真，使其与
+      trace 起点传入的 allowNgrokFreeTierLoopbackBypass 共同构成激活后续旁路条件的前驱状态。
+    roles:
+    - trace
+  - file: /extensions/voice-call/src/webhook-security.ts
+    lines:
+      start: 201
+      end: 205
+    code: "  if (\n    isNgrokFreeTier &&\n    options?.allowNgrokFreeTierLoopbackBypass &&\n    isLoopbackAddress(ctx.remoteAddress)\n\
+      \  ) {"
+    description: 随后，isNgrokFreeTier、options.allowNgrokFreeTierLoopbackBypass 与 isLoopbackAddress(ctx.remoteAddress)
+      三个条件在此汇聚形成最终判断。三者同时成立时执行流进入旁路分支，HMAC 签名验证被完整跳过，伪造的 webhook 请求顺利通过身份认证，是整条漏洞利用链路的代码执行终点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /extensions/voice-call/src/webhook-security.ts
+    lines:
+      start: 201
+      end: 205
+    code: "  if (\n    isNgrokFreeTier &&\n    options?.allowNgrokFreeTierLoopbackBypass &&\n    isLoopbackAddress(ctx.remoteAddress)\n\
+      \  ) {"
+    description: 此条件分支是 webhook 签名验证旁路的最终触发节点：isNgrokFreeTier（验证 URL 含 ngrok 域名）、options.allowNgrokFreeTierLoopbackBypass（由运行时配置传入）、isLoopbackAddress(ctx.remoteAddress)（请求来源为本地回环）三个条件同时为真时，执行流提前返回，完全跳过
+      HMAC 签名验证，使伪造请求通过 webhook 身份认证，是整条漏洞链路的终结点。
+  vulnerability:
+    title: '@openclaw/voice-call Webhook 认证绕过（转发头未验证）(CVE-2026-28465) - webhook-security.ts'
+    category_l1: 业务逻辑
+    category_l2: BL-ORIGIN-INTEGRITY(来源/签名/完整性校验缺失)
+    ids:
+    - CVE-2026-28465
+    - GHSA-3M3Q-X3GJ-F79X
+    source_link: https://github.com/advisories/GHSA-3m3q-x3gj-f79x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: fa4b28d7af7464b07271bfef6c028e4135548f44
+    entry_ids:
+    - entry-00135
+    - entry-00136
+    - entry-00137
+    num_entries: 3
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-3M3Q-X3GJ-F79X
+    source_link: https://github.com/advisories/GHSA-3m3q-x3gj-f79x
+    vuln_ids:
+    - CVE-2026-28465
+    - GHSA-3M3Q-X3GJ-F79X
+    vuln_title: '@openclaw/voice-call Webhook 认证绕过（转发头未验证）(CVE-2026-28465)'
+  filter: verify == 1

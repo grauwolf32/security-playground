@@ -1,0 +1,346 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00413
+  intent: Trace externally influenced data beginning at /mlflow/server/job_api.py:68 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /mlflow/server/job_api.py
+    lines:
+      start: 68
+      end: 68
+    code: '@job_api_router.post("/", response_model=Job)'
+  expected_trace:
+  - file: /mlflow/server/job_api.py
+    lines:
+      start: 68
+      end: 68
+    code: '@job_api_router.post("/", response_model=Job)'
+    description: job_api_router.post 装饰器将 job 提交处理函数注册为 FastAPI 路由，绑定于 job_api_router 并最终挂载至 /ajax-api/3.0/jobs/。该路由归属
+      FastAPI 原生路由层，请求到达时不经过 Flask 的 _before_request 认证钩子，进入漏洞链路的起始位置：所有对该端点的 POST 请求将经由 fastapi_permission_middleware
+      处理，而该中间件对 job 路径存在认证覆盖缺口。
+    roles:
+    - entrypoint
+  - file: /mlflow/server/fastapi_app.py
+    lines:
+      start: 89
+      end: 89
+    code: '    fastapi_app.include_router(job_api_router)'
+    description: fastapi_app.include_router 将 job_api_router 注册为 FastAPI 应用的原生路由，使 /ajax-api/3.0/jobs/*
+      系列端点直接暴露于 ASGI 调用链。由于路由挂载在 FastAPI 层而非 Flask WSGIMiddleware 后端，Flask 侧的认证钩子对其不可见，请求随后流向 fastapi_permission_middleware，漏洞利用路径由此建立，这是整条调用链从
+      caller 端向 callee 端传递请求的起始跳。
+    roles:
+    - trace
+  - file: /mlflow/server/auth/__init__.py
+    lines:
+      start: 2950
+      end: 2950
+    code: '    async def fastapi_permission_middleware(request, call_next):'
+    description: fastapi_permission_middleware 是 FastAPI 侧专用的认证中间件，每一个经过 include_router 注册路由的 FastAPI
+      请求都先流入此函数。作为从路由注册节点下游接收请求的第一个处理环节，它负责对非白名单路径实施鉴权，随后调用 _find_fastapi_validator 查找对应路径的校验器，正是在这一步，job
+      路径的认证覆盖缺口得以触发，函数充当漏洞链路中应当拦截却实际放行请求的中间层节点。
+    roles:
+    - trace
+  - file: /mlflow/server/auth/__init__.py
+    lines:
+      start: 2959
+      end: 2959
+    code: '        if validator is None:'
+    description: if validator is None 在 fastapi_permission_middleware 内部对 _find_fastapi_validator 的返回值做空值判断。对于
+      /ajax-api/3.0/jobs/* 路径该条件必然成立，中间件随即将请求直接转交 call_next，不执行任何身份验证逻辑。在调用栈下游，请求无障碍从 caller 侧的中间件层流入
+      callee 侧的 submit_job 处理函数，完成认证绕过的最后一道判断环节。
+    roles:
+    - trace
+  - file: /mlflow/server/job_api.py
+    lines:
+      start: 69
+      end: 69
+    code: 'def submit_job(payload: SubmitJobPayload) -> Job:'
+    description: submit_job 是 POST /ajax-api/3.0/jobs/ 路由绑定的实际处理函数，从上游中间件 call_next 调用链接收已被静默放行的请求。由于
+      fastapi_permission_middleware 未对 job 路径执行任何认证，该函数在完全缺乏凭据校验的状态下被调用。随后它解析 payload 中的 job_name 并向下游传递执行意图，为动态函数加载与特权任务提交做准备，是漏洞链路中认证缺口向实际危害转化的起点。
+    roles:
+    - trace
+  - file: /mlflow/server/jobs/utils.py
+    lines:
+      start: 553
+      end: 553
+    code: 'def _load_function(fullname: str) -> Callable[..., Any]:'
+    description: _load_function 接收来自 submit_job 传入的函数全限定名，通过 importlib 动态导入并返回对应的可调用对象。在从 submit_job caller
+      流向 huey 任务提交 callee 的中间段，该函数将 payload 中的字符串参数转化为服务器进程内部真实可执行的 Python 函数，是特权操作链路中连接请求参数与代码执行能力的关键桥接步骤。随后加载结果将被传递至任务队列完成异步执行。
+    roles:
+    - trace
+  - file: /mlflow/server/jobs/__init__.py
+    lines:
+      start: 221
+      end: 221
+    code: '    huey_instance.submit_task('
+    description: huey_instance.submit_task 将已动态加载的目标函数连同 payload 参数提交至 Huey 异步任务队列，以 MLflow 服务进程权限执行。作为调用栈最终节点，此步骤从
+      _load_function callee 接收可执行对象，将来自未认证请求的参数转化为服务器端的实际计算，可访问后端存储凭据与外部服务密钥。这是漏洞链路的危害实现节点，认证绕过的最终后果在此落地，构成未授权远程代码执行的完整闭环。
+    roles:
+    - trace
+  - file: /mlflow/server/auth/__init__.py
+    lines:
+      start: 2958
+      end: 2958
+    code: '        validator = _find_fastapi_validator(path)'
+    description: _find_fastapi_validator 以当前请求路径为参数，在已注册的 FastAPI 路由校验器映射中查找匹配项。由于该函数实现仅覆盖 /gateway/ 前缀路径，对
+      /ajax-api/3.0/jobs/* 路径返回 None，随后中间件不执行任何凭据校验直接放行请求。此调用是整条漏洞链路的核心失效点：validator 为 None 意味着认证逻辑被静默跳过，未认证请求得以无障碍抵达
+      submit_job 处理函数。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /mlflow/server/auth/__init__.py
+    lines:
+      start: 2958
+      end: 2958
+    code: '        validator = _find_fastapi_validator(path)'
+    description: _find_fastapi_validator 以当前请求路径为参数，在已注册的 FastAPI 路由校验器映射中查找匹配项。由于该函数实现仅覆盖 /gateway/ 前缀路径，对
+      /ajax-api/3.0/jobs/* 路径返回 None，随后中间件不执行任何凭据校验直接放行请求。此调用是整条漏洞链路的核心失效点：validator 为 None 意味着认证逻辑被静默跳过，未认证请求得以无障碍抵达
+      submit_job 处理函数。
+  vulnerability:
+    title: MLflow FastAPI Jobs端点完全绕过认证鉴权（CWE-306） - __init__.py
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-0545
+    - GHSA-7QHF-V65M-G5F3
+    source_link: https://github.com/advisories/GHSA-7qhf-v65m-g5f3
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00414
+  intent: Trace externally influenced data beginning at /mlflow/server/job_api.py:48 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /mlflow/server/job_api.py
+    lines:
+      start: 48
+      end: 48
+    code: '@job_api_router.get("/{job_id}", response_model=Job)'
+  expected_trace:
+  - file: /mlflow/server/job_api.py
+    lines:
+      start: 48
+      end: 48
+    code: '@job_api_router.get("/{job_id}", response_model=Job)'
+    description: job_api_router.get("/{job_id}", response_model=Job) 将 GET /ajax-api/3.0/jobs/{job_id}
+      注册为 FastAPI 原生路由，响应模型声明为 Job。此装饰器使该端点进入 FastAPI 应用的请求处理链，即 fastapi_permission_middleware 的覆盖范围；然而由于中间件内部的校验器查找函数仅支持
+      /gateway/ 前缀路径，该路由实际上不会被赋予任何有效校验器，从而成为漏洞的网络侧暴露入口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /mlflow/server/auth/__init__.py
+    lines:
+      start: 2951
+      end: 2951
+    code: '        path = request.url.path'
+    description: path = request.url.path 是 fastapi_permission_middleware 执行体中的首条语句，从上游 caller 传入的 request
+      对象中提取当前 HTTP 请求路径字符串。在调用栈下游，该值将被传入 _find_fastapi_validator() 进行前缀匹配；因路径属于 /ajax-api/3.0/jobs/* 格式而非
+      /gateway/ 前缀，匹配即将失败，是认证绕过链路中承上启下的关键中间步骤。
+    roles:
+    - trace
+  - file: /mlflow/server/auth/__init__.py
+    lines:
+      start: 2924
+      end: 2924
+    code: '    if path.startswith("/gateway/"):'
+    description: if path.startswith("/gateway/") 是 _find_fastapi_validator() 中由 caller fastapi_permission_middleware
+      经路径参数触发的匹配判断，也是整条调用链的终点。该条件对 /ajax-api/3.0/jobs/* 路径始终为假，使函数直接返回 None 而不分配任何校验器；middleware 收到 None
+      后无条件调用 call_next 放行请求，漏洞在此处最终成立，与 entry_point 的路由暴露形成完整的认证绕过闭环。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /mlflow/server/auth/__init__.py
+    lines:
+      start: 2924
+      end: 2924
+    code: '    if path.startswith("/gateway/"):'
+    description: if path.startswith("/gateway/") 是 _find_fastapi_validator() 函数中唯一一条路径前缀匹配分支，决定哪些 FastAPI
+      路由能获得有效校验器对象。该条件仅覆盖 /gateway/ 前缀，对 /ajax-api/3.0/jobs/* 路径不产生任何匹配，导致函数在此类路径上返回 None。随后中间件收到 None
+      后直接放行请求，不执行任何凭据核验，此分支是认证绕过漏洞的核心根因所在。
+  vulnerability:
+    title: MLflow FastAPI Jobs端点完全绕过认证鉴权（CWE-306） - __init__.py
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-0545
+    - GHSA-7QHF-V65M-G5F3
+    source_link: https://github.com/advisories/GHSA-7qhf-v65m-g5f3
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00415
+  intent: Trace externally influenced data beginning at /mlflow/server/job_api.py:86 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /mlflow/server/job_api.py
+    lines:
+      start: 86
+      end: 86
+    code: '@job_api_router.patch("/cancel/{job_id}", response_model=Job)'
+  expected_trace:
+  - file: /mlflow/server/job_api.py
+    lines:
+      start: 86
+      end: 86
+    code: '@job_api_router.patch("/cancel/{job_id}", response_model=Job)'
+    description: 这是将 PATCH /ajax-api/3.0/jobs/cancel/{job_id} 注册为取消端点的 FastAPI 路由装饰器，绑定 cancel_job 处理函数并声明响应模型。作为漏洞链的入口，该路由由
+      FastAPI 原生调度而非经由 Flask _before_request 钩子，认证是否生效完全取决于 FastAPI 中间件能否覆盖 /ajax-api/3.0/jobs/* 路径。
+    roles:
+    - entrypoint
+  - file: /mlflow/server/auth/__init__.py
+    lines:
+      start: 2925
+      end: 2925
+    code: return _get_gateway_validator(path)
+    description: 这是 _find_fastapi_validator 内部唯一的显式返回分支，负责将 /gateway/ 路径请求从 caller 中间件侧分发至 gateway 校验器
+      callee。对不以 /gateway/ 开头的 cancel 路由，此分支不命中，函数继而隐式返回 None，令 caller 中间件失去可用校验器，从 _find_fastapi_validator
+      到中间件的控制流随即走向放行逻辑。
+    roles:
+    - trace
+  - file: /mlflow/server/job_api.py
+    lines:
+      start: 87
+      end: 87
+    code: 'def cancel_job(job_id: str) -> Job:'
+    description: 这是 job_api.py 中处理 cancel 请求的函数定义，是从中间件放行后控制权交接到业务逻辑层的 callee 入口。函数内部不含任何认证或权限校验，接收 job_id
+      参数后直接向下调用取消逻辑，意味着任何经由中间件放行路径抵达此处的请求均可无障碍执行取消操作。
+    roles:
+    - trace
+  - file: /mlflow/server/jobs/__init__.py
+    lines:
+      start: 265
+      end: 265
+    code: return job_store.cancel_job(job_id)
+    description: 这是取消业务逻辑中调用持久层的最终语句，作为从 cancel_job 函数到 job_store 的 callee 调用完成整条漏洞链路。请求先经入口装饰器路由、再由中间件放行、随后进入
+      cancel_job 函数，最终到达此处将目标作业状态写入存储。由于认证在上游中间件阶段已被跳过，未授权调用者同样可触发该持久层写入。
+    roles:
+    - trace
+  - file: /mlflow/server/auth/__init__.py
+    lines:
+      start: 2910
+      end: 2910
+    code: 'def _find_fastapi_validator(path: str) -> Callable[[str, StarletteRequest], Awaitable[bool]]
+      | None:'
+    description: 这是认证中间件调用的路径校验器查找函数定义，返回类型标注允许为 None。函数体内仅包含针对 /gateway/ 前缀的分支逻辑，对 /ajax-api/3.0/jobs/*
+      路径没有任何对应处理，因此当 cancel 等 job 路由请求到达时该函数隐式返回 None，是整条漏洞链上认证缺失的根本原因。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /mlflow/server/auth/__init__.py
+    lines:
+      start: 2910
+      end: 2910
+    code: 'def _find_fastapi_validator(path: str) -> Callable[[str, StarletteRequest], Awaitable[bool]]
+      | None:'
+    description: 这是认证中间件调用的路径校验器查找函数定义，返回类型标注允许为 None。函数体内仅包含针对 /gateway/ 前缀的分支逻辑，对 /ajax-api/3.0/jobs/*
+      路径没有任何对应处理，因此当 cancel 等 job 路由请求到达时该函数隐式返回 None，是整条漏洞链上认证缺失的根本原因。
+  vulnerability:
+    title: MLflow FastAPI Jobs端点完全绕过认证鉴权（CWE-306） - __init__.py
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-0545
+    - GHSA-7QHF-V65M-G5F3
+    source_link: https://github.com/advisories/GHSA-7qhf-v65m-g5f3
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00416
+  intent: Trace externally influenced data beginning at /mlflow/server/job_api.py:114 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /mlflow/server/job_api.py
+    lines:
+      start: 114
+      end: 114
+    code: '@job_api_router.post("/search", response_model=SearchJobsResponse)'
+  expected_trace:
+  - file: /mlflow/server/job_api.py
+    lines:
+      start: 114
+      end: 114
+    code: '@job_api_router.post("/search", response_model=SearchJobsResponse)'
+    description: job_api_router.post 装饰器将 /ajax-api/3.0/jobs/search 注册为 FastAPI 原生 POST 路由，绑定 search_jobs
+      处理函数并指定 SearchJobsResponse 作为响应模型。该路径以 /ajax-api/ 开头，不属于 /gateway/ 前缀范围，因此 fastapi_permission_middleware
+      内调用 _find_fastapi_validator 时无法为其返回有效校验器，使该端点在漏洞链路中成为无认证保护的请求入口。
+    roles:
+    - entrypoint
+  - file: /mlflow/server/auth/__init__.py
+    lines:
+      start: 2927
+      end: 2927
+    code: '    return None'
+    description: _find_fastapi_validator 函数在遍历完所有 /gateway/ 前缀路径的分支逻辑后，以 return None 作为兜底语句结束执行。对于 /ajax-api/3.0/jobs/search
+      这类非网关路径，函数内无任何匹配分支，故在此处返回 None；随后 fastapi_permission_middleware 接收到该返回值后进入放行分支，调用 call_next(request)
+      跳过认证，完成绕过动作。
+    roles:
+    - trace
+  - file: /mlflow/server/job_api.py
+    lines:
+      start: 115
+      end: 115
+    code: 'def search_jobs(payload: SearchJobPayload) -> SearchJobsResponse:'
+    description: search_jobs 是 POST /ajax-api/3.0/jobs/search 端点绑定的请求处理函数，接收 SearchJobPayload 类型的请求体并返回
+      SearchJobsResponse。在调用栈下游，fastapi_permission_middleware 以 call_next 放行请求后，FastAPI 框架将请求路由至此函数；函数在完全缺少身份校验的状态下直接处理查询参数，随后向存储层发起作业枚举调用。
+    roles:
+    - trace
+  - file: /mlflow/server/job_api.py
+    lines:
+      start: 122
+      end: 122
+    code: '            for job in store.list_jobs('
+    description: search_jobs 内部通过 store.list_jobs 迭代查询作业存储层，以 for 循环逐条处理匹配结果。在调用栈下游，该调用紧随无凭据请求被 search_jobs
+      接收之后触发，直接对底层存储执行全量作业枚举，将包含参数信息的记录集暴露给请求方，构成敏感数据访问的终端操作。
+    roles:
+    - trace
+  - file: /mlflow/server/auth/__init__.py
+    lines:
+      start: 2960
+      end: 2960
+    code: '            return await call_next(request)'
+    description: fastapi_permission_middleware 在 validator 为 None 的条件分支内执行 call_next(request)，将当前请求无条件转发至下游路由处理器。此处是认证绕过的核心放行点：中间件原本应通过
+      validator 调用完成权限检查，但 _find_fastapi_validator 对 /ajax-api/3.0/jobs/search 路径返回了 None，导致该分支直接跳过所有鉴权逻辑，使未携带任何凭据的请求得以继续传递。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /mlflow/server/auth/__init__.py
+    lines:
+      start: 2960
+      end: 2960
+    code: '            return await call_next(request)'
+    description: fastapi_permission_middleware 在 validator 为 None 的条件分支内执行 call_next(request)，将当前请求无条件转发至下游路由处理器。此处是认证绕过的核心放行点：中间件原本应通过
+      validator 调用完成权限检查，但 _find_fastapi_validator 对 /ajax-api/3.0/jobs/search 路径返回了 None，导致该分支直接跳过所有鉴权逻辑，使未携带任何凭据的请求得以继续传递。
+  vulnerability:
+    title: MLflow FastAPI Jobs端点完全绕过认证鉴权（CWE-306） - __init__.py
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-0545
+    - GHSA-7QHF-V65M-G5F3
+    source_link: https://github.com/advisories/GHSA-7qhf-v65m-g5f3
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 083eac9cd0be4a8934fac7010f9248c7888c6da4
+    entry_ids:
+    - entry-00413
+    - entry-00414
+    - entry-00415
+    - entry-00416
+    num_entries: 4
+    origin: GitHub Advisory Database (reviewed)
+    project: mlflow
+    repo_url: https://github.com/mlflow/mlflow
+    report_id: GHSA-7QHF-V65M-G5F3
+    source_link: https://github.com/advisories/GHSA-7qhf-v65m-g5f3
+    vuln_ids:
+    - CVE-2026-0545
+    - GHSA-7QHF-V65M-G5F3
+    vuln_title: MLflow FastAPI Jobs端点完全绕过认证鉴权（CWE-306）
+  filter: verify == 1

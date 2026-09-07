@@ -1,0 +1,106 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00121
+  intent: Trace externally influenced data beginning at /src/gateway/server/ws-connection/message-handler.ts:233
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 233
+      end: 233
+    code: '  socket.on("message", async (data) => {'
+  expected_trace:
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 233
+      end: 233
+    code: '  socket.on("message", async (data) => {'
+    description: socket.on("message", ...) 在 gateway 端注册 WebSocket 消息事件监听，所有来自外部客户端的帧（包括 connect 帧）均在此进入服务端异步处理流程。该回调是外部输入进入认证逻辑链路的唯一入口，也是整条漏洞利用路径的起始节点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 307
+      end: 307
+    code: '        const connectParams = frame.params as ConnectParams;'
+    description: 从 entry_point 的消息接收流向下游，frame.params 被类型断言为 ConnectParams 并赋值给 connectParams，完成从外部帧原始数据到结构化参数对象的转换。connectParams
+      随后成为整条认证决策链路的数据源，其 auth.token 字段将在下一步被直接用于布尔化判断。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 370
+      end: 370
+    code: '        const hasTokenAuth = Boolean(connectParams.auth?.token);'
+    description: 随后，hasTokenAuth 通过 Boolean() 对 connectParams.auth?.token 做存在性判断，字段非空即为 true，无需校验其真实合法性。这一步是漏洞的直接源头——外部传入的任意非空字符串经此转换即被视为已通过
+      token 认证；该值随后被用于合成 hasSharedAuth 及最终的 canSkipDevice。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 372
+      end: 372
+    code: '        const hasSharedAuth = hasTokenAuth || hasPasswordAuth;'
+    description: 在调用栈下游，hasSharedAuth 由 hasTokenAuth 与 hasPasswordAuth 通过逻辑或合并：只要其中之一为真便成立。由于 hasTokenAuth
+      仅凭 token 字段存在性即可置为 true，hasSharedAuth 同样无需实际密钥验证，并在随后被传入 canSkipDevice 的三元表达式，扩大了可绕过的场景范围。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 379
+      end: 379
+    code: '        const device = disableControlUiDeviceAuth ? null : deviceRaw;'
+    description: 随后，device 变量根据 disableControlUiDeviceAuth 标志决定取值：为真时强制赋 null，否则使用 deviceRaw。当 device
+      为 null 时，后续设备配对流程亦会被跳过，与 canSkipDevice 共同构成两条独立的设备身份检查绕过路径，共同影响最终的鉴权结果。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 381
+      end: 381
+    code: '          const canSkipDevice = allowControlUiBypass ? hasSharedAuth : hasTokenAuth;'
+    description: 最终，canSkipDevice 在调用栈末端由三元表达式确定——allowControlUiBypass 为真时采用 hasSharedAuth，否则采用 hasTokenAuth。两个候选值均源于上游对
+      token 字段的存在性检查而非真实验证，持有任意非空 token 的调用方可令此值为 true，直接跳过下游 line 403 的设备身份必要性检查，完成漏洞利用链闭环。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 381
+      end: 381
+    code: '          const canSkipDevice = allowControlUiBypass ? hasSharedAuth : hasTokenAuth;'
+    description: canSkipDevice 由三元表达式赋值：allowControlUiBypass 为真时取 hasSharedAuth，否则取 hasTokenAuth；两者均依赖
+      token 字段的存在性检查，而非共享密钥的实际校验结果。此处是漏洞的核心决策点——任意非空 token 即可令 hasTokenAuth 为 true，进而使设备身份检查被跳过。
+  vulnerability:
+    title: OpenClaw gateway WebSocket authentication bypass via unvalidated token presence
+    category_l1: 业务逻辑
+    category_l2: BL-AUTH-BYPASS(身份认证绕过)
+    ids:
+    - CVE-2026-28472
+    - GHSA-RV39-79C4-7459
+    source_link: https://github.com/advisories/GHSA-rv39-79c4-7459
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: d1ecb46076145deb188abcba8f0699709ea17198
+    entry_ids:
+    - entry-00121
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-RV39-79C4-7459
+    source_link: https://github.com/advisories/GHSA-rv39-79c4-7459
+    vuln_ids:
+    - CVE-2026-28472
+    - GHSA-RV39-79C4-7459
+    vuln_title: OpenClaw gateway WebSocket authentication bypass via unvalidated token presence
+  filter: verify == 1

@@ -1,0 +1,37 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-4x5p-f36r-mxxr
+name: VulnGym GHSA-4X5P-F36R-MXXR
+description: Human-verified VulnGym trace case for mlflow at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/mlflow/mlflow
+  revision: ba41980d604d7fd7964b038945989a5077d1a645
+  sparse_paths:
+  - mlflow/pyfunc/__init__.py
+  - mlflow/utils/file_utils.py
+metadata:
+  language: python
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-4X5P-F36R-MXXR
+  vulnerability_ids:
+  - CVE-2025-10279
+  - GHSA-4X5P-F36R-MXXR
+  upstream_project: mlflow
+  repo_url: https://github.com/mlflow/mlflow
+  commit_sha: ba41980d604d7fd7964b038945989a5077d1a645
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: ba41980d604d7fd7964b038945989a5077d1a645
+  source_path: data/entries.jsonl
+  report_id: GHSA-4X5P-F36R-MXXR
+  entry_ids:
+  - entry-00101
+  - entry-00102
+  license: CC-BY-4.0

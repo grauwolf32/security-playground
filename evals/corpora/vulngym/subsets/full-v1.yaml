@@ -1,0 +1,4 @@
+schema_version: playground.project-subset/v1
+id: full-v1
+description: All 178 advisories with at least one human-verified VulnGym entry.
+discover: true

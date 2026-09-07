@@ -1,0 +1,704 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00158
+  intent: Trace externally influenced data beginning at /src/agents/sandbox/context.ts:79 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/sandbox/context.ts
+    lines:
+      start: 79
+      end: 79
+    code: const browser = await ensureSandboxBrowser({
+  expected_trace:
+  - file: /src/agents/sandbox/context.ts
+    lines:
+      start: 79
+      end: 79
+    code: const browser = await ensureSandboxBrowser({
+    description: ensureSandboxBrowser 在沙箱上下文初始化阶段被调用，负责按配置创建并返回浏览器实例。此处调用时未携带任何桥接认证凭据参数，是整条认证缺失漏洞链路的源头位置。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/agents/sandbox/browser.ts
+    lines:
+      start: 192
+      end: 192
+    code: return await startBrowserBridgeServer({
+    description: 随后，ensureSandboxBrowser 内部调用 startBrowserBridgeServer，完成从沙箱层到 bridge 服务器层的跨模块传递。构造传入参数时仅包含已解析的浏览器配置与回调，未将任何
+      authToken 字段包含在内，认证信息的缺口在此跨越模块边界传递至下游。
+    roles:
+    - trace
+  - file: /src/browser/bridge-server.ts
+    lines:
+      start: 27
+      end: 27
+    code: const host = params.host ?? "127.0.0.1";
+    description: 在调用栈下游，startBrowserBridgeServer 初始化网络绑定参数，以 127.0.0.1 作为默认监听地址并选取随机端口。这一设置限定了攻击面在本机范围内，但同时也意味着任何具备本地进程执行权限的程序均可访问该服务。
+    roles:
+    - trace
+  - file: /src/browser/bridge-server.ts
+    lines:
+      start: 46
+      end: 46
+    code: const authToken = params.authToken?.trim();
+    description: 紧接网络参数配置之后，bridge 服务器尝试从传入的 params 中读取 authToken 并调用 trim 方法。由于上游调用链中 authToken 字段从未被传递，此处取值为
+      undefined，导致后续负责安装认证中间件的条件逻辑在运行时始终被跳过，是漏洞链路中认证状态确认的关键步骤。
+    roles:
+    - trace
+    - critical_operation
+  - file: /src/browser/bridge-server.ts
+    lines:
+      start: 68
+      end: 68
+    code: registerBrowserRoutes(app as unknown as BrowserRouteRegistrar, ctx);
+    description: 随后，registerBrowserRoutes 将浏览器控制端点批量注册到 Express 应用实例上。由于上一步骤中认证中间件未被安装，此时挂载的所有路由均处于无保护状态，包括标签页枚举、导航控制及脚本执行等敏感功能均可被本地进程直接调用。
+    roles:
+    - trace
+  - file: /src/browser/bridge-server.ts
+    lines:
+      start: 70
+      end: 70
+    code: const server = await new Promise<Server>((resolve, reject) => {
+    description: 最终，startBrowserBridgeServer 通过 Promise 封装的 app.listen 调用，将 Express 服务器绑定到指定地址和端口并开始对外监听。至此整条漏洞链路完成闭合，一个不携带任何认证保护的
+      HTTP 控制服务器已在本机上正式上线，使漏洞进入可被本地进程利用的状态。
+    roles:
+    - trace
+  critical_operation:
+    file: /src/browser/bridge-server.ts
+    lines:
+      start: 46
+      end: 46
+    code: const authToken = params.authToken?.trim();
+    description: startBrowserBridgeServer 在构建 Express 应用时，从 params.authToken 读取可选令牌并对其做 trim 处理。由于调用方从未传入该参数，authToken
+      求值为 undefined，其后的条件分支永远不会执行，认证中间件因此被完全跳过，任意请求均可无凭据通过，这是漏洞触发的关键决策点。
+  vulnerability:
+    title: openclaw 沙箱浏览器桥接服务器未认证访问漏洞 - bridge-server.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-28468
+    - GHSA-H9G4-589H-68XV
+    source_link: https://github.com/advisories/GHSA-h9g4-589h-68xv
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00159
+  intent: Trace externally influenced data beginning at /src/browser/routes/basic.ts:7 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/browser/routes/basic.ts
+    lines:
+      start: 7
+      end: 7
+    code: 'export function registerBrowserBasicRoutes(app: BrowserRouteRegistrar, ctx: BrowserRouteContext)
+      {'
+  expected_trace:
+  - file: /src/browser/routes/basic.ts
+    lines:
+      start: 7
+      end: 7
+    code: 'export function registerBrowserBasicRoutes(app: BrowserRouteRegistrar, ctx: BrowserRouteContext)
+      {'
+    description: registerBrowserBasicRoutes 函数在桥接服务器的 Express 实例上统一注册浏览器基础控制路由，包括 GET /profiles 端点。调用方初始化桥接服务器时未传入
+      authToken 参数，导致认证中间件在整个 Express 实例上始终缺席；该函数是漏洞链路的注册起点，所有此处挂载的路由自声明之初便在无鉴权状态下对外暴露。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/browser/routes/basic.ts
+    lines:
+      start: 12
+      end: 12
+    code: '      const profiles = await service.listProfiles();'
+    description: 随后，GET /profiles 路由处理器进入执行，通过 createBrowserProfilesService(ctx) 构建 service 后，调用 service.listProfiles()
+      异步读取所有已注册浏览器 profile 的完整记录集（含 cdpUrl 等字段）。在调用栈下游，这一步是从路由处理器（caller）流向数据查询层（callee）的中间段；它将内部浏览器状态汇聚为待返回的响应载荷，为后续无认证信息泄露提供原材料。
+    roles:
+    - trace
+  - file: /src/browser/routes/basic.ts
+    lines:
+      start: 13
+      end: 13
+    code: '      res.json({ profiles });'
+    description: 在调用栈末端，res.json({ profiles }) 将 listProfiles() 返回的完整 profile 集合直接序列化为 JSON 响应体并终止本次请求处理。从
+      registerBrowserBasicRoutes 注册路由到 service.listProfiles() 聚合数据，整条调用链均无认证拦截；这一步是漏洞链路的最终执行节点，profile
+      数据（含 cdpUrl）在此无条件流向请求方，认证缺失的后果在此完全兑现。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/browser/routes/basic.ts
+    lines:
+      start: 13
+      end: 13
+    code: '      res.json({ profiles });'
+    description: res.json({ profiles }) 将 listProfiles() 汇聚的所有浏览器 profile 记录（含各 profile 的 cdpUrl 字段，即
+      CDP WebSocket 连接地址）序列化为 JSON 并写入 HTTP 响应。整条 GET /profiles 处理链上不存在身份校验逻辑，此处是敏感数据实际流出的执行点；在漏洞链路中，本地任意进程可凭此获取完整
+      profile 列表，进而直连 CDP 接口实施后续攻击。
+  vulnerability:
+    title: openclaw 沙箱浏览器桥接服务器未认证访问漏洞 - basic.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-28468
+    - GHSA-H9G4-589H-68XV
+    source_link: https://github.com/advisories/GHSA-h9g4-589h-68xv
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00160
+  intent: Trace externally influenced data beginning at /src/browser/routes/tabs.ts:6 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/browser/routes/tabs.ts
+    lines:
+      start: 6
+      end: 6
+    code: '  app.get("/tabs", async (req, res) => {'
+  expected_trace:
+  - file: /src/browser/routes/tabs.ts
+    lines:
+      start: 6
+      end: 6
+    code: '  app.get("/tabs", async (req, res) => {'
+    description: app.get 在 Express 服务器上绑定了 GET /tabs 路由，使该路径对所有进来的 HTTP 请求可达，函数签名接受 req 与 res 两个参数以处理完整的请求-响应生命周期。路由注册时未插入任何身份验证中间件，这一缺失使
+      /tabs 成为漏洞链路的入口节点，本地任意进程可在不提供凭证的前提下直接触发后续的标签页枚举与数据返回流程。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/browser/routes/tabs.ts
+    lines:
+      start: 16
+      end: 16
+    code: '      const tabs = await profileCtx.listTabs();'
+    description: profileCtx.listTabs 被 await 关键字异步调用，是从 HTTP 路由处理帧向浏览器控制层下游传递的关键跨界点。该调用将请求的执行上下文从网络层切换至
+      CDP 管理层，向 profileCtx 发出枚举全部活跃标签页的指令并等待返回结果。随后，所得的 tabs 列表将作为调用结果被传递给上层的响应输出步骤，形成从数据源到网络出口的完整数据流路径。
+    roles:
+    - trace
+  - file: /src/browser/routes/tabs.ts
+    lines:
+      start: 17
+      end: 17
+    code: '      res.json({ running: true, tabs });'
+    description: res.json 在调用栈上游的 profileCtx.listTabs 异步调用完成后被执行，是整条调用链的终止帧。它将 running 字段与 tabs 数组合并为单一
+      JSON 对象后经 HTTP 响应通道发出，标志着标签页数据从 CDP 管理层流经路由处理层、最终抵达网络调用方的全程路径在此收口。在漏洞利用场景下，这一步完成了从无凭证请求到完整浏览器标签页元数据输出的端到端数据流闭环。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/browser/routes/tabs.ts
+    lines:
+      start: 17
+      end: 17
+    code: '      res.json({ running: true, tabs });'
+    description: res.json 将布尔型运行标志与完整的 tabs 数组序列化为 JSON 后写入响应流，完成一次将服务端内部状态直接映射到网络输出的操作。作为漏洞链路的数据泄露出口，该调用把每个标签页的调试标识符及
+      WebSocket 连接地址一并发送给请求方，无需任何凭证的调用者由此获得了对所有活跃浏览器会话发动后续攻击所必需的目标信息。
+  vulnerability:
+    title: openclaw 沙箱浏览器桥接服务器未认证访问漏洞 - tabs.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-28468
+    - GHSA-H9G4-589H-68XV
+    source_link: https://github.com/advisories/GHSA-h9g4-589h-68xv
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00161
+  intent: Trace externally influenced data beginning at /src/browser/routes/agent.act.ts:24 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/browser/routes/agent.act.ts
+    lines:
+      start: 24
+      end: 24
+    code: app.post("/act", async (req, res) => {
+  expected_trace:
+  - file: /src/browser/routes/agent.act.ts
+    lines:
+      start: 24
+      end: 24
+    code: app.post("/act", async (req, res) => {
+    description: app.post 在桥接服务器上注册了 /act 路由的异步处理函数，由于 startBrowserBridgeServer 在沙箱初始化时未注入认证中间件，该路由对所有本地请求完全开放。这一行是整个漏洞链路的入口节点，缺乏身份验证意味着后续所有危险操作均无访问控制保护。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/browser/routes/agent.act.ts
+    lines:
+      start: 294
+      end: 294
+    code: 'case "evaluate": {'
+    description: 随后，处理函数依据请求体中的 kind 字段进行分支跳转，当 kind 值为 evaluate 时进入当前 case 块，激活 JavaScript 执行路径。在调用栈下游，此分支是将通用路由流量收窄至具体危险操作的关键节点，决定了请求将流向
+      JS 求值而非其他功能。
+    roles:
+    - trace
+  - file: /src/browser/routes/agent.act.ts
+    lines:
+      start: 305
+      end: 305
+    code: const fn = toStringOrEmpty(body.fn);
+    description: 随后，toStringOrEmpty 对请求体的 fn 字段做强制字符串转换并赋给局部变量 fn，整个过程不对内容进行任何语义过滤或沙箱检查。在漏洞链路中，这一步完成了攻击者可控输入的提取与类型规范化，使后续调用可以直接使用该字符串作为待执行的
+      JavaScript 函数体。
+    roles:
+    - trace
+  - file: /src/browser/routes/agent.act.ts
+    lines:
+      start: 311
+      end: 311
+    code: 'const evalRequest: Parameters<typeof pw.evaluateViaPlaywright>[0] = {'
+    description: 在调用栈下游，evalRequest 对象将 fn 变量与 cdpUrl、targetId、ref 等参数一同打包，形成传递给 evaluateViaPlaywright
+      所需的完整参数结构。这一步将来自请求体的攻击者可控字符串与浏览器目标标识符绑定在一起，为最终的 CDP 执行调用做好准备。
+    roles:
+    - trace
+  - file: /src/browser/routes/agent.act.ts
+    lines:
+      start: 321
+      end: 321
+    code: const result = await pw.evaluateViaPlaywright(evalRequest);
+    description: evaluateViaPlaywright 接收 evalRequest 并通过 CDP 协议将其中的函数字符串注入指定浏览器标签页的页面上下文中执行，最终将结果封装后返回给响应对象。作为整条调用链的最末节点，此步骤将上游无过滤的输入完全物化为浏览器内的代码执行，链路在此闭合。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/browser/routes/agent.act.ts
+    lines:
+      start: 321
+      end: 321
+    code: const result = await pw.evaluateViaPlaywright(evalRequest);
+    description: evaluateViaPlaywright 调用将组装好的 evalRequest 提交给 Playwright CDP，在已认证的浏览器页面上下文中执行其中封装的 JavaScript
+      函数体。作为漏洞链路的执行终点，此调用将前序无过滤的用户输入转化为对受害者浏览器会话的完全控制，可读取页面数据和凭证信息。
+  vulnerability:
+    title: openclaw 沙箱浏览器桥接服务器未认证访问漏洞 - agent.act.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-28468
+    - GHSA-H9G4-589H-68XV
+    source_link: https://github.com/advisories/GHSA-h9g4-589h-68xv
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00162
+  intent: Trace externally influenced data beginning at /src/browser/routes/agent.storage.ts:10 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/browser/routes/agent.storage.ts
+    lines:
+      start: 10
+      end: 10
+    code: '  app.get("/cookies", async (req, res) => {'
+  expected_trace:
+  - file: /src/browser/routes/agent.storage.ts
+    lines:
+      start: 10
+      end: 10
+    code: '  app.get("/cookies", async (req, res) => {'
+    description: registerBrowserAgentStorageRoutes 通过 app.get 在 Express 实例上注册 GET /cookies 路由，注册时无任何认证中间件前置守卫。这是本漏洞链的外部入口——startBrowserBridgeServer
+      因未收到 authToken 参数而跳过了 token 校验分支，使该路由对同机所有进程完全开放。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/browser/routes/agent.storage.ts
+    lines:
+      start: 22
+      end: 22
+    code: '      const result = await pw.cookiesGetViaPlaywright({'
+    description: cookiesGetViaPlaywright 以 profileCtx.profile.cdpUrl 和 tab.targetId 为参数，经 CDP 协议获取目标标签页的完整
+      cookie 列表并赋值给 result 变量。随后该变量直接作为 spread 参数传入下游 res.json，未经任何过滤或脱敏，httpOnly 属性的 cookie 条目一并携带流向响应端。
+    roles:
+    - trace
+  - file: /src/browser/routes/agent.storage.ts
+    lines:
+      start: 26
+      end: 26
+    code: '      res.json({ ok: true, targetId: tab.targetId, ...result });'
+    description: 在调用链末端，res.json 将 ok 字段、tab.targetId 与上游 cookiesGetViaPlaywright 写入 result 的所有 cookie
+      条目合并为一个 JSON 对象后发送响应。这一步是 session cookie 经由未认证 HTTP 接口外泄的最终出口，与 entry_point 的无鉴权挂载共同构成完整的越权读取闭环。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/browser/routes/agent.storage.ts
+    lines:
+      start: 26
+      end: 26
+    code: '      res.json({ ok: true, targetId: tab.targetId, ...result });'
+    description: res.json 将 cookiesGetViaPlaywright 返回的完整 cookie 集合（含 httpOnly 标记的条目）通过 spread 运算符展开后序列化写入
+      HTTP 响应体。这是敏感 session 数据离开浏览器上下文的触发点——调用方无需提供任何凭据即可收到全量 cookie，也是整条未认证请求链的最终危害实现位置。
+  vulnerability:
+    title: openclaw 沙箱浏览器桥接服务器未认证访问漏洞 - agent.storage.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-28468
+    - GHSA-H9G4-589H-68XV
+    source_link: https://github.com/advisories/GHSA-h9g4-589h-68xv
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00163
+  intent: Trace externally influenced data beginning at /src/agents/sandbox/context.ts:79 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/sandbox/context.ts
+    lines:
+      start: 79
+      end: 79
+    code: '  const browser = await ensureSandboxBrowser({'
+  expected_trace:
+  - file: /src/agents/sandbox/context.ts
+    lines:
+      start: 79
+      end: 79
+    code: '  const browser = await ensureSandboxBrowser({'
+    description: ensureSandboxBrowser 在沙箱上下文初始化阶段被调用，负责为当前 Agent 启动沙箱浏览器实例。此处调用时未携带任何认证凭据参数，导致整条初始化调用链在缺少
+      bridgeAuth 字段的前提下继续下传，是漏洞链路中无认证桥接服务器得以创建的起始触发点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/agents/sandbox/browser.ts
+    lines:
+      start: 192
+      end: 192
+    code: '    return await startBrowserBridgeServer({'
+    description: 随后，从 ensureSandboxBrowser 流向 startBrowserBridgeServer 的调用在此处发生：ensureSandboxBrowser 构建参数对象并调用
+      startBrowserBridgeServer，但所构建的参数对象同样未包含 authToken，将上游缺失的认证信息原样传播至桥接服务器的实际创建函数，是漏洞链路中认证缺失向下游传递的中间段。
+    roles:
+    - trace
+  - file: /src/browser/bridge-server.ts
+    lines:
+      start: 27
+      end: 27
+    code: '  const host = params.host ?? "127.0.0.1";'
+    description: 在调用栈下游，startBrowserBridgeServer 初始化服务器配置参数，将监听主机默认设为 127.0.0.1、端口设为随机值。此步骤确定了桥接服务器的本地暴露地址，在漏洞链路中标志着无认证保护的
+      HTTP 服务即将绑定至本地网络接口，是攻击面形成的前置配置步骤。
+    roles:
+    - trace
+  - file: /src/browser/bridge-server.ts
+    lines:
+      start: 46
+      end: 46
+    code: '  const authToken = params.authToken?.trim();'
+    description: 随后，从调用参数流向中间件注册逻辑的这一段：authToken 从 params 读取并去除空白，以 if 条件决定是否安装认证中间件。上游传入的 authToken 为
+      undefined，条件失败，认证中间件未被注册，与调用链起点的无参数传递首尾呼应，是漏洞链路中认证缺失得以落地的直接触发步骤。
+    roles:
+    - trace
+    - critical_operation
+  - file: /src/browser/bridge-server.ts
+    lines:
+      start: 68
+      end: 68
+    code: '  registerBrowserRoutes(app as unknown as BrowserRouteRegistrar, ctx);'
+    description: 在调用栈下游，registerBrowserRoutes 将浏览器控制端点注册到 Express 应用实例。由于前一步认证中间件已被跳过，此处注册的全部路由均不受任何身份验证保护。在漏洞链路中，这一步标志着未受保护的攻击面最终成形，本地进程可直接访问所有已注册端点。
+    roles:
+    - trace
+  - file: /src/browser/bridge-server.ts
+    lines:
+      start: 70
+      end: 70
+    code: '  const server = await new Promise<Server>((resolve, reject) => {'
+    description: 最终，Express 服务器在 127.0.0.1 的随机端口上开始监听，桥接服务器正式对本地进程开放。整条漏洞链路在此完成：从沙箱初始化入口缺失的认证参数，经逐层传递与条件跳过，使该服务器在无身份验证保护的状态下上线，任意具备本地访问能力的进程均可直接调用所有浏览器控制端点。
+    roles:
+    - trace
+  critical_operation:
+    file: /src/browser/bridge-server.ts
+    lines:
+      start: 46
+      end: 46
+    code: '  const authToken = params.authToken?.trim();'
+    description: authToken 从 params 的可选字段读取并去除首尾空白，随后以 if 条件分支决定是否向 Express 实例注册认证中间件。由于上游调用路径从未传入 authToken，该条件永远不成立，认证中间件安装逻辑被整体跳过，服务器在完全无身份验证保护的状态下继续初始化，构成此漏洞的核心触发点。
+  vulnerability:
+    title: openclaw 沙箱浏览器桥接服务器未认证访问漏洞 - bridge-server.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-28468
+    - GHSA-H9G4-589H-68XV
+    source_link: https://github.com/advisories/GHSA-h9g4-589h-68xv
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00164
+  intent: Trace externally influenced data beginning at /src/browser/routes/basic.ts:7 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/browser/routes/basic.ts
+    lines:
+      start: 7
+      end: 7
+    code: 'export function registerBrowserBasicRoutes(app: BrowserRouteRegistrar, ctx: BrowserRouteContext)
+      {'
+  expected_trace:
+  - file: /src/browser/routes/basic.ts
+    lines:
+      start: 7
+      end: 7
+    code: 'export function registerBrowserBasicRoutes(app: BrowserRouteRegistrar, ctx: BrowserRouteContext)
+      {'
+    description: registerBrowserBasicRoutes 函数将 /profiles 等基础路由注册到沙箱桥接 HTTP 服务的 app 实例上，接收路由注册器与运行上下文为参数。因外层初始化路径从未向
+      startBrowserBridgeServer() 传入认证令牌，Express 应用的认证中间件分支永远不被安装，导致此函数所注册的所有路由均在无身份核验的状态下对外开放，成为漏洞的直接入口。
+    roles:
+    - entrypoint
+  - file: /src/browser/routes/basic.ts
+    lines:
+      start: 7
+      end: 7
+    code: export function registerBrowserBasicRoutes(...) {
+    description: registerBrowserBasicRoutes 在桥接服务器启动阶段被上游初始化逻辑调用，负责向 app 实例挂载 GET /profiles 路由处理器；这里是调用栈从服务器初始化层流入路由注册层的起点。由于外层调用方从未传入认证令牌，认证中间件在此之前已经缺失，随后注册的每条路由均在无保护状态下暴露，为漏洞链路中后续所有未授权访问奠定了基础。
+    roles:
+    - trace
+  - file: /src/browser/routes/basic.ts
+    lines:
+      start: 12
+      end: 12
+    code: '      const profiles = await service.listProfiles();'
+    description: 在调用栈下游，执行流从 registerBrowserBasicRoutes 注册的 GET /profiles 处理函数流向 service.listProfiles()
+      调用处；该调用向 profiles 服务层发出请求，取回全部浏览器 profile 记录，其中包含可用于直接建立 CDP 连接的 WebSocket 地址。返回值赋给局部变量 profiles，随后将被传入
+      res.json() 写入 HTTP 响应，是敏感数据从服务层传递至输出层的关键一步。
+    roles:
+    - trace
+  - file: /src/browser/routes/basic.ts
+    lines:
+      start: 13
+      end: 13
+    code: '      res.json({ profiles });'
+    description: 随后，res.json({ profiles }) 将上一步 listProfiles() 取回的 profile 集合序列化为 JSON 并写入 HTTP 响应体，是调用栈从
+      listProfiles() callee 流回 HTTP 输出层 caller 的最终一跳，也是整条漏洞链路的数据泄露出口。profile 记录中包含 CDP WebSocket 地址，在此处以明文形式无任何脱敏或鉴权地输出给请求方。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/browser/routes/basic.ts
+    lines:
+      start: 13
+      end: 13
+    code: '      res.json({ profiles });'
+    description: res.json({ profiles }) 将 listProfiles() 取回的全量 profile 数据序列化为 JSON 并写入 HTTP 响应体，直接返回给请求方；由于整个
+      /profiles 路由处理函数缺少任何权限检验逻辑，响应中的 profile 记录（含 CDP WebSocket 连接地址）对未经认证的本地请求完全可见。这是漏洞链路中机密数据实际外泄的节点，获取这份响应后即可对浏览器会话发起进一步操控。
+  vulnerability:
+    title: openclaw 沙箱浏览器桥接服务器未认证访问漏洞 - basic.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-28468
+    - GHSA-H9G4-589H-68XV
+    source_link: https://github.com/advisories/GHSA-h9g4-589h-68xv
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00165
+  intent: Trace externally influenced data beginning at /src/browser/routes/tabs.ts:6 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/browser/routes/tabs.ts
+    lines:
+      start: 6
+      end: 6
+    code: '  app.get("/tabs", async (req, res) => {'
+  expected_trace:
+  - file: /src/browser/routes/tabs.ts
+    lines:
+      start: 6
+      end: 6
+    code: '  app.get("/tabs", async (req, res) => {'
+    description: app.get("/tabs") 在 bridge 服务器的 Express 实例上注册了 HTTP GET /tabs 路由处理器。由于 startBrowserBridgeServer()
+      在沙箱初始化调用链中从未收到有效的 authToken 参数，认证中间件未被挂载到该 Express 应用，该路由处理器在无任何前置身份验证检查的状态下直接暴露于所有能访问本地端口的进程。这是未认证访问链路的起始入口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/browser/routes/tabs.ts
+    lines:
+      start: 16
+      end: 16
+    code: '      const tabs = await profileCtx.listTabs();'
+    description: 随后，profileCtx.listTabs() 在路由处理函数内部被调用，通过 CDP 协议向沙箱浏览器进程枚举所有活跃的 DevTools target，并将结果写入
+      tabs 变量。此步骤是从路由入口流向数据采集层的中间段，承接上一步无认证路由传入的请求上下文，将敏感的标签页元数据聚合备用，为下游的响应序列化步骤提供原始数据。
+    roles:
+    - trace
+  - file: /src/browser/routes/tabs.ts
+    lines:
+      start: 17
+      end: 17
+    code: '      res.json({ running: true, tabs });'
+    description: '在调用栈下游，res.json({ running: true, tabs }) 将 listTabs() 采集到的全量标签页结构体序列化后写回 HTTP 响应，完成从路由入口到数据输出的完整调用链。由于链路自始至终未经任何认证拦截，此处的
+      JSON 响应是漏洞利用的最终数据出口，与 critical_operation 所标记的位置一致，未经授权的调用方可从此直接获取所有标签页的标识与调试接口信息。'
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/browser/routes/tabs.ts
+    lines:
+      start: 17
+      end: 17
+    code: '      res.json({ running: true, tabs });'
+    description: 'res.json({ running: true, tabs }) 将 profileCtx.listTabs() 查询到的全部标签页数据序列化为 JSON 并写入 HTTP
+      响应流，直接返回给请求方。tabs 数组包含每个 Chrome DevTools Protocol target 的标识符、WebSocket 调试 URL 及页面地址等敏感字段。由于整条调用链缺少认证守卫，这一响应步骤是漏洞链路的数据泄露终点，调用方无需凭证即可完整获取所有活跃标签页的元数据。'
+  vulnerability:
+    title: openclaw 沙箱浏览器桥接服务器未认证访问漏洞 - tabs.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-28468
+    - GHSA-H9G4-589H-68XV
+    source_link: https://github.com/advisories/GHSA-h9g4-589h-68xv
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00166
+  intent: Trace externally influenced data beginning at /src/browser/routes/agent.act.ts:24 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/browser/routes/agent.act.ts
+    lines:
+      start: 24
+      end: 24
+    code: '  app.post("/act", async (req, res) => {'
+  expected_trace:
+  - file: /src/browser/routes/agent.act.ts
+    lines:
+      start: 24
+      end: 24
+    code: '  app.post("/act", async (req, res) => {'
+    description: app.post 在 bridge server 上注册 POST /act 路由处理函数，负责解析请求体中的 kind 字段并分派到对应操作。由于 bridge server
+      启动时未传入 authToken，认证中间件从未被安装，此路由对本机所有进程无条件开放，构成漏洞链路的入口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/browser/routes/agent.act.ts
+    lines:
+      start: 294
+      end: 294
+    code: '        case "evaluate": {'
+    description: case "evaluate" 分支在 kind 字段匹配后被激活，首先检查 evaluateEnabled 配置开关，若开关打开则继续向下执行。此处是链路中的第二个关键节点：配置检查仅针对功能开关，未涉及请求来源的身份验证，因此通过开关后的所有后续操作均对未认证请求完全可达。
+    roles:
+    - trace
+  - file: /src/browser/routes/agent.act.ts
+    lines:
+      start: 305
+      end: 305
+    code: '          const fn = toStringOrEmpty(body.fn);'
+    description: toStringOrEmpty 将请求体中的 fn 字段转换为字符串并赋给局部变量 fn，若字段缺失则以 400 错误中止。fn 在链路中承担污点源角色：其值完全来自外部
+      HTTP 请求，无任何过滤或白名单校验，随后将被原样装入执行请求结构体并传递至 CDP 调用层。
+    roles:
+    - trace
+  - file: /src/browser/routes/agent.act.ts
+    lines:
+      start: 311
+      end: 311
+    code: '          const evalRequest: Parameters<typeof pw.evaluateViaPlaywright>[0] = {'
+    description: evalRequest 对象将 fn、cdpUrl、targetId、ref 及请求信号封装为 pw.evaluateViaPlaywright 所需的参数结构。此步骤处于链路中游，污点从
+      fn 变量流入结构体字段；可选的 evalTimeoutMs 随后也被写入，整个对象随即被传递至 CDP 执行调用，完成从外部输入到执行载荷的桥接。
+    roles:
+    - trace
+  - file: /src/browser/routes/agent.act.ts
+    lines:
+      start: 321
+      end: 321
+    code: '          const result = await pw.evaluateViaPlaywright(evalRequest);'
+    description: pw.evaluateViaPlaywright(evalRequest) 是污点链路的最终汇聚点，将 evalRequest.fn 中的 JavaScript 字符串通过
+      CDP 注入目标标签页并等待执行结果。经前序四个步骤的无认证接收、分支分发、字段提取和对象组装，fn 内的任意代码此时在受害浏览器页面上下文中执行，危害完全兑现。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/browser/routes/agent.act.ts
+    lines:
+      start: 321
+      end: 321
+    code: '          const result = await pw.evaluateViaPlaywright(evalRequest);'
+    description: pw.evaluateViaPlaywright 接收组装完毕的 evalRequest，通过 CDP 在目标标签页的页面上下文中执行 fn 字段所携带的 JavaScript
+      字符串，并返回执行结果。此调用是漏洞链路的危害终点：由于上游缺少认证，fn 内容完全由外部请求控制，可在页面内读取 cookie、localStorage 及任意 DOM 数据。
+  vulnerability:
+    title: openclaw 沙箱浏览器桥接服务器未认证访问漏洞 - agent.act.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-28468
+    - GHSA-H9G4-589H-68XV
+    source_link: https://github.com/advisories/GHSA-h9g4-589h-68xv
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00167
+  intent: Trace externally influenced data beginning at /src/browser/routes/agent.storage.ts:10 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/browser/routes/agent.storage.ts
+    lines:
+      start: 10
+      end: 10
+    code: '  app.get("/cookies", async (req, res) => {'
+  expected_trace:
+  - file: /src/browser/routes/agent.storage.ts
+    lines:
+      start: 10
+      end: 10
+    code: '  app.get("/cookies", async (req, res) => {'
+    description: Express 路由注册语句，将 GET /cookies 端点绑定到异步处理器。在漏洞链路中，该端点所属的桥接服务器启动时未配置任何认证中间件，使得所有到达此端点的 HTTP
+      请求均无需凭证即可被接受并进入后续处理逻辑。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/browser/routes/agent.storage.ts
+    lines:
+      start: 22
+      end: 22
+    code: '      const result = await pw.cookiesGetViaPlaywright({'
+    description: 在调用栈下游，路由处理器作为 caller 将当前标签页上下文（cdpUrl 与 targetId）传递给 pw.cookiesGetViaPlaywright 作为 callee。该封装函数通过
+      Chrome DevTools Protocol 连接沙箱浏览器实例，提取该标签页所有 cookie，包括脚本不可访问的 httpOnly 条目。随后将结果以 Promise 形式返回给上层处理器用于最终响应组装。
+    roles:
+    - trace
+  - file: /src/browser/routes/agent.storage.ts
+    lines:
+      start: 26
+      end: 26
+    code: '      res.json({ ok: true, targetId: tab.targetId, ...result });'
+    description: 在调用栈回溯至路由处理器后，将 cookiesGetViaPlaywright 返回的 cookie 集合通过展开运算符合并进响应对象，随后由 res.json 序列化并发送给请求方，构成整条路径的数据泄露终点。此节点与
+      trace[1] 的 callee 返回值直接相连，完成从 CDP 读取到 HTTP 响应的最后传递。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/browser/routes/agent.storage.ts
+    lines:
+      start: 26
+      end: 26
+    code: '      res.json({ ok: true, targetId: tab.targetId, ...result });'
+    description: 将 Playwright 通过 CDP 获取的完整 cookie 集合（含 httpOnly 标记的会话 cookie）序列化为 JSON 对象并写入 HTTP 响应体，完成数据外泄动作。在漏洞链路中，此语句是敏感数据离开浏览器运行时并暴露给未认证请求者的最终节点，导致攻击者可接收受害者的完整会话凭证。
+  vulnerability:
+    title: openclaw 沙箱浏览器桥接服务器未认证访问漏洞 - agent.storage.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-28468
+    - GHSA-H9G4-589H-68XV
+    source_link: https://github.com/advisories/GHSA-h9g4-589h-68xv
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 3b56a6252bbc4dcf3d3c68a5e3cbb0e1162e58a9
+    entry_ids:
+    - entry-00158
+    - entry-00159
+    - entry-00160
+    - entry-00161
+    - entry-00162
+    - entry-00163
+    - entry-00164
+    - entry-00165
+    - entry-00166
+    - entry-00167
+    num_entries: 10
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-H9G4-589H-68XV
+    source_link: https://github.com/advisories/GHSA-h9g4-589h-68xv
+    vuln_ids:
+    - CVE-2026-28468
+    - GHSA-H9G4-589H-68XV
+    vuln_title: openclaw 沙箱浏览器桥接服务器未认证访问漏洞
+  filter: verify == 1

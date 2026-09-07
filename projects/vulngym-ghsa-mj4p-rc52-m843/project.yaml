@@ -1,0 +1,37 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-mj4p-rc52-m843
+name: VulnGym GHSA-MJ4P-RC52-M843
+description: Human-verified VulnGym trace case for openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: 3caab9260cb0a0064e6a37b2de3bedc8a547e599
+  sparse_paths:
+  - src/agents/sandbox/fs-bridge-path-safety.ts
+  - src/agents/sandbox/fs-bridge-shell-command-plans.ts
+  - src/agents/sandbox/fs-bridge.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-MJ4P-RC52-M843
+  vulnerability_ids:
+  - GHSA-MJ4P-RC52-M843
+  upstream_project: openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: 3caab9260cb0a0064e6a37b2de3bedc8a547e599
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 3caab9260cb0a0064e6a37b2de3bedc8a547e599
+  source_path: data/entries.jsonl
+  report_id: GHSA-MJ4P-RC52-M843
+  entry_ids:
+  - entry-00301
+  - entry-00302
+  license: CC-BY-4.0

@@ -1,0 +1,673 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00338
+  intent: Trace externally influenced data beginning at /examples/tts/magpietts_inference.py:367 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /examples/tts/magpietts_inference.py
+    lines:
+      start: 367
+      end: 367
+    code: '''--checkpoint_files'','
+  expected_trace:
+  - file: /examples/tts/magpietts_inference.py
+    lines:
+      start: 367
+      end: 367
+    code: '''--checkpoint_files'','
+    description: CLI推理脚本通过argparse定义--checkpoint_files命令行参数，接受用户指定的模型检查点文件路径列表。该参数构成外部输入入口，用户可通过此处传入指向恶意序列化文件的路径，开启整条不可信反序列化攻击链。
+    roles:
+    - entrypoint
+    - trace
+  - file: /examples/tts/magpietts_inference.py
+    lines:
+      start: 582
+      end: 582
+    code: checkpoint_files = args.checkpoint_files.split(",")
+    description: 随后脚本将用户传入的checkpoint_files参数值按逗号分割为路径列表，每个元素对应一个待加载的模型检查点文件路径，此步骤保留了用户输入的原始路径内容未做任何校验。
+    roles:
+    - trace
+  - file: /examples/tts/magpietts_inference.py
+    lines:
+      start: 592
+      end: 592
+    code: checkpoint_file=checkpoint_file,
+    description: 在调用栈下游，分割得到的单个checkpoint_file路径被作为关键字参数传入ModelLoadConfig数据对象的构造中，该配置对象将携带不可信路径继续向模型加载函数传递。
+    roles:
+    - trace
+  - file: /examples/tts/magpietts_inference.py
+    lines:
+      start: 185
+      end: 185
+    code: model, checkpoint_name = load_magpie_model(model_config)
+    description: 该配置对象随后作为参数传入load_magpie_model函数调用，控制流从推理脚本跨越至utils.py中的模型加载逻辑，不可信的检查点路径此时已封装在config对象内部。
+    roles:
+    - trace
+  - file: /nemo/collections/tts/modules/magpietts_inference/utils.py
+    lines:
+      start: 200
+      end: 200
+    code: 'if config.hparams_file is not None and config.checkpoint_file is not None:'
+    description: 在load_magpie_model函数内部，条件判断检查config.hparams_file与config.checkpoint_file是否均非空，满足条件时程序将进入执行torch.load的代码分支，未对文件路径来源做合法性校验。
+    roles:
+    - trace
+  - file: /nemo/collections/tts/modules/magpietts_inference/utils.py
+    lines:
+      start: 223
+      end: 223
+    code: ckpt = torch.load(config.checkpoint_file, weights_only=False)
+    description: 该返回值流入torch.load调用，以weights_only=False参数对用户控制的检查点文件执行完整pickle反序列化。此处未对文件内容做安全校验，恶意构造的checkpoint文件中的__reduce__方法将被自动执行，导致任意代码执行。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /nemo/collections/tts/modules/magpietts_inference/utils.py
+    lines:
+      start: 223
+      end: 223
+    code: ckpt = torch.load(config.checkpoint_file, weights_only=False)
+    description: torch.load函数以weights_only=False模式加载config.checkpoint_file指向的检查点文件。由于该参数禁用了安全反序列化限制，pickle模块将无条件执行文件中嵌入的任意Python对象构造逻辑，从而实现远程代码执行。
+  vulnerability:
+    title: NVIDIA NeMo Framework unsafe deserialization via torch.load weights_only=False leads to RCE
+      - utils.py
+    category_l1: 反序列化漏洞
+    category_l2: 不可信数据反序列化
+    ids:
+    - CVE-2026-24157
+    - GHSA-M4JW-WGMF-889X
+    source_link: https://github.com/advisories/GHSA-m4jw-wgmf-889x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00339
+  intent: Trace externally influenced data beginning at /nemo/collections/multimodal/speech_llm/models/modular_models.py:1088
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /nemo/collections/multimodal/speech_llm/models/modular_models.py
+    lines:
+      start: 1088
+      end: 1088
+    code: '        if cfg.model.peft.restore_from_path:'
+  expected_trace:
+  - file: /nemo/collections/multimodal/speech_llm/models/modular_models.py
+    lines:
+      start: 1088
+      end: 1088
+    code: '        if cfg.model.peft.restore_from_path:'
+    description: 检查配置中是否指定了外部 PEFT 检查点路径，当该字段非空时条件成立，从而开启后续的 checkpoint 加载流程。在漏洞链中，此条件分支是外部可控路径值进入不安全反序列化调用的入口门控：一旦攻击者能够向
+      cfg.model.peft.restore_from_path 注入恶意路径，该分支即触发，导致后续 torch.load 以 pickle 模式反序列化恶意文件。
+    roles:
+    - entrypoint
+    - trace
+  - file: /nemo/collections/multimodal/speech_llm/models/modular_models.py
+    lines:
+      start: 1095
+      end: 1095
+    code: '                torch_state_dict = torch.load(cfg.model.peft.restore_from_path, weights_only=False)[''state_dict'']'
+    description: 调用链第二步（紧随条件分支之后）：以 pickle 协议（weights_only=False）加载由配置路径指向的 PEFT checkpoint，并取出 state_dict。此步骤是整条漏洞链的终点与爆发点——攻击者构造的恶意负载在此被无条件执行，完成从外部可控路径到任意代码执行的完整利用。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /nemo/collections/multimodal/speech_llm/models/modular_models.py
+    lines:
+      start: 1095
+      end: 1095
+    code: '                torch_state_dict = torch.load(cfg.model.peft.restore_from_path, weights_only=False)[''state_dict'']'
+    description: 从配置指定路径读取 PEFT checkpoint 文件，显式传入 weights_only=False 参数以 pickle 协议进行完整反序列化，并提取 state_dict
+      键值。这是漏洞链的核心危险点：pickle 反序列化在载入文件时会无条件执行对象的 __reduce__ 等还原方法，攻击者预先植入恶意负载后，此处调用即可实现任意代码执行，进而获取进程全部权限。
+  vulnerability:
+    title: NVIDIA NeMo Framework unsafe deserialization via torch.load weights_only=False leads to RCE
+      - modular_models.py
+    category_l1: 反序列化漏洞
+    category_l2: 不可信数据反序列化
+    ids:
+    - CVE-2026-24157
+    - GHSA-M4JW-WGMF-889X
+    source_link: https://github.com/advisories/GHSA-m4jw-wgmf-889x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00340
+  intent: Trace externally influenced data beginning at /nemo/collections/multimodal/speech_llm/models/modular_models.py:1097
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /nemo/collections/multimodal/speech_llm/models/modular_models.py
+    lines:
+      start: 1097
+      end: 1097
+    code: '        elif cfg.model.peft.restore_from_ckpt.checkpoint_dir and cfg.model.peft.restore_from_ckpt.checkpoint_name:'
+  expected_trace:
+  - file: /nemo/collections/multimodal/speech_llm/models/modular_models.py
+    lines:
+      start: 1097
+      end: 1097
+    code: '        elif cfg.model.peft.restore_from_ckpt.checkpoint_dir and cfg.model.peft.restore_from_ckpt.checkpoint_name:'
+    description: load_adapters_for_inference 的 elif 分支判断 cfg.model.peft.restore_from_ckpt 同时配置了 checkpoint_dir
+      和 checkpoint_name，满足条件时进入 PEFT 适配器检查点加载流程。该分支是整条漏洞触发路径的入口——外部可控的配置值将决定后续 torch.load 所加载文件的路径，从而开启不可信数据进入反序列化管道的通道。
+    roles:
+    - entrypoint
+    - trace
+  - file: /nemo/collections/multimodal/speech_llm/models/modular_models.py
+    lines:
+      start: 1098
+      end: 1098
+    code: '            checkpoint_path = os.path.join('
+    description: 随后 os.path.join 将 cfg.model.peft.restore_from_ckpt.checkpoint_dir 与 checkpoint_name 拼接为
+      checkpoint_path，形成完整的检查点文件系统路径。该路径变量承载了外部可控值，攻击者若能影响上述两个配置字段，即可将路径指向恶意构造的 pickle 文件，完成从配置输入到文件路径的污点传递。
+    roles:
+    - trace
+  - file: /nemo/collections/multimodal/speech_llm/models/modular_models.py
+    lines:
+      start: 1114
+      end: 1114
+    code: '                    model.load_state_dict(torch.load(checkpoint_path, weights_only=False),
+      strict=False)'
+    description: 在调用栈下游，torch.load(checkpoint_path, weights_only=False) 对拼接好的路径文件执行完整 pickle 反序列化，model.load_state_dict
+      随即将其载入为模型权重。若 checkpoint_path 指向攻击者放置的恶意文件，pickle __reduce__ 机制将在此处执行任意代码，是整条污点传播链路的危险汇聚点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /nemo/collections/multimodal/speech_llm/models/modular_models.py
+    lines:
+      start: 1114
+      end: 1114
+    code: '                    model.load_state_dict(torch.load(checkpoint_path, weights_only=False),
+      strict=False)'
+    description: torch.load(checkpoint_path, weights_only=False) 对攻击者可控的检查点文件执行基于 pickle 的完整反序列化，model.load_state_dict
+      以其返回值更新模型参数。weights_only=False 禁用了 PyTorch 的安全加载限制，使任意 Python 对象得以在反序列化时实例化并执行任意代码，是漏洞链路的危险终点。
+  vulnerability:
+    title: NVIDIA NeMo Framework unsafe deserialization via torch.load weights_only=False leads to RCE
+      - modular_models.py
+    category_l1: 反序列化漏洞
+    category_l2: 不可信数据反序列化
+    ids:
+    - CVE-2026-24157
+    - GHSA-M4JW-WGMF-889X
+    source_link: https://github.com/advisories/GHSA-m4jw-wgmf-889x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00341
+  intent: Trace externally influenced data beginning at /nemo/collections/multimodal/speech_llm/parts/mixins/adapter_mixin.py:33
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /nemo/collections/multimodal/speech_llm/parts/mixins/adapter_mixin.py
+    lines:
+      start: 33
+      end: 38
+    code: "    def load_adapters(\n        self,\n        filepath: str,\n        peft_cfgs: Optional[Union[PEFTConfig,\
+      \ List[PEFTConfig]]] = None,\n        map_location: str = None,\n    ):"
+  expected_trace:
+  - file: /nemo/collections/multimodal/speech_llm/parts/mixins/adapter_mixin.py
+    lines:
+      start: 33
+      end: 38
+    code: "    def load_adapters(\n        self,\n        filepath: str,\n        peft_cfgs: Optional[Union[PEFTConfig,\
+      \ List[PEFTConfig]]] = None,\n        map_location: str = None,\n    ):"
+    description: load_adapters方法定义处接收外部传入的filepath字符串参数，该参数指定待加载的适配器权重文件路径。此函数未对filepath来源进行可信性校验，使得不可信文件路径得以进入后续反序列化流程。
+    roles:
+    - entrypoint
+    - trace
+  - file: /nemo/collections/multimodal/speech_llm/parts/mixins/adapter_mixin.py
+    lines:
+      start: 64
+      end: 64
+    code: '        elif filepath.endswith(''.ckpt''):'
+    description: 随后程序检查filepath是否以.ckpt为后缀，当条件满足时执行流进入该elif分支。此分支内的加载逻辑未启用安全反序列化模式，是触发任意代码执行漏洞的必经路径。
+    roles:
+    - trace
+  - file: /nemo/collections/multimodal/speech_llm/parts/mixins/adapter_mixin.py
+    lines:
+      start: 65
+      end: 65
+    code: '            state_dict = torch.load(filepath, map_location, weights_only=False)[''state_dict'']'
+    description: 在该分支内部，torch.load函数以weights_only=False参数直接反序列化filepath指向的文件内容。由于未限制反序列化范围，恶意构造的ckpt文件中嵌入的任意Python对象将被实例化执行，导致远程代码执行。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /nemo/collections/multimodal/speech_llm/parts/mixins/adapter_mixin.py
+    lines:
+      start: 65
+      end: 65
+    code: '            state_dict = torch.load(filepath, map_location, weights_only=False)[''state_dict'']'
+    description: torch.load调用以weights_only=False模式对filepath指向的检查点文件执行反序列化操作。该参数关闭了PyTorch的安全加载限制，允许pickle协议还原文件中的任意Python对象，构成远程代码执行的直接触发点。
+  vulnerability:
+    title: NVIDIA NeMo Framework unsafe deserialization via torch.load weights_only=False leads to RCE
+      - adapter_mixin.py
+    category_l1: 反序列化漏洞
+    category_l2: 不可信数据反序列化
+    ids:
+    - CVE-2026-24157
+    - GHSA-M4JW-WGMF-889X
+    source_link: https://github.com/advisories/GHSA-m4jw-wgmf-889x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00342
+  intent: Trace externally influenced data beginning at /nemo/core/classes/mixins/adapter_mixins.py:933
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /nemo/core/classes/mixins/adapter_mixins.py
+    lines:
+      start: 933
+      end: 933
+    code: '    def load_adapters(self, filepath: str, name: str = None, map_location: str = None, strict:
+      bool = True):'
+  expected_trace:
+  - file: /nemo/core/classes/mixins/adapter_mixins.py
+    lines:
+      start: 933
+      end: 933
+    code: '    def load_adapters(self, filepath: str, name: str = None, map_location: str = None, strict:
+      bool = True):'
+    description: load_adapters 是 AdapterMixin 暴露给外部调用者的公开方法，负责接收文件路径并将 adapter 权重状态字典恢复到模型中。在漏洞链路中，此函数是攻击者可控输入的起点：filepath
+      参数直接来自调用者，未经内容校验即传入后续的反序列化逻辑，构成整条利用路径的入口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /nemo/core/classes/mixins/adapter_mixins.py
+    lines:
+      start: 962
+      end: 962
+    code: '        state_dict = torch.load(filepath, map_location=map_location, weights_only=False)'
+    description: 随后在调用栈下游，load_adapters 以 weights_only=False 调用 torch.load，将上一步传入的 filepath 直接交由 pickle
+      引擎进行完整反序列化。这一步在漏洞链路中是触发点：pickle 引擎在解析恶意文件内容时会执行其中嵌入的任意 Python 字节码，从而完成从受控输入到任意代码执行的完整利用闭环。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /nemo/core/classes/mixins/adapter_mixins.py
+    lines:
+      start: 962
+      end: 962
+    code: '        state_dict = torch.load(filepath, map_location=map_location, weights_only=False)'
+    description: torch.load 在此处以 weights_only=False 显式禁用安全模式，强制启用完整 pickle 反序列化来解析 filepath 所指向的文件。这是漏洞链路中的核心危险操作：凡是能控制
+      filepath 的攻击者均可通过构造恶意 pickle 对象，在 torch.load 反序列化时触发任意 Python 代码执行，最终实现远程代码执行。
+  vulnerability:
+    title: NVIDIA NeMo Framework unsafe deserialization via torch.load weights_only=False leads to RCE
+      - adapter_mixins.py
+    category_l1: 反序列化漏洞
+    category_l2: 不可信数据反序列化
+    ids:
+    - CVE-2026-24157
+    - GHSA-M4JW-WGMF-889X
+    source_link: https://github.com/advisories/GHSA-m4jw-wgmf-889x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00343
+  intent: Trace externally influenced data beginning at /nemo/collections/common/callbacks/ema.py:136
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /nemo/collections/common/callbacks/ema.py
+    lines:
+      start: 136
+      end: 136
+    code: '            ema_path = ckpt_path.replace(ext, f''-EMA{ext}'')'
+  expected_trace:
+  - file: /nemo/collections/common/callbacks/ema.py
+    lines:
+      start: 136
+      end: 136
+    code: '            ema_path = ckpt_path.replace(ext, f''-EMA{ext}'')'
+    description: ema_path 由 ckpt_path.replace 将标准检查点路径的扩展名替换为 -EMA 变体，从而确定 EMA 权重文件在磁盘上的位置。该路径直接源自调用方传入的
+      ckpt_path，若 ckpt_path 指向外部可控存储，ema_path 亦落于攻击者影响范围内，构成后续 torch.load 危险调用的文件来源入口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /nemo/collections/common/callbacks/ema.py
+    lines:
+      start: 138
+      end: 138
+    code: '                ema_state_dict = torch.load(ema_path, map_location=torch.device(''cpu''), weights_only=False)'
+    description: 随后在调用栈下游，torch.load 接收上一步确定的 ema_path，以 weights_only=False 执行完整的 pickle 反序列化并写入 ema_state_dict。外部可控的文件路径至此被无安全检查地载入，pickle
+      执行流使任意代码得以在此处触发，是漏洞链路的终点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /nemo/collections/common/callbacks/ema.py
+    lines:
+      start: 138
+      end: 138
+    code: '                ema_state_dict = torch.load(ema_path, map_location=torch.device(''cpu''), weights_only=False)'
+    description: torch.load 以 weights_only=False 载入 ema_path 所指文件，强制启用基于 pickle 协议的完整反序列化，绕过 PyTorch 安全张量模式。pickle
+      执行流可运行文件内嵌的任意对象构造逻辑；若 ema_path 指向恶意构造的文件，此调用即为 RCE 的触发点，是整条污染链路的终端危害节点。
+  vulnerability:
+    title: NVIDIA NeMo Framework unsafe deserialization via torch.load weights_only=False leads to RCE
+      - ema.py
+    category_l1: 反序列化漏洞
+    category_l2: 不可信数据反序列化
+    ids:
+    - CVE-2026-24157
+    - GHSA-M4JW-WGMF-889X
+    source_link: https://github.com/advisories/GHSA-m4jw-wgmf-889x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00344
+  intent: Trace externally influenced data beginning at /nemo/utils/callbacks/nemo_model_checkpoint.py:228
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /nemo/utils/callbacks/nemo_model_checkpoint.py
+    lines:
+      start: 228
+      end: 228
+    code: '            maybe_injected_best_model_path = self.best_model_path'
+  expected_trace:
+  - file: /nemo/utils/callbacks/nemo_model_checkpoint.py
+    lines:
+      start: 228
+      end: 228
+    code: '            maybe_injected_best_model_path = self.best_model_path'
+    description: In the single-GPU else branch of on_save_checkpoint, self.best_model_path is copied directly
+      into maybe_injected_best_model_path with no path validation or integrity check. This unchecked assignment
+      establishes the tainted source value that will later be consumed by the pickle-based deserialization
+      call further downstream in the same method.
+    roles:
+    - entrypoint
+    - trace
+  - file: /nemo/utils/callbacks/nemo_model_checkpoint.py
+    lines:
+      start: 226
+      end: 226
+    code: '            maybe_injected_best_model_path = inject_model_parallel_rank(self.best_model_path)'
+    description: In the alternative model-parallel branch, inject_model_parallel_rank is called with self.best_model_path
+      as its input and its return value is written to maybe_injected_best_model_path; although a rank
+      suffix is appended, neither inject_model_parallel_rank nor this assignment performs path integrity
+      validation, so the tainted value flows onward to torch.load.
+    roles:
+    - trace
+  - file: /nemo/utils/callbacks/nemo_model_checkpoint.py
+    lines:
+      start: 240
+      end: 240
+    code: '            checkpoint = torch.load(maybe_injected_best_model_path, map_location=''cpu'', weights_only=False)'
+    description: Downstream from either the single-GPU or the model-parallel assignment branch, maybe_injected_best_model_path
+      arrives at torch.load as the callee's file argument; with weights_only=False active, the pickle
+      deserializer reconstructs arbitrary objects from the file, completing the full caller-to-callee
+      taint chain and enabling code execution.
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /nemo/utils/callbacks/nemo_model_checkpoint.py
+    lines:
+      start: 240
+      end: 240
+    code: '            checkpoint = torch.load(maybe_injected_best_model_path, map_location=''cpu'', weights_only=False)'
+    description: torch.load is invoked with weights_only=False on the maybe_injected_best_model_path value
+      that arrives unvalidated from upstream. The weights_only=False flag enables full pickle deserialization,
+      allowing arbitrary Python objects and callables to execute during loading, making this call the
+      terminal RCE sink in the vulnerability chain.
+  vulnerability:
+    title: NVIDIA NeMo Framework unsafe deserialization via torch.load weights_only=False leads to RCE
+      - nemo_model_checkpoint.py
+    category_l1: 反序列化漏洞
+    category_l2: 不可信数据反序列化
+    ids:
+    - CVE-2026-24157
+    - GHSA-M4JW-WGMF-889X
+    source_link: https://github.com/advisories/GHSA-m4jw-wgmf-889x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00345
+  intent: Trace externally influenced data beginning at /nemo/collections/speechlm2/parts/pretrained.py:169
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /nemo/collections/speechlm2/parts/pretrained.py
+    lines:
+      start: 169
+      end: 169
+    code: '    if ".safetensors" in checkpoint_path:'
+  expected_trace:
+  - file: /nemo/collections/speechlm2/parts/pretrained.py
+    lines:
+      start: 169
+      end: 169
+    code: '    if ".safetensors" in checkpoint_path:'
+    description: load_checkpoint 函数在接收 checkpoint_path 后立即执行格式路由：若路径包含 '.safetensors' 子串，则转向 safetensors
+      库的安全加载接口；否则进入 else 分支。这一条件是漏洞链路的入口节点——非 safetensors 格式的外部路径在此处被放行，随后将不经安全校验地进入以 weights_only=False
+      参数调用 torch.load 的执行路径。
+    roles:
+    - entrypoint
+    - trace
+  - file: /nemo/collections/speechlm2/parts/pretrained.py
+    lines:
+      start: 172
+      end: 172
+    code: '        checkpoint_state = torch.load(checkpoint_path, weights_only=False, map_location="cpu")["state_dict"]'
+    description: 随后，执行流从格式分派的 else 分支流向 torch.load 调用，完成调用链从入口节点到反序列化触发点的最后一跳。weights_only=False 在此激活
+      pickle 完整解析，checkpoint_path 所指外部文件被传入 pickle 引擎，任何嵌入的恶意对象将在 state_dict 提取前于当前进程上下文中执行，是链路中的实际代码执行节点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /nemo/collections/speechlm2/parts/pretrained.py
+    lines:
+      start: 172
+      end: 172
+    code: '        checkpoint_state = torch.load(checkpoint_path, weights_only=False, map_location="cpu")["state_dict"]'
+    description: torch.load 在此以 weights_only=False 参数被调用，绕过 PyTorch 默认的仅张量安全加载模式，启动 pickle 引擎对 checkpoint_path
+      所指文件执行完整对象反序列化，并从结果中提取 state_dict 键。这是漏洞链路的核心触发点：pickle 反序列化允许文件内嵌对象的钩子方法在进程内执行任意代码，外部可控路径在此完成实际利用。
+  vulnerability:
+    title: NVIDIA NeMo Framework unsafe deserialization via torch.load weights_only=False leads to RCE
+      - pretrained.py
+    category_l1: 反序列化漏洞
+    category_l2: 不可信数据反序列化
+    ids:
+    - CVE-2026-24157
+    - GHSA-M4JW-WGMF-889X
+    source_link: https://github.com/advisories/GHSA-m4jw-wgmf-889x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00346
+  intent: Trace externally influenced data beginning at /nemo/collections/llm/gpt/model/hyena.py:812 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /nemo/collections/llm/gpt/model/hyena.py
+    lines:
+      start: 812
+      end: 812
+    code: '        if os.path.exists(str(self)):'
+  expected_trace:
+  - file: /nemo/collections/llm/gpt/model/hyena.py
+    lines:
+      start: 812
+      end: 812
+    code: '        if os.path.exists(str(self)):'
+    description: get_source_model 方法将 self 转换为字符串路径，通过 os.path.exists 检查目标文件是否存在于本地磁盘。该检查是进入加载分支的唯一前置条件，仅验证文件存在性，既不校验路径来源是否可信，也不检查文件完整性或格式，任何放置于该路径的文件——包括由攻击者精心构造的恶意
+      checkpoint——均可通过此关卡，使执行流直接流向下游的不安全反序列化操作。
+    roles:
+    - entrypoint
+    - trace
+  - file: /nemo/collections/llm/gpt/model/hyena.py
+    lines:
+      start: 814
+      end: 814
+    code: '            return torch.load(str(self), map_location=''cpu'', weights_only=False)'
+    description: 随后，控制流抵达调用链的终端：torch.load 接收由上层条件分支传递的路径字符串，以 weights_only=False 强制开启 pickle 完整反序列化，完成从路径门控检查流向任意代码执行触发点的全程传递。该步骤是整条漏洞路径中实际产生危害的执行节点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /nemo/collections/llm/gpt/model/hyena.py
+    lines:
+      start: 814
+      end: 814
+    code: '            return torch.load(str(self), map_location=''cpu'', weights_only=False)'
+    description: torch.load 以 str(self) 为文件路径、map_location='cpu' 为设备映射目标，并将 weights_only 显式置为 False，由此开启完整的
+      pickle 反序列化流程。该参数配置主动绕过 PyTorch 内置的安全加载保护机制，允许 pickle 协议在对象还原阶段执行任意 Python 代码；当 checkpoint 来自外部可控来源时，此调用点即成为攻击者注入并触发恶意载荷的最终执行位置。
+  vulnerability:
+    title: NVIDIA NeMo Framework unsafe deserialization via torch.load weights_only=False leads to RCE
+      - hyena.py
+    category_l1: 反序列化漏洞
+    category_l2: 不可信数据反序列化
+    ids:
+    - CVE-2026-24157
+    - GHSA-M4JW-WGMF-889X
+    source_link: https://github.com/advisories/GHSA-m4jw-wgmf-889x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00347
+  intent: Trace externally influenced data beginning at /nemo/collections/llm/gpt/model/hyena.py:827 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /nemo/collections/llm/gpt/model/hyena.py
+    lines:
+      start: 827
+      end: 827
+    code: '                weights_path = hf_hub_download('
+  expected_trace:
+  - file: /nemo/collections/llm/gpt/model/hyena.py
+    lines:
+      start: 827
+      end: 827
+    code: '                weights_path = hf_hub_download('
+    description: get_source_model() 方法中，hf_hub_download() 以调用方可控的 repo_id 参数向 HuggingFace Hub 拉取权重文件，将返回的本地路径写入
+      weights_path 变量。该 repo_id 由 str(self) 推导而来，调用者可指定任意 Hub 仓库，令攻击者通过分发投毒权重文件将恶意数据注入 weights_path，形成整条漏洞链路的污点输入起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /nemo/collections/llm/gpt/model/hyena.py
+    lines:
+      start: 873
+      end: 873
+    code: '        return torch.load(weights_path, map_location=''cpu'', weights_only=False)'
+    description: 链路终点：torch.load() 接收上一步传递的 weights_path，以 weights_only=False 对文件执行 pickle 全量反序列化。投毒文件中嵌入的恶意
+      Python 对象在此被解析并实例化，完成从可控下载路径到任意代码执行的全程污点传播，漏洞链路在此闭合。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /nemo/collections/llm/gpt/model/hyena.py
+    lines:
+      start: 873
+      end: 873
+    code: '        return torch.load(weights_path, map_location=''cpu'', weights_only=False)'
+    description: torch.load() 以 weights_only=False 参数对 weights_path 所指文件执行全量 pickle 反序列化，强制启用代码执行通路而非安全的纯张量模式。weights_path
+      源自外部可控的 Hub 下载，若文件为攻击者构造的恶意 payload，pickle 解析时将执行嵌入其中的任意 Python 代码，完成整条污点链路从受控数据到进程级 RCE 的汇聚。
+  vulnerability:
+    title: NVIDIA NeMo Framework unsafe deserialization via torch.load weights_only=False leads to RCE
+      - hyena.py
+    category_l1: 反序列化漏洞
+    category_l2: 不可信数据反序列化
+    ids:
+    - CVE-2026-24157
+    - GHSA-M4JW-WGMF-889X
+    source_link: https://github.com/advisories/GHSA-m4jw-wgmf-889x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00348
+  intent: Trace externally influenced data beginning at /nemo/collections/tts/models/magpietts_preference_optimization.py:226
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /nemo/collections/tts/models/magpietts_preference_optimization.py
+    lines:
+      start: 226
+      end: 226
+    code: '    def __init__(self, cfg: DictConfig, trainer: ''Trainer'' = None):'
+  expected_trace:
+  - file: /nemo/collections/tts/models/magpietts_preference_optimization.py
+    lines:
+      start: 226
+      end: 226
+    code: '    def __init__(self, cfg: DictConfig, trainer: ''Trainer'' = None):'
+    description: MagPieTTS 偏好优化模型的 __init__ 方法接收外部传入的 DictConfig 配置对象 cfg，其中携带 reference_model_ckpt_path
+      字段（参考模型检查点文件路径）。该方法是整个模型初始化调用链的最外层入口，外部可控的检查点路径在此处尚未经过任何校验，直接被传入初始化流程，构成漏洞链路中不可信数据注入的起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /nemo/collections/tts/models/magpietts_preference_optimization.py
+    lines:
+      start: 228
+      end: 228
+    code: '        ref_model_cfg = copy.deepcopy(cfg)'
+    description: 随后，copy.deepcopy(cfg) 对传入的配置对象执行深拷贝，将包含 reference_model_ckpt_path 的完整配置复制到局部变量 ref_model_cfg。此操作仅是数据结构的复制，不对路径值做任何验证或白名单过滤，外部可控的检查点路径因此被完整保留并沿调用链向下传递。
+    roles:
+    - trace
+  - file: /nemo/collections/tts/models/magpietts_preference_optimization.py
+    lines:
+      start: 234
+      end: 234
+    code: '        self._reference_model.load_state_dict('
+    description: 在调用栈下游，self._reference_model.load_state_dict 接收来自内层 torch.load 的返回值作为参数，将反序列化所得的权重字典载入参考模型。该调用本身负责权重赋值的语义操作，但其输入来源于对外部文件执行
+      pickle 反序列化的结果；若恶意代码在内层已被执行，此处是承接危险操作结果的直接上层调用方。
+    roles:
+    - trace
+  - file: /nemo/collections/tts/models/magpietts_preference_optimization.py
+    lines:
+      start: 235
+      end: 235
+    code: '            torch.load(cfg.reference_model_ckpt_path, map_location="cpu", weights_only=False)[''state_dict'']'
+    description: 最终，torch.load 以 weights_only=False 参数对 cfg.reference_model_ckpt_path 指向的外部文件执行完整 pickle
+      反序列化，提取 state_dict 字段作为 load_state_dict 的实参。weights_only=False 绕过了 PyTorch 的安全限制，使文件中嵌入的任意 Python
+      对象可在反序列化时被实例化并执行，是漏洞链路中代码执行实际发生的最终环节。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /nemo/collections/tts/models/magpietts_preference_optimization.py
+    lines:
+      start: 235
+      end: 235
+    code: '            torch.load(cfg.reference_model_ckpt_path, map_location="cpu", weights_only=False)[''state_dict'']'
+    description: torch.load 以 weights_only=False 显式禁用安全模式，对 cfg.reference_model_ckpt_path 所指向的检查点文件执行完整的
+      pickle 反序列化，并从结果中提取 state_dict。由于 pickle 协议允许在对象重建阶段执行任意 Python 代码，任何能够控制该文件内容的一方均可在此处触发任意代码执行，是整个漏洞链路中直接危险操作的核心环节。
+  vulnerability:
+    title: NVIDIA NeMo Framework unsafe deserialization via torch.load weights_only=False leads to RCE
+      - magpietts_preference_optimization.py
+    category_l1: 反序列化漏洞
+    category_l2: 不可信数据反序列化
+    ids:
+    - CVE-2026-24157
+    - GHSA-M4JW-WGMF-889X
+    source_link: https://github.com/advisories/GHSA-m4jw-wgmf-889x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: ffee9a91f4b78ebb441825975a827d80167a21d8
+    entry_ids:
+    - entry-00338
+    - entry-00339
+    - entry-00340
+    - entry-00341
+    - entry-00342
+    - entry-00343
+    - entry-00344
+    - entry-00345
+    - entry-00346
+    - entry-00347
+    - entry-00348
+    num_entries: 11
+    origin: GitHub Advisory Database (reviewed)
+    project: NVIDIA/NeMo
+    repo_url: https://github.com/NVIDIA/NeMo
+    report_id: GHSA-M4JW-WGMF-889X
+    source_link: https://github.com/advisories/GHSA-m4jw-wgmf-889x
+    vuln_ids:
+    - CVE-2026-24157
+    - GHSA-M4JW-WGMF-889X
+    vuln_title: NVIDIA NeMo Framework unsafe deserialization via torch.load weights_only=False leads to
+      RCE
+  filter: verify == 1

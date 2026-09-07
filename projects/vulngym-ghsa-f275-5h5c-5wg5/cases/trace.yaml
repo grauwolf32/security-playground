@@ -1,0 +1,190 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00385
+  intent: Trace externally influenced data beginning at /extensions/device-pair/index.ts:553 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /extensions/device-pair/index.ts
+    lines:
+      start: 553
+      end: 553
+    code: '        const gatewayClientScopes = Array.isArray(ctx.gatewayClientScopes)'
+  expected_trace:
+  - file: /extensions/device-pair/index.ts
+    lines:
+      start: 553
+      end: 553
+    code: '        const gatewayClientScopes = Array.isArray(ctx.gatewayClientScopes)'
+    description: gatewayClientScopes 在此处从网关请求上下文中提取，记录调用者持有的实际权限范围集合。该变量代表本次请求中调用者的全部 scope 凭据，是后续权限子集校验所需的核心输入；此处缺乏向下传递，构成权限绕过链路的起点。
+    roles:
+    - entrypoint
+  - file: /extensions/device-pair/index.ts
+    lines:
+      start: 576
+      end: 576
+    code: '        if (action === "approve") {'
+    description: 命令处理器在此处判断用户意图为 approve 操作，随即进入设备配对批准分支。这是整条执行路径中第一个确定性的分岔点，后续所有操作均在此分支内完成；进入 approve
+      路径后，调用者 scope 信息虽已存在于上层变量，但并未随调用链向下传递。
+    roles:
+    - trace
+  - file: /extensions/device-pair/index.ts
+    lines:
+      start: 614
+      end: 614
+    code: '          const approved = await approveDevicePairing(pending.requestId);'
+    description: approveDevicePairing 在此处被调用，仅传入 pending.requestId，未附带调用者权限范围作为第二参数。这一调用是权限信息彻底丢失的时刻，下游函数由此以
+      options=undefined 执行，跳过了所有 scope 子集校验，是漏洞实现权限提升的直接触发点。
+    roles:
+    - trace
+  - file: /src/infra/device-pairing.ts
+    lines:
+      start: 459
+      end: 459
+    code: '  const options ='
+    description: options 在此处从函数入参中解构赋值，若调用方未传入第二参数则取值为 undefined。该变量控制后续 scope 子集校验分支能否执行；当 options 为
+      undefined 时，下游对 options?.callerScopes 的可选链访问返回 undefined，致使校验逻辑完全不被触及。
+    roles:
+    - trace
+  - file: /src/infra/device-pairing.ts
+    lines:
+      start: 475
+      end: 475
+    code: '      const missingScope = resolveMissingRequestedScope({'
+    description: resolveMissingRequestedScope 在此处被调用，负责检测请求的设备 scope 是否超出调用者自身权限范围。然而该调用处于 options?.callerScopes
+      非空的守卫条件之内；由于条件不满足，此处永远不会执行，权限子集约束形同虚设，漏洞链路在此终结。
+    roles:
+    - trace
+  - file: /src/infra/device-pairing.ts
+    lines:
+      start: 471
+      end: 471
+    code: '    if (approvalRole && options?.callerScopes) {'
+    description: approvalRole 与 options?.callerScopes 在此处联合判断：仅当 options 携带调用者 scope 时才进入子集校验分支。由于调用者
+      scope 未被传入，options 始终为 undefined，该条件短路后校验逻辑被完全跳过，是漏洞成立的核心决策点。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/infra/device-pairing.ts
+    lines:
+      start: 471
+      end: 471
+    code: '    if (approvalRole && options?.callerScopes) {'
+    description: approvalRole 与 options?.callerScopes 在此处联合判断：仅当 options 携带调用者 scope 时才进入子集校验分支。由于调用者
+      scope 未被传入，options 始终为 undefined，该条件短路后校验逻辑被完全跳过，是漏洞成立的核心决策点。
+  vulnerability:
+    title: openclaw /pair approve 命令未将调用者 scope 传递至核心审批函数，导致低权限用户可绕过 scope 子集校验批准高权限设备配对请求，实现权限提升
+    category_l1: 业务逻辑
+    category_l2: BL-PRIV-ESC(特权提升)
+    ids:
+    - CVE-2026-33579
+    - GHSA-F275-5H5C-5WG5
+    - GHSA-HC5H-PMR3-3497
+    source_link: https://github.com/advisories/GHSA-f275-5h5c-5wg5
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00386
+  intent: Trace externally influenced data beginning at /extensions/device-pair/index.ts:577 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /extensions/device-pair/index.ts
+    lines:
+      start: 577
+      end: 581
+    code: "          if (\n            gatewayClientScopes &&\n            !gatewayClientScopes.includes(\"\
+      operator.pairing\") &&\n            !gatewayClientScopes.includes(\"operator.admin\")\n        \
+      \  ) {"
+  expected_trace:
+  - file: /extensions/device-pair/index.ts
+    lines:
+      start: 577
+      end: 581
+    code: "          if (\n            gatewayClientScopes &&\n            !gatewayClientScopes.includes(\"\
+      operator.pairing\") &&\n            !gatewayClientScopes.includes(\"operator.admin\")\n        \
+      \  ) {"
+    description: The if-block checks whether gatewayClientScopes includes operator.pairing or operator.admin,
+      acting as the surface-level authorization gate for the /pair approve handler. A caller who satisfies
+      this predicate proceeds into the approval flow, but gatewayClientScopes is never forwarded to approveDevicePairing
+      — the root omission that permits privilege escalation downstream.
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/infra/device-pairing.ts
+    lines:
+      start: 460
+      end: 462
+    code: "    typeof optionsOrBaseDir === \"string\" || optionsOrBaseDir === undefined\n      ? undefined\n\
+      \      : optionsOrBaseDir;"
+    description: Subsequently, upon entering approveDevicePairing from the extension handler, the ternary
+      expression resolves optionsOrBaseDir to undefined because no second argument was passed, setting
+      options to undefined. This absence of callerScopes disables every guard that depends on options?.callerScopes,
+      rendering all scope-based checks in the function inoperative.
+    roles:
+    - trace
+  - file: /src/infra/device-pairing.ts
+    lines:
+      start: 470
+      end: 470
+    code: '    const approvalRole = resolvePendingApprovalRole(pending);'
+    description: Further down the call stack inside approveDevicePairing, resolvePendingApprovalRole derives
+      the approval role for this pairing request. The resulting approvalRole is non-null for elevated-scope
+      requests, but the subsequent scope comparison consults options?.callerScopes, which is undefined;
+      the guard block is never entered, making approvalRole a dead computation with no access control
+      effect.
+    roles:
+    - trace
+  - file: /src/infra/device-pairing.ts
+    lines:
+      start: 480
+      end: 482
+    code: "      if (missingScope) {\n        return { status: \"forbidden\", missingScope };\n      }"
+    description: At the terminal step of the call chain, the missingScope check would return a forbidden
+      response if the caller lacked the required scope. Because options was undefined throughout, resolveMissingRequestedScope
+      was never invoked and missingScope was never set; this branch is unreachable in the exploit path,
+      allowing pairing approval to complete unconditionally at the core layer.
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/infra/device-pairing.ts
+    lines:
+      start: 480
+      end: 482
+    code: "      if (missingScope) {\n        return { status: \"forbidden\", missingScope };\n      }"
+    description: The missingScope guard is the intended enforcement point where approveDevicePairing rejects
+      callers with insufficient scopes for the required approval role. In the exploit path, missingScope
+      is never populated because options.callerScopes was absent, so this branch is unreachable and any
+      pairing request completes regardless of the caller's actual privilege level.
+  vulnerability:
+    title: openclaw /pair approve 命令未将调用者 scope 传递至核心审批函数，导致低权限用户可绕过 scope 子集校验批准高权限设备配对请求，实现权限提升
+    category_l1: 业务逻辑
+    category_l2: BL-PRIV-ESC(特权提升)
+    ids:
+    - CVE-2026-33579
+    - GHSA-F275-5H5C-5WG5
+    - GHSA-HC5H-PMR3-3497
+    source_link: https://github.com/advisories/GHSA-f275-5h5c-5wg5
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 2e23d44491c621e293925c8a624f6c50c1b762fe
+    entry_ids:
+    - entry-00385
+    - entry-00386
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-F275-5H5C-5WG5
+    source_link: https://github.com/advisories/GHSA-f275-5h5c-5wg5
+    vuln_ids:
+    - CVE-2026-33579
+    - GHSA-F275-5H5C-5WG5
+    - GHSA-HC5H-PMR3-3497
+    vuln_title: openclaw /pair approve 命令未将调用者 scope 传递至核心审批函数，导致低权限用户可绕过 scope 子集校验批准高权限设备配对请求，实现权限提升
+  filter: verify == 1

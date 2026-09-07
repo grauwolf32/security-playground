@@ -1,0 +1,130 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00393
+  intent: Trace externally influenced data beginning at /src/commands/onboard-remote.ts:74 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/commands/onboard-remote.ts
+    lines:
+      start: 74
+      end: 74
+    code: '  if (wantsDiscover) {'
+  expected_trace:
+  - file: /src/commands/onboard-remote.ts
+    lines:
+      start: 74
+      end: 74
+    code: '  if (wantsDiscover) {'
+    description: wantsDiscover 为真时，promptRemoteGatewayConfig 进入 Bonjour/mDNS 发现子路径，这是漏洞链路的触发条件。此分支标志着外部不可控的网络发现数据开始流入配置逻辑，而函数在整条路径上均未插入显式信任确认。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/commands/onboard-remote.ts
+    lines:
+      start: 79
+      end: 79
+    code: '    const beacons = await discoverGatewayBeacons({ timeoutMs: 2000, wideAreaDomain });'
+    description: 随后，discoverGatewayBeacons 被调用，以 2 秒超时对局域网或 Wide Area 域进行 mDNS/Bonjour 扫描，返回 beacons 数组。beacons
+      中的 host 与 port 字段来源于网络广播，属于外部不可验证输入，是整条数据流的第一个不可信来源。
+    roles:
+    - trace
+  - file: /src/commands/onboard-remote.ts
+    lines:
+      start: 82
+      end: 82
+    code: '    if (beacons.length > 0) {'
+    description: 在调用栈下游，beacons.length > 0 判断筛选出发现结果非空的情形，随即进入用户选择界面。此分支决定了外部 beacon 数据是否进一步参与后续逻辑；一旦进入，用户便会看到由不可信
+      mDNS 数据填充的选项列表。
+    roles:
+    - trace
+  - file: /src/commands/onboard-remote.ts
+    lines:
+      start: 93
+      end: 93
+    code: '      if (selection !== "manual") {'
+    description: 用户从 beacon 列表中选择了非 manual 项后，selection !== "manual" 分支将所选索引解析为 selectedBeacon。此步骤将用户的选择与特定
+      beacon 对象绑定，把 mDNS 广播的端点数据与后续配置流程挂钩，且并未在此处对 beacon 来源进行身份校验。
+    roles:
+    - trace
+  - file: /src/commands/onboard-remote.ts
+    lines:
+      start: 100
+      end: 100
+    code: '  if (selectedBeacon) {'
+    description: 随后 selectedBeacon 非空条件成立，代码从 beacon 中提取 target.endpoint（含 host 与 port）并进入连接方式选择分支。此处是将
+      mDNS 来源数据向 suggestedUrl 写入的直接前驱，缺失的信任确认步骤本应插入于此之前。
+    roles:
+    - trace
+  - file: /src/commands/onboard-remote.ts
+    lines:
+      start: 114
+      end: 114
+    code: '      if (mode === "direct") {'
+    description: 当 mode === "direct" 时，函数直接以 mDNS beacon 提供的 host 与 port 拼装 suggestedUrl = wss://${host}:${port}，并展示提示信息。整个拼装过程没有经过
+      prompter.confirm 确认或 TLS 指纹记录，已发现端点的 URL 在此被无条件接受。
+    roles:
+    - trace
+  - file: /src/commands/onboard-remote.ts
+    lines:
+      start: 138
+      end: 138
+    code: '  const urlInput = await prompter.text({'
+    description: 随后 prompter.text 以 suggestedUrl（可能来自 mDNS 端点）作为 initialValue 展示给用户，请求填写 Gateway WebSocket
+      URL。缺失的信任确认门控（prompter.confirm）本应在此步骤之前出现，以阻止不可信 URL 无声预填。
+    roles:
+    - trace
+  - file: /src/commands/onboard-remote.ts
+    lines:
+      start: 143
+      end: 143
+    code: '  const url = ensureWsUrl(String(urlInput));'
+    description: 在调用栈下游，ensureWsUrl 对 urlInput（用户提交或默认接受的 suggestedUrl）做规范化处理，将结果存入 url 变量。至此，mDNS 来源的
+      host:port 信息已固化为最终 URL 字符串，将在链路末端被直接嵌入返回的配置对象。
+    roles:
+    - trace
+  - file: /src/commands/onboard-remote.ts
+    lines:
+      start: 225
+      end: 225
+    code: '  return {'
+    description: return { 作为链路的汇聚终点，将整合了 url、token/password 的新 OpenClawConfig 对象返回给调用方。若上游路径走过了 mDNS 发现且未经信任确认，url
+      中的不可信端点至此正式写入配置结构，完成从 beacon 广播到持久化配置的完整污染路径。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/commands/onboard-remote.ts
+    lines:
+      start: 225
+      end: 225
+    code: '  return {'
+    description: return { 是 promptRemoteGatewayConfig 的最终汇出点，将包含 url 字段的新配置对象返回给调用方。若 url 来源于 mDNS 发现且经历了未经信任确认的路径，此处的返回将把不可信端点永久写入调用方持有的
+      OpenClawConfig 结构，成为漏洞链路的终端落点。
+  vulnerability:
+    title: OpenClaw CLI onboard-remote 缺少 gateway 信任确认导致 MITM（GHSA-3cw3-5vxw-g2h3）
+    category_l1: 业务逻辑
+    category_l2: BL-ORIGIN-INTEGRITY(来源/签名/完整性校验缺失)
+    ids:
+    - GHSA-3CW3-5VXW-G2H3
+    source_link: https://github.com/advisories/GHSA-3cw3-5vxw-g2h3
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: c9d68fb9c2e6e11f9aa311d1ffc81d64659b2ca2
+    entry_ids:
+    - entry-00393
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-3CW3-5VXW-G2H3
+    source_link: https://github.com/advisories/GHSA-3cw3-5vxw-g2h3
+    vuln_ids:
+    - GHSA-3CW3-5VXW-G2H3
+    vuln_title: OpenClaw CLI onboard-remote 缺少 gateway 信任确认导致 MITM（GHSA-3cw3-5vxw-g2h3）
+  filter: verify == 1

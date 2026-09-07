@@ -1,0 +1,131 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00057
+  intent: Trace externally influenced data beginning at /src/lib/components/chat/MessageInput/CommandSuggestionList.svelte:97
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/lib/components/chat/MessageInput/CommandSuggestionList.svelte
+    lines:
+      start: 97
+      end: 97
+    code: insertTextHandler(data.content);
+  expected_trace:
+  - file: /src/lib/components/chat/MessageInput/CommandSuggestionList.svelte
+    lines:
+      start: 97
+      end: 97
+    code: insertTextHandler(data.content);
+    description: insertTextHandler 以 data.content 为实参被调用，将补全列表中用户选中的提示词 content 字段注入插入处理流程；data.content
+      直接源自后端持久化的提示词记录，在此处未经任何过滤便向下游传递，构成整条漏洞利用链的触发起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /backend/open_webui/routers/prompts.py
+    lines:
+      start: 47
+      end: 47
+    code: '@router.post("/create", response_model=Optional[PromptModel])'
+    description: '@router.post("/create") 注册提示词创建接口，授权用户可通过此端点向数据库写入任意 content 字段；恶意构造的 HTML 字符串经此接口被持久化存储，成为前端后续加载与渲染时
+      XSS 的载荷来源，是漏洞链路中载荷写入的持久化节点。'
+    roles:
+    - trace
+  - file: /src/lib/components/chat/MessageInput/CommandSuggestionList.svelte
+    lines:
+      start: 30
+      end: 30
+    code: prompts.set(await getPrompts(localStorage.token));
+    description: getPrompts 向后端请求全量提示词列表，返回结果随即经 prompts.set 写入 Svelte store；由前一步持久化的恶意 content 在此步骤被拉取至前端内存，使恶意条目在补全列表中变为可被用户选中的状态。
+    roles:
+    - trace
+  - file: /src/lib/components/chat/MessageInput/CommandSuggestionList.svelte
+    lines:
+      start: 93
+      end: 93
+    code: onSelect={(e) => {
+    description: onSelect 回调在用户从补全列表中点选提示词条目时被激活；该处理函数接收选中项并将其数据向 insertTextHandler 方向传递，将界面操作转化为内容插入调用，是交互层与插入逻辑之间的衔接节点。
+    roles:
+    - trace
+  - file: /src/lib/components/chat/MessageInput.svelte
+    lines:
+      start: 324
+      end: 324
+    code: const replaceCommandWithText = (text) => {
+    description: replaceCommandWithText 定义了将斜杠命令占位符替换为提示词正文的处理逻辑，接收由 onSelect 向下传递的 text 参数；随后该函数将内容路由至
+      RichTextInput 的 insertTextHandler，使原始字符串在未经净化的情况下继续向渲染层流动。
+    roles:
+    - trace
+  - file: /src/lib/components/chat/MessageInput.svelte
+    lines:
+      start: 1207
+      end: 1207
+    code: insertPromptAsRichText={$settings?.insertPromptAsRichText ?? false}
+    description: insertPromptAsRichText 属性将 $settings.insertPromptAsRichText 配置值以 prop 形式向 RichTextInput
+      组件注入；该布尔标志直接控制下游是否进入 innerHTML 赋值分支，当用户启用此选项时，在调用栈下游的 HTML 解析路径随即被激活。
+    roles:
+    - trace
+  - file: /src/lib/components/common/RichTextInput.svelte
+    lines:
+      start: 338
+      end: 338
+    code: if (insertPromptAsRichText) {
+    description: if (insertPromptAsRichText) 依据由前一步传入的 prop 值决定执行路径；条件为真时进入富文本插入分支，后续代码将对 htmlContent
+      执行 innerHTML 赋值，该判断是安全路径与危险路径的唯一分叉点，直接决定漏洞利用路径是否开启。
+    roles:
+    - trace
+  - file: /src/lib/components/common/RichTextInput.svelte
+    lines:
+      start: 347
+      end: 348
+    code: "const tempDiv = document.createElement('div');\n\t\t\ttempDiv.innerHTML = htmlContent;"
+    description: document.createElement('div') 创建临时节点，随后 tempDiv.innerHTML 直接接收 htmlContent 字符串并触发浏览器
+      HTML 解析；该赋值前未调用任何净化函数，含有脚本标签的内容在此被执行，完成由持久化写入、前端加载、用户触发逐步推进的存储型 XSS 链路终点。
+    roles:
+    - trace
+  - file: /src/lib/components/common/RichTextInput.svelte
+    lines:
+      start: 348
+      end: 348
+    code: tempDiv.innerHTML = htmlContent;
+    description: tempDiv.innerHTML = htmlContent 将 marked.parse() 输出的 HTML 字符串直接赋值给 DOM 节点，使浏览器对其内容进行完整解析；此赋值前缺少净化处理，当
+      htmlContent 携带可执行脚本时，浏览器在此完成脚本注入，是整条链路的最终利用点。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/lib/components/common/RichTextInput.svelte
+    lines:
+      start: 348
+      end: 348
+    code: tempDiv.innerHTML = htmlContent;
+    description: tempDiv.innerHTML = htmlContent 将 marked.parse() 输出的 HTML 字符串直接赋值给 DOM 节点，使浏览器对其内容进行完整解析；此赋值前缺少净化处理，当
+      htmlContent 携带可执行脚本时，浏览器在此完成脚本注入，是整条链路的最终利用点。
+  vulnerability:
+    title: Open WebUI Stored DOM XSS via Prompt Insertion Rich Text Feature
+    category_l1: XSS
+    category_l2: Stored XSS
+    ids:
+    - CVE-2025-64495
+    - GHSA-W7XJ-8FX7-WFCH
+    source_link: https://github.com/advisories/GHSA-w7xj-8fx7-wfch
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: false
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 9942de8011d4b5a141ac507c974c061c0cdad59a
+    entry_ids:
+    - entry-00057
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: open-webui
+    repo_url: https://github.com/open-webui/open-webui
+    report_id: GHSA-W7XJ-8FX7-WFCH
+    source_link: https://github.com/advisories/GHSA-w7xj-8fx7-wfch
+    vuln_ids:
+    - CVE-2025-64495
+    - GHSA-W7XJ-8FX7-WFCH
+    vuln_title: Open WebUI Stored DOM XSS via Prompt Insertion Rich Text Feature
+  filter: verify == 1

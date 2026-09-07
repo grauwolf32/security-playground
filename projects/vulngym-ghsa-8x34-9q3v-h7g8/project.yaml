@@ -1,0 +1,39 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-8x34-9q3v-h7g8
+name: VulnGym GHSA-8X34-9Q3V-H7G8
+description: Human-verified VulnGym trace case for apache/airflow at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/apache/airflow
+  revision: dba47277f309255c7d40b1001578411d5cb29e2b
+  sparse_paths:
+  - airflow-core/src/airflow/api_fastapi/execution_api/deps.py
+  - airflow-core/src/airflow/api_fastapi/execution_api/routes/__init__.py
+  - airflow-core/src/airflow/api_fastapi/execution_api/routes/hitl.py
+metadata:
+  language: python
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-8X34-9Q3V-H7G8
+  vulnerability_ids:
+  - CVE-2026-30911
+  - GHSA-8X34-9Q3V-H7G8
+  upstream_project: apache/airflow
+  repo_url: https://github.com/apache/airflow
+  commit_sha: dba47277f309255c7d40b1001578411d5cb29e2b
+  verified_entries: 3
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: dba47277f309255c7d40b1001578411d5cb29e2b
+  source_path: data/entries.jsonl
+  report_id: GHSA-8X34-9Q3V-H7G8
+  entry_ids:
+  - entry-00314
+  - entry-00315
+  - entry-00316
+  license: CC-BY-4.0

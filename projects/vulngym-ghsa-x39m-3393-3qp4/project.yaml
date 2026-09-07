@@ -1,0 +1,34 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-x39m-3393-3qp4
+name: VulnGym GHSA-X39M-3393-3QP4
+description: Human-verified VulnGym trace case for FlowiseAI/Flowise at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/FlowiseAI/Flowise
+  revision: 1ae1638ed972bcc913611ae9268a972d0ae127ec
+  sparse_paths:
+  - packages/ui/src/views/account/index.jsx
+metadata:
+  language: javascript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-X39M-3393-3QP4
+  vulnerability_ids:
+  - GHSA-X39M-3393-3QP4
+  upstream_project: FlowiseAI/Flowise
+  repo_url: https://github.com/FlowiseAI/Flowise
+  commit_sha: 1ae1638ed972bcc913611ae9268a972d0ae127ec
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 1ae1638ed972bcc913611ae9268a972d0ae127ec
+  source_path: data/entries.jsonl
+  report_id: GHSA-X39M-3393-3QP4
+  entry_ids:
+  - entry-00061
+  license: CC-BY-4.0

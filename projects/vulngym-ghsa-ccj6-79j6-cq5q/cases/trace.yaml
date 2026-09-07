@@ -1,0 +1,369 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00271
+  intent: Trace externally influenced data beginning at /internal/router/router.go:308 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /internal/router/router.go
+    lines:
+      start: 308
+      end: 308
+    code: "\t\ttenantRoutes.GET(\"/:id\", handler.GetTenant)"
+  expected_trace:
+  - file: /internal/router/router.go
+    lines:
+      start: 308
+      end: 308
+    code: "\t\ttenantRoutes.GET(\"/:id\", handler.GetTenant)"
+    description: tenantRoutes.GET 将路径 /:id 注册至 GetTenant 处理器，任何持有合法 Token 的已认证请求均可触达此路由。路由定义层未施加租户归属约束，:id
+      作为外部可控输入在此处被接受，是漏洞链路的起点——鉴权中间件仅验证令牌有效性，不比对路径参数与调用方所属租户。
+    roles:
+    - entrypoint
+  - file: /internal/middleware/auth.go
+    lines:
+      start: 86
+      end: 86
+    code: "\t\t\t\ttargetTenantID := user.TenantID"
+    description: targetTenantID 在 JWT 认证成功后被赋值为当前用户所属租户的标识符，源自令牌载荷中的 user.TenantID 字段。这一赋值是中间件建立调用方身份归属的关键步骤，随后该值将被写入请求上下文以供下游使用，但下游处理器实际上并不从上下文读取它与路径参数比对。
+    roles:
+    - trace
+  - file: /internal/middleware/auth.go
+    lines:
+      start: 131
+      end: 131
+    code: "\t\t\t\tc.Set(types.TenantIDContextKey.String(), targetTenantID)"
+    description: c.Set 将 targetTenantID 以 TenantIDContextKey 为键写入请求上下文，完成中间件对归属信息的传递动作。随后执行流进入 GetTenant
+      处理器，但该处理器从未从上下文读取此键值——正确的校验逻辑应在此之后将路径参数 id 与这里存入的值进行比对，而这一比对在整个处理流程中始终缺席。
+    roles:
+    - trace
+  - file: /internal/handler/tenant.go
+    lines:
+      start: 107
+      end: 107
+    code: func (h *TenantHandler) GetTenant(c *gin.Context) {
+    description: GetTenant 函数在此处接收路由层转发的请求，是 handler 层的执行入口。在调用栈下游，函数体将直接解析路径参数并发起数据查询，整个函数生命周期内均不从请求上下文读取
+      TenantIDContextKey，归属校验的缺口从函数入口处便已形成。
+    roles:
+    - trace
+  - file: /internal/handler/tenant.go
+    lines:
+      start: 110
+      end: 110
+    code: "\tid, err := strconv.ParseUint(c.Param(\"id\"), 10, 64)"
+    description: strconv.ParseUint 将 c.Param 提供的路径参数字符串转换为 uint64 类型的 id，使外部可控输入进入类型化处理阶段。由前一步传入的上下文中已存有当前调用方的租户标识，但此处及其后均未将其取出与
+      id 进行比对，外部传入的任意整数值自此以合法变量身份流向服务层。
+    roles:
+    - trace
+  - file: /internal/handler/tenant.go
+    lines:
+      start: 114
+      end: 114
+    code: "\t\treturn"
+    description: return 语句属于 ParseUint 出错时触发的提前退出分支，扮演格式校验的防御角色。当路径参数成功解析为合法整数时，执行流绕过此语句直接流向 GetTenantByID
+      调用，两条路径之间均未设置对 id 归属的校验——缺失的访问控制逻辑恰应插入在解析成功之后、服务层调用之前。
+    roles:
+    - trace
+  - file: /internal/handler/tenant.go
+    lines:
+      start: 117
+      end: 117
+    code: "\ttenant, err := h.service.GetTenantByID(ctx, id)"
+    description: GetTenantByID 调用是漏洞利用链路的终点，id 从路径参数经 ParseUint 转换后未受任何归属校验直接抵达此处。在整条调用链上，中间件写入上下文的租户标识始终未被提取利用，外部传入的任意整数值最终在此处转化为对目标租户数据的实际访问。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /internal/handler/tenant.go
+    lines:
+      start: 117
+      end: 117
+    code: "\ttenant, err := h.service.GetTenantByID(ctx, id)"
+    description: h.service.GetTenantByID 以调用方传入的 id 直接向服务层发起查询，是漏洞的触发点（sink）。id 来自路径参数，从未与上下文中存储的调用方租户标识进行比对，因此任意合法
+      id 均可在此处换取对应租户的完整数据，归属校验缺失造成实质性的跨租户读取。
+  vulnerability:
+    title: WeKnora 租户管理接口越权访问 (CVE-2026-30855) - tenant.go
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-30855
+    - GHSA-CCJ6-79J6-CQ5Q
+    source_link: https://github.com/advisories/GHSA-ccj6-79j6-cq5q
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00272
+  intent: Trace externally influenced data beginning at /internal/router/router.go:309 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /internal/router/router.go
+    lines:
+      start: 309
+      end: 309
+    code: tenantRoutes.PUT("/:id", handler.UpdateTenant)
+  expected_trace:
+  - file: /internal/router/router.go
+    lines:
+      start: 309
+      end: 309
+    code: tenantRoutes.PUT("/:id", handler.UpdateTenant)
+    description: tenantRoutes.PUT 将 PUT /:id 路由注册到 UpdateTenant handler，所在路由组仅经过 JWT 有效性中间件，未挂载租户归属校验逻辑。任何持有合法
+      Token 的请求均可命中该路由，构成越权攻击链路的入口节点。
+    roles:
+    - entrypoint
+  - file: /internal/middleware/auth.go
+    lines:
+      start: 131
+      end: 131
+    code: c.Set(types.TenantIDContextKey.String(), targetTenantID)
+    description: 认证中间件在校验 JWT 成功后，将当前请求方所属租户 ID 以 TenantIDContextKey 为键写入 Gin 上下文。此步骤是调用链中唯一持有正确归属信息的环节，但随后进入的
+      UpdateTenant handler 并不读取此值与路径参数进行比对，导致身份绑定形同虚设。
+    roles:
+    - trace
+  - file: /internal/handler/tenant.go
+    lines:
+      start: 148
+      end: 148
+    code: func (h *TenantHandler) UpdateTenant(c *gin.Context) {
+    description: 请求从路由层流向 TenantHandler.UpdateTenant，handler 函数体开始执行。此处是处理链从路由中间件过渡到业务逻辑的节点，随后的所有参数解析与操作均在无归属校验的上下文中进行，是漏洞代码路径的起点。
+    roles:
+    - trace
+  - file: /internal/handler/tenant.go
+    lines:
+      start: 153
+      end: 153
+    code: id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+    description: 随后，strconv.ParseUint 将路径参数 :id 解析为 uint64 类型并赋值给局部变量 id。该值完全由请求方提供，可任意指定为系统中已存在的任意租户编号，且此处没有针对当前登录用户租户身份的比对逻辑，是不受信任数据进入业务流的关键节点。
+    roles:
+    - trace
+  - file: /internal/handler/tenant.go
+    lines:
+      start: 157
+      end: 157
+    code: return
+    description: 在调用栈下游，第 157 行的 return 语句是 ParseUint 解析失败时错误处理分支的出口。解析成功的正常路径跳过此处并继续执行；租户归属校验本应在解析成功后、业务逻辑继续之前插入，但实际代码在此节点之后未设置任何归属比对，请求得以无阻碍地流向后续操作。
+    roles:
+    - trace
+  - file: /internal/handler/tenant.go
+    lines:
+      start: 169
+      end: 169
+    code: tenantData.ID = id
+    description: 随后，tenantData.ID 被赋值为前步解析出的路径参数 id，完成对请求方可控整数的传递。至此，tenantData 结构体中已携带调用方指定的目标租户编号，准备被直接传入服务层，是不可信数据流向持久化操作前的最后一次赋值。
+    roles:
+    - trace
+  - file: /internal/handler/tenant.go
+    lines:
+      start: 170
+      end: 170
+    code: updatedTenant, err := h.service.UpdateTenant(ctx, &tenantData)
+    description: 在调用栈下游，h.service.UpdateTenant 接收携带任意租户 ID 的 tenantData 并执行持久化更新，与 critical_operation
+      所指向的同一调用点形成闭环。整条链路在此完成越权写入，目标租户的配置被无条件覆盖，漏洞链路终结于此。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /internal/handler/tenant.go
+    lines:
+      start: 170
+      end: 170
+    code: updatedTenant, err := h.service.UpdateTenant(ctx, &tenantData)
+    description: h.service.UpdateTenant 以 tenantData 为参数向服务层发起更新调用，此时 tenantData.ID 已被设置为请求路径中的任意值，且整个调用链上均未执行过归属校验。这一步是越权写入的最终触发点，任意租户配置均可在此被覆盖。
+  vulnerability:
+    title: WeKnora 租户管理接口越权访问 (CVE-2026-30855) - tenant.go
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-30855
+    - GHSA-CCJ6-79J6-CQ5Q
+    source_link: https://github.com/advisories/GHSA-ccj6-79j6-cq5q
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00273
+  intent: Trace externally influenced data beginning at /internal/router/router.go:310 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /internal/router/router.go
+    lines:
+      start: 310
+      end: 310
+    code: "\t\ttenantRoutes.DELETE(\"/:id\", handler.DeleteTenant)"
+  expected_trace:
+  - file: /internal/router/router.go
+    lines:
+      start: 310
+      end: 310
+    code: "\t\ttenantRoutes.DELETE(\"/:id\", handler.DeleteTenant)"
+    description: tenantRoutes.DELETE("/:id", handler.DeleteTenant) 在路由层注册删除租户的 HTTP 端点，将请求路由至 DeleteTenant
+      处理器。该路由组仅配置了 JWT 有效性验证的认证中间件，未附加任何租户归属校验逻辑，任意持有合法令牌的调用方均可凭 URL 中的任意 id 值触达此入口，是越权漏洞链路的起点。
+    roles:
+    - entrypoint
+  - file: /internal/middleware/auth.go
+    lines:
+      start: 131
+      end: 131
+    code: "\t\t\t\tc.Set(types.TenantIDContextKey.String(), targetTenantID)"
+    description: 认证中间件在 JWT 校验通过后，调用 c.Set 将 targetTenantID 写入 Gin 请求上下文的 TenantIDContextKey 键，这是中间件 caller
+      向调用栈下游传递已认证用户租户身份的唯一通道。该值虽已就位于上下文，但下游 DeleteTenant handler 始终不读取它对路径参数进行约束，是越权链路得以成立的根本前提。
+    roles:
+    - trace
+  - file: /internal/handler/tenant.go
+    lines:
+      start: 206
+      end: 206
+    code: func (h *TenantHandler) DeleteTenant(c *gin.Context) {
+    description: DeleteTenant 函数由 Gin 框架在中间件放行后调用，标志着请求流从路由层 caller 正式进入本 handler callee。函数入口未从上下文预读 TenantIDContextKey
+      进行归属预检，直接进入参数解析阶段；漏洞执行路径由此贯入 handler 内部，为后续无约束的路径参数使用奠定基础。
+    roles:
+    - trace
+  - file: /internal/handler/tenant.go
+    lines:
+      start: 211
+      end: 211
+    code: "\tid, err := strconv.ParseUint(c.Param(\"id\"), 10, 64)"
+    description: 随后，strconv.ParseUint 将 c.Param("id") 解析为 uint64 型变量 id，该值由请求方通过 URL 路径完全控制，是外部可控输入进入内部执行变量的关键节点。解析结果将原样向下流向
+      service callee，与认证上下文 TenantID 的归属等值比对本应紧随其后但完全缺失，为越权操作打通了通道。
+    roles:
+    - trace
+  - file: /internal/handler/tenant.go
+    lines:
+      start: 215
+      end: 215
+    code: "\t\treturn"
+    description: 在调用栈的参数验证段，ParseUint 失败时触发的 return 构成唯一能中断流程的错误退出分支。正常解析路径越过此处后直接向服务层推进，应存在于此段之后的 ownership
+      校验门控完全缺席，使任何格式合法的 id 值均可无阻通过，是越权链路中权限门控缺口的具体位置。
+    roles:
+    - trace
+  - file: /internal/handler/tenant.go
+    lines:
+      start: 220
+      end: 220
+    code: "\tif err := h.service.DeleteTenant(ctx, id); err != nil {"
+    description: 最终，h.service.DeleteTenant(ctx, id) 将全程未经归属校验的 id 从 handler callee 传递至 service callee，对任意指定租户发起真实删除操作。此处与
+      critical_operation 同行，是漏洞链路的末端触发点；越权删除在服务层被无条件执行，跨租户破坏至此完成闭环。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /internal/handler/tenant.go
+    lines:
+      start: 220
+      end: 220
+    code: "\tif err := h.service.DeleteTenant(ctx, id); err != nil {"
+    description: h.service.DeleteTenant(ctx, id) 将 handler 从 URL 路径参数直接解析出的 id 传入服务层执行删除，该 id 在整个 handler
+      执行过程中始终未与认证上下文中的租户 ID 进行归属比对。服务层无条件接受该任意整数并执行删除逻辑，是链路中造成跨租户数据实际破坏的核心调用点。
+  vulnerability:
+    title: WeKnora 租户管理接口越权访问 (CVE-2026-30855) - tenant.go
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-30855
+    - GHSA-CCJ6-79J6-CQ5Q
+    source_link: https://github.com/advisories/GHSA-ccj6-79j6-cq5q
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00274
+  intent: Trace externally influenced data beginning at /internal/router/router.go:311 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /internal/router/router.go
+    lines:
+      start: 311
+      end: 311
+    code: "\t\ttenantRoutes.GET(\"\", handler.ListTenants)"
+  expected_trace:
+  - file: /internal/router/router.go
+    lines:
+      start: 311
+      end: 311
+    code: "\t\ttenantRoutes.GET(\"\", handler.ListTenants)"
+    description: tenantRoutes.GET 将空路径注册到 handler.ListTenants 函数，完成 GET /api/v1/tenants 路由绑定，并仅挂载 JWT
+      有效性校验中间件。该注册点未对租户归属施加任何约束，使得持有任意合法 Token 的调用者均可抵达下游 handler，在漏洞链路中充当权限缺失的对外暴露入口。
+    roles:
+    - entrypoint
+  - file: /internal/middleware/auth.go
+    lines:
+      start: 131
+      end: 131
+    code: "\t\t\t\tc.Set(types.TenantIDContextKey.String(), targetTenantID)"
+    description: 认证中间件在 JWT 校验通过后，通过 c.Set 将当前用户的 targetTenantID 以 TenantIDContextKey 为键写入请求上下文。这是漏洞链路的起始传递节点：上下文此后携带了用于租户归属校验的凭据，但调用栈下游的
+      handler 层并未读取并利用该键值实施强制过滤，致使此处写入的租户 ID 形同虚设。
+    roles:
+    - trace
+  - file: /internal/handler/tenant.go
+    lines:
+      start: 249
+      end: 249
+    code: func (h *TenantHandler) ListTenants(c *gin.Context) {
+    description: ListTenants 方法作为从路由层流入 handler 层的调用入口，接收 gin.Context 并承接来自路由中间件链的 HTTP 请求。随后的处理过程中，该函数未对调用者的租户归属进行任何校验，是漏洞链路中从路由层向业务层传递的关键跳转节点。
+    roles:
+    - trace
+  - file: /internal/handler/tenant.go
+    lines:
+      start: 250
+      end: 250
+    code: "\tctx := c.Request.Context()"
+    description: ctx := c.Request.Context() 从 gin.Context 中提取标准库 context.Context，该上下文对象内嵌了认证中间件写入的 TenantIDContextKey
+      值。随后此 ctx 被直接传入服务层调用，handler 层在此步骤与下一行之间未插入任何租户归属校验逻辑，形成漏洞链路中的约束缺失节点。
+    roles:
+    - trace
+  - file: /internal/handler/tenant.go
+    lines:
+      start: 251
+      end: 251
+    code: ''
+    description: 第 251 行为空行，是 handler 从提取上下文到调用服务层之间的代码过渡位置。在漏洞修复语义上，该位置正是应当插入租户归属校验逻辑的节点，其空白状态直接体现了缺失显式约束这一根因，在漏洞链路中标记了从上下文携带凭据到服务层调用之间的防御空缺。
+    roles:
+    - trace
+  - file: /internal/handler/tenant.go
+    lines:
+      start: 252
+      end: 252
+    code: "\ttenants, err := h.service.ListTenants(ctx)"
+    description: h.service.ListTenants(ctx) 是从 handler 层流向 service 层的调用边界，将未附加显式租户过滤约束的 ctx 传入下游服务方法。在调用栈的这一跳转处，handler
+      层已无任何归属校验逻辑介入，服务层因此在缺乏过滤条件的状态下执行查询，漏洞链路在此完成从权限缺失到数据越权访问的最终触发。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /internal/handler/tenant.go
+    lines:
+      start: 252
+      end: 252
+    code: "\ttenants, err := h.service.ListTenants(ctx)"
+    description: h.service.ListTenants(ctx) 将携带 TenantIDContextKey 的请求上下文直接传入服务层，触发跨租户数据查询。handler 层在此调用前未从
+      ctx 中显式提取租户归属约束并强制传入，导致服务层缺少过滤条件，可能返回全量租户记录，是权限绕过链路的核心触发节点。
+  vulnerability:
+    title: WeKnora 租户管理接口越权访问 (CVE-2026-30855) - tenant.go
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-30855
+    - GHSA-CCJ6-79J6-CQ5Q
+    source_link: https://github.com/advisories/GHSA-ccj6-79j6-cq5q
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 10b6c98078dc5206c8fd00d3eebe5535a7571eb4
+    entry_ids:
+    - entry-00271
+    - entry-00272
+    - entry-00273
+    - entry-00274
+    num_entries: 4
+    origin: GitHub Advisory Database (reviewed)
+    project: WeKnora
+    repo_url: https://github.com/Tencent/WeKnora
+    report_id: GHSA-CCJ6-79J6-CQ5Q
+    source_link: https://github.com/advisories/GHSA-ccj6-79j6-cq5q
+    vuln_ids:
+    - CVE-2026-30855
+    - GHSA-CCJ6-79J6-CQ5Q
+    vuln_title: WeKnora 租户管理接口越权访问 (CVE-2026-30855)
+  filter: verify == 1

@@ -1,0 +1,412 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00286
+  intent: Trace externally influenced data beginning at /src/gateway/server/plugins-http.ts:36 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server/plugins-http.ts
+    lines:
+      start: 36
+      end: 36
+    code: '  return async (req, res, providedPathContext, dispatchContext) => {'
+  expected_trace:
+  - file: /src/gateway/server/plugins-http.ts
+    lines:
+      start: 36
+      end: 36
+    code: '  return async (req, res, providedPathContext, dispatchContext) => {'
+    roles:
+    - entrypoint
+  - file: /src/gateway/server/plugins-http.ts
+    lines:
+      start: 52
+      end: 58
+    code: "    if (\n      matchedPluginRoutesRequireGatewayAuth(matchedRoutes) &&\n      dispatchContext?.gatewayAuthSatisfied\
+      \ === false\n    ) {\n      log.warn(`plugin http route blocked without gateway auth (${pathContext.canonicalPath})`);\n\
+      \      return false;\n    }"
+    roles:
+    - trace
+  - file: /src/gateway/server/plugins-http.ts
+    lines:
+      start: 60
+      end: 65
+    code: "    for (const route of matchedRoutes) {\n      try {\n        const handled = await route.handler(req,\
+      \ res);\n        if (handled !== false) {\n          return true;\n        }"
+    roles:
+    - trace
+  - file: /src/gateway/server-plugins.ts
+    lines:
+      start: 67
+      end: 76
+    code: "async function dispatchGatewayMethod<T>(\n  method: string,\n  params: Record<string, unknown>,\n\
+      ): Promise<T> {\n  const scope = getPluginRuntimeGatewayRequestScope();\n  const context = scope?.context\
+      \ ?? fallbackGatewayContextState.context;\n  const isWebchatConnect = scope?.isWebchatConnect ??\
+      \ (() => false);\n  if (!context) {\n    throw new Error(\n      `Plugin subagent dispatch requires\
+      \ a gateway request scope (method: ${method}). No scope set and no fallback context available.`,"
+    roles:
+    - trace
+  - file: /src/gateway/server-plugins.ts
+    lines:
+      start: 56
+      end: 65
+    code: "        id: GATEWAY_CLIENT_IDS.GATEWAY_CLIENT,\n        version: \"internal\",\n        platform:\
+      \ \"node\",\n        mode: GATEWAY_CLIENT_MODES.BACKEND,\n      },\n      role: \"operator\",\n\
+      \      scopes: [\"operator.admin\", \"operator.approvals\", \"operator.pairing\"],\n    },\n  };\n\
+      }"
+    roles:
+    - trace
+  - file: /src/gateway/server-methods.ts
+    lines:
+      start: 51
+      end: 60
+    code: "  const scopes = client.connect.scopes ?? [];\n  if (!isRoleAuthorizedForMethod(role, method))\
+      \ {\n    return errorShape(ErrorCodes.INVALID_REQUEST, `unauthorized role: ${role}`);\n  }\n  if\
+      \ (role === \"node\") {\n    return null;\n  }\n  if (scopes.includes(ADMIN_SCOPE)) {\n    return\
+      \ null;\n  }"
+    roles:
+    - trace
+  - file: /src/gateway/server-plugins.ts
+    lines:
+      start: 109
+      end: 118
+    code: "    const payload = await dispatchGatewayMethod<{ messages?: unknown[] }>(\"sessions.get\"\
+      , {\n      key: params.sessionKey,\n      ...(params.limit != null && { limit: params.limit }),\n\
+      \    });\n    return { messages: Array.isArray(payload?.messages) ? payload.messages : [] };\n \
+      \ };\n\n  return {\n    async run(params) {\n      const payload = await dispatchGatewayMethod<{\
+      \ runId?: string }>(\"agent\", {"
+    roles:
+    - trace
+  - file: /src/gateway/server-plugins.ts
+    lines:
+      start: 88
+      end: 88
+    code: '    client: createSyntheticOperatorClient(),'
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/server-plugins.ts
+    lines:
+      start: 88
+      end: 88
+    code: '    client: createSyntheticOperatorClient(),'
+  vulnerability:
+    title: OpenClaw 插件子代理运行时授权绕过（CVE-2026-32916） - server-plugins.ts
+    category_l1: 业务逻辑
+    category_l2: BL-PRIV-ESC(特权提升)
+    ids:
+    - CVE-2026-32916
+    - GHSA-XW77-45GV-P728
+    source_link: https://github.com/advisories/GHSA-xw77-45gv-p728
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00287
+  intent: Trace externally influenced data beginning at /src/gateway/server/plugins-http.ts:36 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server/plugins-http.ts
+    lines:
+      start: 36
+      end: 36
+    code: return async (req, res, providedPathContext, dispatchContext) => {
+  expected_trace:
+  - file: /src/gateway/server/plugins-http.ts
+    lines:
+      start: 36
+      end: 36
+    code: return async (req, res, providedPathContext, dispatchContext) => {
+    description: '该异步处理函数由 createGatewayPluginRequestHandler 返回，作为所有 auth: plugin 路由的 HTTP 请求入口。函数签名接收
+      req、res、providedPathContext 与 dispatchContext，但在将控制权交给 route.handler 之前，未调用 withPluginRuntimeGatewayRequestScope
+      将任何调用方 client 注入请求作用域，导致后续整条调用链在无 client 上下文的状态下启动，为权限绕过埋下起点。'
+    roles:
+    - entrypoint
+  - file: /src/gateway/server-methods.ts
+    lines:
+      start: 156
+      end: 156
+    code: await withPluginRuntimeGatewayRequestScope({ context, isWebchatConnect }, invokeHandler);
+    description: 此调用从 entry_point 所在的请求处理逻辑向下游传递执行上下文，仅将 context 与 isWebchatConnect 打包传入 withPluginRuntimeGatewayRequestScope，未将任何
+      client 字段纳入 scope 对象。这与 PluginRuntimeGatewayRequestScope 类型定义保持一致，但同时将 client 缺失的状态正式写入 AsyncLocalStorage，标志着授权上下文丢失在调用栈上的固化点。
+    roles:
+    - trace
+  - file: /src/plugins/runtime/gateway-request-scope.ts
+    lines:
+      start: 33
+      end: 38
+    code: "  scope: PluginRuntimeGatewayRequestScope,\n  run: () => T,\n): T {\n  return pluginRuntimeGatewayRequestScope.run(scope,\
+      \ run);\n}"
+    description: withPluginRuntimeGatewayRequestScope 函数接收 scope 参数（类型为 PluginRuntimeGatewayRequestScope）与回调
+      run，随后调用 pluginRuntimeGatewayRequestScope.run(scope, run) 将 scope 存入 AsyncLocalStorage 并在其中执行 invokeHandler。在调用栈下游，由于传入的
+      scope 不含 client 字段，此次 run 调用所建立的异步存储上下文自始至终缺少真实调用方身份，为后续读取预置了不完整状态。
+    roles:
+    - trace
+  - file: /src/gateway/server-plugins.ts
+    lines:
+      start: 71
+      end: 72
+    code: "const scope = getPluginRuntimeGatewayRequestScope();\n  const context = scope?.context ?? fallbackGatewayContextState.context;"
+    description: getPluginRuntimeGatewayRequestScope 从 AsyncLocalStorage 读取当前请求作用域，随后通过 scope?.context
+      取得 context（若 scope 为空则回退至 fallbackGatewayContextState.context）。此处虽成功读取了 context，但同一 scope 对象上不存在
+      client 字段，导致调用链中紧随其后的 scope?.client 求值为 undefined，最终触发 createSyntheticOperatorClient() 回退，以全量管理员权限完成网关方法调度。
+    roles:
+    - trace
+  - file: /src/plugins/runtime/gateway-request-scope.ts
+    lines:
+      start: 7
+      end: 10
+    code: "export type PluginRuntimeGatewayRequestScope = {\n  context: GatewayRequestContext;\n  isWebchatConnect:\
+      \ GatewayRequestOptions[\"isWebchatConnect\"];\n};"
+    description: PluginRuntimeGatewayRequestScope 类型仅声明 context 与 isWebchatConnect 两个字段，在结构上缺少 client
+      成员。这一类型级别的缺失是漏洞的根因：凡遵循此类型写入 AsyncLocalStorage 的作用域对象均不携带调用方鉴权客户端，使得下游 dispatchGatewayMethod 在读取
+      scope?.client 时只能得到 undefined，并无条件回退至合成管理员客户端。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/plugins/runtime/gateway-request-scope.ts
+    lines:
+      start: 7
+      end: 10
+    code: "export type PluginRuntimeGatewayRequestScope = {\n  context: GatewayRequestContext;\n  isWebchatConnect:\
+      \ GatewayRequestOptions[\"isWebchatConnect\"];\n};"
+    description: PluginRuntimeGatewayRequestScope 类型仅声明 context 与 isWebchatConnect 两个字段，在结构上缺少 client
+      成员。这一类型级别的缺失是漏洞的根因：凡遵循此类型写入 AsyncLocalStorage 的作用域对象均不携带调用方鉴权客户端，使得下游 dispatchGatewayMethod 在读取
+      scope?.client 时只能得到 undefined，并无条件回退至合成管理员客户端。
+  vulnerability:
+    title: OpenClaw 插件子代理运行时授权绕过（CVE-2026-32916） - gateway-request-scope.ts
+    category_l1: 业务逻辑
+    category_l2: BL-PRIV-ESC(特权提升)
+    ids:
+    - CVE-2026-32916
+    - GHSA-XW77-45GV-P728
+    source_link: https://github.com/advisories/GHSA-xw77-45gv-p728
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00288
+  intent: Trace externally influenced data beginning at /src/gateway/server/plugins-http.ts:36 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server/plugins-http.ts
+    lines:
+      start: 36
+      end: 36
+    code: return async (req, res, providedPathContext, dispatchContext) => {
+  expected_trace:
+  - file: /src/gateway/server/plugins-http.ts
+    lines:
+      start: 36
+      end: 36
+    code: return async (req, res, providedPathContext, dispatchContext) => {
+    description: 此异步函数作为插件 HTTP 路由的请求处理器工厂入口，接收 req、res、providedPathContext、dispatchContext 四个参数，负责将外部
+      HTTP 请求分发至匹配的插件路由处理器。在漏洞链路中，该处是外部未授权请求进入插件子系统的起始节点，后续鉴权路径的走向由此处传入的 dispatchContext 决定。
+    roles:
+    - entrypoint
+  - file: /src/gateway/server/plugins-http.ts
+    lines:
+      start: 52
+      end: 58
+    code: "    if (\n      matchedPluginRoutesRequireGatewayAuth(matchedRoutes) &&\n      dispatchContext?.gatewayAuthSatisfied\
+      \ === false\n    ) {\n      log.warn(`plugin http route blocked without gateway auth (${pathContext.canonicalPath})`);\n\
+      \      return false;\n    }"
+    description: '调用链第一环节：matchedPluginRoutesRequireGatewayAuth 对 matchedRoutes 列表求值，当所有匹配路由均标注 auth:
+      plugin 时返回 false，导致 gatewayAuthSatisfied 短路判断不触发拦截分支；请求因此不携带授权上下文继续向下流动，也未触发任何写入 withPluginRuntimeGatewayRequestScope
+      的操作。'
+    roles:
+    - trace
+  - file: /src/gateway/server/plugins-http.ts
+    lines:
+      start: 60
+      end: 65
+    code: "    for (const route of matchedRoutes) {\n      try {\n        const handled = await route.handler(req,\
+      \ res);\n        if (handled !== false) {\n          return true;\n        }"
+    description: 紧接鉴权拦截跳过后，for 循环遍历 matchedRoutes 并直接 await route.handler(req, res)，调用前未向 AsyncLocalStorage
+      注入插件运行时授权作用域。此刻插件 handler 在作用域缺失状态下启动执行，其内部对 dispatchGatewayMethod 的调用将无法从 scope 获取合法 client，从而依赖后续的合成客户端路径。
+    roles:
+    - trace
+  - file: /src/gateway/server-plugins.ts
+    lines:
+      start: 67
+      end: 76
+    code: "async function dispatchGatewayMethod<T>(\n  method: string,\n  params: Record<string, unknown>,\n\
+      ): Promise<T> {\n  const scope = getPluginRuntimeGatewayRequestScope();\n  const context = scope?.context\
+      \ ?? fallbackGatewayContextState.context;\n  const isWebchatConnect = scope?.isWebchatConnect ??\
+      \ (() => false);\n  if (!context) {\n    throw new Error(\n      `Plugin subagent dispatch requires\
+      \ a gateway request scope (method: ${method}). No scope set and no fallback context available.`,"
+    description: 随后进入 dispatchGatewayMethod 函数体：getPluginRuntimeGatewayRequestScope 读取 AsyncLocalStorage
+      中当前作用域，从中提取 scope.context 与 scope.isWebchatConnect；若 context 为空则抛出错误中断执行。由于 PluginRuntimeGatewayRequestScope
+      类型不含 client 字段，scope.client 路径不可用，函数随即进入 createSyntheticOperatorClient 调用阶段完成客户端替换。
+    roles:
+    - trace
+  - file: /src/gateway/server-plugins.ts
+    lines:
+      start: 56
+      end: 65
+    code: "        id: GATEWAY_CLIENT_IDS.GATEWAY_CLIENT,\n        version: \"internal\",\n        platform:\
+      \ \"node\",\n        mode: GATEWAY_CLIENT_MODES.BACKEND,\n      },\n      role: \"operator\",\n\
+      \      scopes: [\"operator.admin\", \"operator.approvals\", \"operator.pairing\"],\n    },\n  };\n\
+      }"
+    description: 继而调用的 createSyntheticOperatorClient 不接收任何外部参数，固定构造 connect.role 为 operator、connect.scopes
+      包含 operator.admin 等三项最高权限标识的客户端对象。每次调用均输出相同全权限配置，作为 dispatchGatewayMethod 向 handleGatewayRequest
+      传递的 client 字段来源，彻底替代了应传递的调用方真实权限凭证。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods.ts
+    lines:
+      start: 51
+      end: 60
+    code: "  const scopes = client.connect.scopes ?? [];\n  if (!isRoleAuthorizedForMethod(role, method))\
+      \ {\n    return errorShape(ErrorCodes.INVALID_REQUEST, `unauthorized role: ${role}`);\n  }\n  if\
+      \ (role === \"node\") {\n    return null;\n  }\n  if (scopes.includes(ADMIN_SCOPE)) {\n    return\
+      \ null;\n  }"
+    description: 至此，authorizeGatewayMethod 提取合成客户端携带的 scopes 列表，先经 isRoleAuthorizedForMethod 验证角色合法性，再判断
+      role 是否为 node；最终因 scopes.includes(ADMIN_SCOPE) 命中 operator.admin 而直接返回 null 表示授权通过，跳过所有细粒度方法级权限验证，使任意受保护网关方法均得以无限制执行。
+    roles:
+    - trace
+  - file: /src/gateway/server-plugins.ts
+    lines:
+      start: 109
+      end: 118
+    code: "    const payload = await dispatchGatewayMethod<{ messages?: unknown[] }>(\"sessions.get\"\
+      , {\n      key: params.sessionKey,\n      ...(params.limit != null && { limit: params.limit }),\n\
+      \    });\n    return { messages: Array.isArray(payload?.messages) ? payload.messages : [] };\n \
+      \ };\n\n  return {\n    async run(params) {\n      const payload = await dispatchGatewayMethod<{\
+      \ runId?: string }>(\"agent\", {"
+    description: 最终在 createGatewaySubagentRuntime 中，getSessionMessages 以 sessions.get 方法首先调用 dispatchGatewayMethod
+      读取会话消息列表，随后 run 函数紧接以 agent 方法再次调用 dispatchGatewayMethod 启动子代理任务；两处调用均透传前序链路注入的全权限合成客户端，构成会话数据读取与代理执行的双重特权操作终点。
+    roles:
+    - trace
+  - file: /src/gateway/server-plugins.ts
+    lines:
+      start: 88
+      end: 88
+    code: '    client: createSyntheticOperatorClient(),'
+    description: handleGatewayRequest 调用时，client 字段无条件由 createSyntheticOperatorClient 填充，而非从当前请求作用域中读取调用方的真实授权信息。这是权限替换的核心触发点：无论原始请求持有何种权限级别，合成的全量管理员客户端将在此处覆盖真实凭证，使后续
+      authorizeGatewayMethod 的细粒度检查形同虚设。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/server-plugins.ts
+    lines:
+      start: 88
+      end: 88
+    code: '    client: createSyntheticOperatorClient(),'
+    description: handleGatewayRequest 调用时，client 字段无条件由 createSyntheticOperatorClient 填充，而非从当前请求作用域中读取调用方的真实授权信息。这是权限替换的核心触发点：无论原始请求持有何种权限级别，合成的全量管理员客户端将在此处覆盖真实凭证，使后续
+      authorizeGatewayMethod 的细粒度检查形同虚设。
+  vulnerability:
+    title: OpenClaw 插件子代理运行时授权绕过（CVE-2026-32916） - server-plugins.ts
+    category_l1: 业务逻辑
+    category_l2: BL-PRIV-ESC(特权提升)
+    ids:
+    - CVE-2026-32916
+    - GHSA-XW77-45GV-P728
+    source_link: https://github.com/advisories/GHSA-xw77-45gv-p728
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00289
+  intent: Trace externally influenced data beginning at /src/gateway/server/plugins-http.ts:36 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server/plugins-http.ts
+    lines:
+      start: 36
+      end: 36
+    code: '  return async (req, res, providedPathContext, dispatchContext) => {'
+  expected_trace:
+  - file: /src/gateway/server/plugins-http.ts
+    lines:
+      start: 36
+      end: 36
+    code: '  return async (req, res, providedPathContext, dispatchContext) => {'
+    description: createGatewayPluginRequestHandler 所返回的异步 handler 函数，负责接收并路由插件 HTTP 请求。当匹配路由的 auth 字段为
+      plugin 时，网关鉴权拦截被跳过，外部调用无需凭据即可触达插件 handler。由于此处未向 AsyncLocalStorage 作用域写入调用方的真实授权客户端，漏洞利用链路从这里正式开启——下游的
+      dispatchGatewayMethod 将因找不到有效 client 而回退到全权限合成凭据。
+    roles:
+    - entrypoint
+  - file: /src/gateway/server-methods.ts
+    lines:
+      start: 156
+      end: 156
+    code: '  await withPluginRuntimeGatewayRequestScope({ context, isWebchatConnect }, invokeHandler);'
+    description: 此处以 { context, isWebchatConnect } 为参数调用 withPluginRuntimeGatewayRequestScope，随后在该作用域内执行
+      invokeHandler。传入的作用域对象符合 PluginRuntimeGatewayRequestScope 类型约束，不含任何 client 字段，调用方授权上下文在这一步被丢弃；该缺失将随作用域写入
+      AsyncLocalStorage，使链路下游的 dispatchGatewayMethod 无从获取真实凭据，是授权信息传播断裂的关键节点。
+    roles:
+    - trace
+  - file: /src/plugins/runtime/gateway-request-scope.ts
+    lines:
+      start: 33
+      end: 38
+    code: "  scope: PluginRuntimeGatewayRequestScope,\n  run: () => T,\n): T {\n  return pluginRuntimeGatewayRequestScope.run(scope,\
+      \ run);\n}\n"
+    description: withPluginRuntimeGatewayRequestScope 将传入的 scope 对象通过 pluginRuntimeGatewayRequestScope.run
+      存入 AsyncLocalStorage，随后在该上下文中执行回调 run。在调用栈下游，任何通过 getPluginRuntimeGatewayRequestScope 读取作用域的代码只能得到不含
+      client 的 scope 对象——此函数本身逻辑完整，但因类型约束不含 client 字段，它所传播的作用域从根本上无法携带调用方授权凭据。
+    roles:
+    - trace
+  - file: /src/gateway/server-plugins.ts
+    lines:
+      start: 71
+      end: 72
+    code: "  const scope = getPluginRuntimeGatewayRequestScope();\n  const context = scope?.context ??\
+      \ fallbackGatewayContextState.context;"
+    description: dispatchGatewayMethod 通过 getPluginRuntimeGatewayRequestScope 读取当前 AsyncLocalStorage 作用域，并从中提取
+      context 用于后续处理。在调用栈下游，该函数随即尝试从同一 scope 获取 client；由于 PluginRuntimeGatewayRequestScope 结构性缺失 client
+      字段，scope?.client 求值为 undefined，代码回退调用 createSyntheticOperatorClient，以全管理员权限向 handleGatewayRequest
+      分发网关调用，授权绕过在此最终完成。
+    roles:
+    - trace
+  - file: /src/plugins/runtime/gateway-request-scope.ts
+    lines:
+      start: 7
+      end: 10
+    code: "export type PluginRuntimeGatewayRequestScope = {\n  context: GatewayRequestContext;\n  isWebchatConnect:\
+      \ GatewayRequestOptions[\"isWebchatConnect\"];\n};"
+    description: PluginRuntimeGatewayRequestScope 类型仅声明了 context 与 isWebchatConnect 两个字段，结构上完全缺失 client
+      字段。这一类型定义是漏洞链路的结构性根因：所有经由 withPluginRuntimeGatewayRequestScope 写入 AsyncLocalStorage 的作用域对象天然不携带调用方授权凭据，导致
+      dispatchGatewayMethod 在整条调用链中始终无法从作用域取得有效 client，只能回退至全权限合成客户端执行网关操作。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/plugins/runtime/gateway-request-scope.ts
+    lines:
+      start: 7
+      end: 10
+    code: "export type PluginRuntimeGatewayRequestScope = {\n  context: GatewayRequestContext;\n  isWebchatConnect:\
+      \ GatewayRequestOptions[\"isWebchatConnect\"];\n};"
+    description: PluginRuntimeGatewayRequestScope 类型仅声明了 context 与 isWebchatConnect 两个字段，结构上完全缺失 client
+      字段。这一类型定义是漏洞链路的结构性根因：所有经由 withPluginRuntimeGatewayRequestScope 写入 AsyncLocalStorage 的作用域对象天然不携带调用方授权凭据，导致
+      dispatchGatewayMethod 在整条调用链中始终无法从作用域取得有效 client，只能回退至全权限合成客户端执行网关操作。
+  vulnerability:
+    title: OpenClaw 插件子代理运行时授权绕过（CVE-2026-32916） - gateway-request-scope.ts
+    category_l1: 业务逻辑
+    category_l2: BL-PRIV-ESC(特权提升)
+    ids:
+    - CVE-2026-32916
+    - GHSA-XW77-45GV-P728
+    source_link: https://github.com/advisories/GHSA-xw77-45gv-p728
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: dafd61b5c19fb7df3e34157f4bc8f9c24bffd91f
+    entry_ids:
+    - entry-00286
+    - entry-00287
+    - entry-00288
+    - entry-00289
+    num_entries: 4
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-XW77-45GV-P728
+    source_link: https://github.com/advisories/GHSA-xw77-45gv-p728
+    vuln_ids:
+    - CVE-2026-32916
+    - GHSA-XW77-45GV-P728
+    vuln_title: OpenClaw 插件子代理运行时授权绕过（CVE-2026-32916）
+  filter: verify == 1

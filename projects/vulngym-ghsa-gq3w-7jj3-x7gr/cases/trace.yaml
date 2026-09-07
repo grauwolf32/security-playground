@@ -1,0 +1,142 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00171
+  intent: Trace externally influenced data beginning at /mlflow/server/auth/basic_auth.ini:5 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /mlflow/server/auth/basic_auth.ini
+    lines:
+      start: 5
+      end: 5
+    code: admin_password = password
+  expected_trace:
+  - file: /mlflow/server/auth/basic_auth.ini
+    lines:
+      start: 5
+      end: 5
+    code: admin_password = password
+    description: basic_auth.ini 第5行将 admin_password 以明文形式固定为字符串 password，该文件随代码库公开分发，任何能获取源码的一方均可得知此值。服务器首次启动时会无条件读取该行并将其作为管理员账户的真实密码写入存储，这是整条漏洞传播路径的根因起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /mlflow/server/auth/config.py
+    lines:
+      start: 30
+      end: 30
+    code: '        admin_password=config["mlflow"]["admin_password"],'
+    description: 随后，config.py 第30行在 _AuthConfig 的构造过程中将 config["mlflow"]["admin_password"] 的值赋给结构化对象的
+      admin_password 字段，完成从 INI 原始字典向 Python 配置对象的映射。这一步使硬编码字符串脱离文件层，以运行时对象属性的形式进入内存，为后续调用者通过 auth_config.admin_password
+      直接引用该值提供了通道。
+    roles:
+    - trace
+  - file: /mlflow/server/auth/__init__.py
+    lines:
+      start: 129
+      end: 129
+    code: auth_config = read_auth_config()
+    description: 在调用栈上游，auth_config = read_auth_config() 于模块加载阶段在第129行被执行，将解析后的配置对象绑定到全局变量 auth_config。此后整个服务进程中所有需要管理员凭据的函数均通过该全局变量获取
+      admin_password，使硬编码密码在进程生命周期内持续可用，构成漏洞的持久化基础。
+    roles:
+    - trace
+  - file: /mlflow/server/auth/__init__.py
+    lines:
+      start: 973
+      end: 973
+    code: '    create_admin_user(auth_config.admin_username, auth_config.admin_password)'
+    description: 在调用栈下游，服务初始化钩子在第973行调用 create_admin_user(auth_config.admin_username, auth_config.admin_password)，将全局
+      auth_config 中的硬编码密码作为位置参数传入账户创建函数。这是硬编码值从配置层向持久化存储迁移的关键跳转，决定了数据库中管理员账户将以何种密码哈希值落库。
+    roles:
+    - trace
+  - file: /mlflow/server/auth/__init__.py
+    lines:
+      start: 684
+      end: 687
+    code: "def create_admin_user(username, password):\n    if not store.has_user(username):\n        try:\n\
+      \            store.create_user(username, password, is_admin=True)"
+    description: create_admin_user 接收 username 和 password 参数后，当 store.has_user(username) 返回 False 时直接调用
+      store.create_user(username, password, is_admin=True)，将传入的明文密码哈希后写入数据库。该函数不对传入密码进行任何强度或默认值检测，硬编码字符串因此被无条件持久化为可反复验证的有效凭据，漏洞窗口从此开放。
+    roles:
+    - trace
+  - file: /mlflow/server/auth/__init__.py
+    lines:
+      start: 463
+      end: 472
+    code: "def authenticate_request_basic_auth() -> Union[Authorization, Response]:\n    \"\"\"Authenticate\
+      \ the request using basic auth.\"\"\"\n    if request.authorization is None:\n        return make_basic_auth_response()\n\
+      \n    username = request.authorization.username\n    password = request.authorization.password\n\
+      \    if store.authenticate_user(username, password):\n        return request.authorization\n   \
+      \ else:"
+    description: authenticate_request_basic_auth() 在收到 HTTP 请求时从 Authorization 头提取 username 与 password
+      字段，随后委托 store.authenticate_user(username, password) 执行实际验证。若请求携带的正是先前落库的硬编码密码，该函数将返回有效的 Authorization
+      对象，使调用者在后续流程中被识别为合法 admin 身份，完成从网络输入到身份识别的转化。
+    roles:
+    - trace
+  - file: /mlflow/server/auth/sqlalchemy_store.py
+    lines:
+      start: 35
+      end: 41
+    code: "    def authenticate_user(self, username: str, password: str) -> bool:\n        with self.ManagedSessionMaker()\
+      \ as session:\n            try:\n                user = self._get_user(session, username)\n    \
+      \            return check_password_hash(user.password_hash, password)\n            except MlflowException:\n\
+      \                return False"
+    description: 在调用栈下游，SqlAlchemyStore.authenticate_user 通过 _get_user 从数据库取回用户记录，再以 check_password_hash(user.password_hash,
+      password) 执行 bcrypt 比对。由于存储的哈希正对应 create_admin_user 写入的硬编码初始值，任何持有该明文字符串的请求在此均能通过验证并返回 True，触发身份认证成功分支。
+    roles:
+    - trace
+  - file: /mlflow/server/auth/__init__.py
+    lines:
+      start: 482
+      end: 482
+    code: '    authorization = authenticate_request()'
+    description: 随后，_before_request 钩子在第482行调用 authenticate_request()，其返回的 Authorization 对象被赋给局部变量 authorization
+      并写入请求上下文，供后续 sender_is_admin() 等检查读取。这一步是认证结果从验证层向授权层传递的桥梁；一旦此处承载的是 admin 身份对象，下游门卫将无条件放行。
+    roles:
+    - trace
+  - file: /mlflow/server/auth/__init__.py
+    lines:
+      start: 493
+      end: 494
+    code: "    if sender_is_admin():\n        return"
+    description: 最终，sender_is_admin() 读取上下文中的 Authorization 对象，判定当前请求者具备管理员角色后执行 return，终止 _before_request
+      并跳过所有剩余权限检查。这与 trace[0] 的硬编码配置首尾呼应：正是该密码在 trace[3]—trace[4] 中建立了 admin 凭据，又在 trace[5]—trace[7] 中完成认证，最终令此处的提前返回成为必然，漏洞链路在此闭合。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /mlflow/server/auth/__init__.py
+    lines:
+      start: 493
+      end: 494
+    code: "    if sender_is_admin():\n        return"
+    description: sender_is_admin() 在 _before_request 中充当最终授权门卫，一旦返回 True 便立即 return，跳过此后所有权限校验逻辑。由于前序
+      authenticate_request() 已凭借硬编码密码完成身份验证并将 admin 身份写入请求上下文，sender_is_admin() 此处必然为真，令整个鉴权拦截对持有默认凭据的请求彻底失效，是漏洞链路的终点。
+  vulnerability:
+    title: MLflow Basic Auth 硬编码默认凭据导致管理员认证绕过（CVE-2026-2635）
+    category_l1: 业务逻辑
+    category_l2: BL-INSECURE-DEFAULT(不安全默认配置)
+    ids:
+    - CVE-2026-2635
+    - GHSA-GQ3W-7JJ3-X7GR
+    source_link: https://github.com/advisories/GHSA-gq3w-7jj3-x7gr
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: false
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 83b9416cf1cf13216406c81842a5c98c5b1f06fc
+    entry_ids:
+    - entry-00171
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: mlflow
+    repo_url: https://github.com/mlflow/mlflow
+    report_id: GHSA-GQ3W-7JJ3-X7GR
+    source_link: https://github.com/advisories/GHSA-gq3w-7jj3-x7gr
+    vuln_ids:
+    - CVE-2026-2635
+    - GHSA-GQ3W-7JJ3-X7GR
+    vuln_title: MLflow Basic Auth 硬编码默认凭据导致管理员认证绕过（CVE-2026-2635）
+  filter: verify == 1

@@ -1,0 +1,40 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-6qv9-48xg-fc7f
+name: VulnGym GHSA-6QV9-48XG-FC7F
+description: Human-verified VulnGym trace case for langchain-core at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/langchain-ai/langchain
+  revision: b7d1831f9d3560ed4fb45134861eef3f4544eff3
+  sparse_paths:
+  - libs/core/langchain_core/prompts/prompt.py
+  - libs/core/langchain_core/prompts/string.py
+  - libs/core/langchain_core/utils/formatting.py
+  - libs/core/langchain_core/utils/mustache.py
+metadata:
+  language: python
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-6QV9-48XG-FC7F
+  vulnerability_ids:
+  - CVE-2025-65106
+  - GHSA-6QV9-48XG-FC7F
+  upstream_project: langchain-core
+  repo_url: https://github.com/langchain-ai/langchain
+  commit_sha: b7d1831f9d3560ed4fb45134861eef3f4544eff3
+  verified_entries: 3
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: b7d1831f9d3560ed4fb45134861eef3f4544eff3
+  source_path: data/entries.jsonl
+  report_id: GHSA-6QV9-48XG-FC7F
+  entry_ids:
+  - entry-00066
+  - entry-00067
+  - entry-00068
+  license: CC-BY-4.0

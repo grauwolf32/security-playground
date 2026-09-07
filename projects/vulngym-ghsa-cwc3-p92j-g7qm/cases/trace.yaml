@@ -1,0 +1,198 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00269
+  intent: Trace externally influenced data beginning at /packages/server/src/enterprise/routes/login-method.route.ts:14
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/server/src/enterprise/routes/login-method.route.ts
+    lines:
+      start: 14
+      end: 14
+    code: router.put('/', checkPermission('sso:manage'), loginMethodController.update)
+  expected_trace:
+  - file: /packages/server/src/enterprise/routes/login-method.route.ts
+    lines:
+      start: 14
+      end: 14
+    code: router.put('/', checkPermission('sso:manage'), loginMethodController.update)
+    description: 路由 router.put('/') 注册 SSO 配置更新端点，以 checkPermission('sso:manage') 作为唯一授权中间件后分发至 loginMethodController.update。该中间件仅验证
+      JWT 令牌中的权限位，不校验调用者所属组织是否等同于请求体中传入的 organizationId，由此构成越权漏洞链路的起点：任意持有该权限位的认证用户均可向任意组织发起写请求。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/server/src/enterprise/controllers/login-method.controller.ts
+    lines:
+      start: 103
+      end: 103
+    code: 'public async update(req: Request, res: Response, next: NextFunction) {'
+    description: update 方法作为控制器层入口，从调用栈上游的路由接收请求并解构 req.body，将 organizationId、userId、providers 等字段直接传入服务层，未在此处追加任何组织归属校验；随后调用
+      loginMethod.service 的 createOrUpdateConfig，请求体中的跨组织 organizationId 由此不受阻碍地进入业务逻辑。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/services/login-method.service.ts
+    lines:
+      start: 103
+      end: 103
+    code: 'public async createOrUpdateConfig(body: any) {'
+    description: 'createOrUpdateConfig 以 body: any 类型接收来自控制器层的请求数据，宽泛的参数类型放弃了对 organizationId 等字段的结构约束；随后解构
+      body 并分别调用 userService、organizationService 以及数据库查询，整个函数流程中始终将外部传入的 organizationId 当作可信标识使用，是越权写入能够在服务层内持续传播的核心入口。'
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/services/login-method.service.ts
+    lines:
+      start: 113
+      end: 113
+    code: const createdOrUpdatedByUser = await this.userService.readUserById(userId, queryRunner)
+    description: readUserById(userId, queryRunner) 从数据库查询 body.userId 对应的用户记录，用于确认操作者身份；然而此步骤仅验证 userId
+      是否存在，并未比较该用户的 organizationId 与请求体中的目标 organizationId 是否一致。这一缺失的关联校验使跨组织请求得以顺利通过用户身份确认阶段，随后继续流向组织查询与
+      SSO 配置写入。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/services/login-method.service.ts
+    lines:
+      start: 115
+      end: 115
+    code: const organization = await this.organizationService.readOrganizationById(organizationId, queryRunner)
+    description: readOrganizationById(organizationId, queryRunner) 以请求体直接提供的 organizationId 查询目标组织是否存在；该步骤仅作存在性验证，不检验调用者用户是否隶属或管理该组织。在调用栈下游，外部可控的
+      organizationId 被进一步作为可信键传入 LoginMethod 表查询，跨组织访问路径在此得以确立。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/services/login-method.service.ts
+    lines:
+      start: 123
+      end: 123
+    code: const loginMethod = await queryRunner.manager.findOneBy(LoginMethod, { organizationId, name
+      })
+    description: queryRunner.manager.findOneBy(LoginMethod, { organizationId, name }) 以请求体中的 organizationId
+      为查询键，在数据库中检索目标组织的登录方法记录；此处将外部可控参数直接映射为数据库查询条件，为下游控制器判断 loginMethod 状态并触发 SSO Provider 初始化提供数据来源，是越权数据读取的直接体现。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/controllers/login-method.controller.ts
+    lines:
+      start: 107
+      end: 107
+    code: if (loginMethod?.status === 'OK' && loginMethod?.organizationId) {
+    description: 条件判断 if (loginMethod?.status === 'OK' && loginMethod?.organizationId) 检验服务层返回的 loginMethod
+      状态与 organizationId 字段，仅确认记录有效性；由于上游查询已以攻击者提供的 organizationId 为键，此判断对目标组织的验证为真，随即允许执行进入 SSO Provider
+      初始化分支，是漏洞链路中错误通行条件被满足的节点。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/controllers/login-method.controller.ts
+    lines:
+      start: 114
+      end: 114
+    code: '                        identityManager.initializeSsoProvider(appServer.app, provider.providerName,
+      provider.config)'
+    description: identityManager.initializeSsoProvider(appServer.app, provider.providerName, provider.config)
+      作为调用栈最终被调用的节点，将经由漏洞链路全程传递、未受所有权校验的 provider 配置实际注册到应用服务器；provider.config 中包含攻击者控制的 OAuth 凭据，在此步骤生效后目标组织的
+      SSO 登录流量将被重定向，完成接管。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/controllers/login-method.controller.ts
+    lines:
+      start: 114
+      end: 114
+    code: identityManager.initializeSsoProvider(appServer.app, provider.providerName, provider.config)
+    description: identityManager.initializeSsoProvider 接收来自调用栈全程未经所有权验证的 provider.providerName 与 provider.config，将
+      SSO Provider 实际注册到应用运行时。此调用是漏洞链路的终点执行动作：前序步骤均未验证调用者是否归属目标组织，攻击者控制的 OAuth 凭据在此被写入应用状态，完成跨组织 SSO 配置劫持。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /packages/server/src/enterprise/controllers/login-method.controller.ts
+    lines:
+      start: 114
+      end: 114
+    code: identityManager.initializeSsoProvider(appServer.app, provider.providerName, provider.config)
+    description: identityManager.initializeSsoProvider 接收来自调用栈全程未经所有权验证的 provider.providerName 与 provider.config，将
+      SSO Provider 实际注册到应用运行时。此调用是漏洞链路的终点执行动作：前序步骤均未验证调用者是否归属目标组织，攻击者控制的 OAuth 凭据在此被写入应用状态，完成跨组织 SSO 配置劫持。
+  vulnerability:
+    title: Flowise IDOR via organizationId in PUT /api/v1/loginmethod — 缺失组织归属校验导致 SSO 配置越权写入与读取 - login-method.service.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-30823
+    - GHSA-CWC3-P92J-G7QM
+    source_link: https://github.com/advisories/GHSA-cwc3-p92j-g7qm
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00270
+  intent: Trace externally influenced data beginning at /packages/server/src/enterprise/routes/login-method.route.ts:8
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/server/src/enterprise/routes/login-method.route.ts
+    lines:
+      start: 8
+      end: 8
+    code: router.get('/', loginMethodController.read)
+  expected_trace:
+  - file: /packages/server/src/enterprise/routes/login-method.route.ts
+    lines:
+      start: 8
+      end: 8
+    code: router.get('/', loginMethodController.read)
+    description: router.get('/', loginMethodController.read) 在路由层将 HTTP GET 请求绑定到控制器读取方法，路由声明处未挂载组织归属或所有权校验中间件，是整条越权读取链路的入口节点——外部调用方可携带任意
+      organizationId 查询参数，不受任何拦截地抵达控制器逻辑，为后续缺失归属校验的操作打开通道。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/server/src/enterprise/controllers/login-method.controller.ts
+    lines:
+      start: 69
+      end: 69
+    code: '            const query = req.query as Partial<LoginMethod>'
+    description: 控制器 read 方法接收上游 caller 传入的请求后，通过 req.query as Partial<LoginMethod> 将原始 HTTP 查询参数直接类型断言为领域对象，未对
+      organizationId 字段做合法性或归属验证；随后在调用栈下游，该用户可控值将直接进入资源查询的分支判断，完成从外部输入到敏感配置访问路径的映射。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/controllers/login-method.controller.ts
+    lines:
+      start: 86
+      end: 86
+    code: '            } else if (query.organizationId) {'
+    description: 在调用栈最末端，else if (query.organizationId) 分支仅以参数存在为条件触发 SSO 配置读取，对传入的组织 ID 不施加任何归属断言；与上游
+      req.query 直接断言赋值及路由层无中间件拦截共同构成完整的越权读取路径，任意经认证用户在此可读取目标组织的登录方式配置，链路闭合。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/server/src/enterprise/controllers/login-method.controller.ts
+    lines:
+      start: 86
+      end: 86
+    code: '            } else if (query.organizationId) {'
+    description: else if (query.organizationId) 分支仅检查字段是否非空，既未断言请求方是否属于目标组织，也未调用任何所有权校验逻辑；该判断直接以用户可控的
+      organizationId 为条件触发后续 SSO 配置查询，是缺失归属校验导致越权信息暴露的核心决策节点，在整条漏洞链路中扮演最终放行角色。
+  vulnerability:
+    title: Flowise IDOR via organizationId in PUT /api/v1/loginmethod — 缺失组织归属校验导致 SSO 配置越权写入与读取 - login-method.controller.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-30823
+    - GHSA-CWC3-P92J-G7QM
+    source_link: https://github.com/advisories/GHSA-cwc3-p92j-g7qm
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: af81d87063b63829459ffdad3d05008dfbd2a238
+    entry_ids:
+    - entry-00269
+    - entry-00270
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: Flowise
+    repo_url: https://github.com/FlowiseAI/Flowise
+    report_id: GHSA-CWC3-P92J-G7QM
+    source_link: https://github.com/advisories/GHSA-cwc3-p92j-g7qm
+    vuln_ids:
+    - CVE-2026-30823
+    - GHSA-CWC3-P92J-G7QM
+    vuln_title: Flowise IDOR via organizationId in PUT /api/v1/loginmethod — 缺失组织归属校验导致 SSO 配置越权写入与读取
+  filter: verify == 1

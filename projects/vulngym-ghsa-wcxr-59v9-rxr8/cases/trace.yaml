@@ -1,0 +1,365 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00304
+  intent: Trace externally influenced data beginning at /src/agents/tools/session-status-tool.ts:185 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 185
+      end: 185
+    code: 'execute: async (_toolCallId, args) => {'
+  expected_trace:
+  - file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 185
+      end: 185
+    code: 'execute: async (_toolCallId, args) => {'
+    description: execute 是 session_status 工具的异步执行入口函数体起点，沙箱子 Agent 发起工具调用时，外部可控的 sessionKey 参数随 args 对象在此进入处理流程。此节点是漏洞链路的起始——工具在进入参数解析前缺少对调用方沙箱身份的预检查，使得任意
+      sessionKey 得以流入后续的 session store 访问逻辑。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 197
+      end: 197
+    code: const requesterAgentId = resolveAgentIdFromSessionKey(
+    description: 随后，resolveAgentIdFromSessionKey 从调用方的 agentSessionKey 中提取 requesterAgentId，完成从 execute
+      主体（caller）向身份解析层（callee）的数据流传递。由于沙箱子 Agent 与父 session 同属相同的 agentId，该值将导致 ensureAgentAccess 对同 agentId
+      下的跨 session 访问场景直接放行，授权旁路的核心条件在此确立。
+    roles:
+    - trace
+  - file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 223
+      end: 223
+    code: let storePath = resolveStorePath(cfg.session?.store, { agentId });
+    description: 在调用栈下游，resolveStorePath 基于目标 agentId 计算 session store 的文件系统路径，完成从授权校验层（caller）向 store
+      读取层（callee）的跳转。此处是沙箱可见性校验的缺失点——代码直接以 agentId 为键构造路径而未执行 session 树可见性检查，越权读取目标 session 数据的关键前提在此确立。
+    roles:
+    - trace
+  - file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 261
+      end: 261
+    code: const configured = resolveDefaultModelForAgent({ cfg, agentId });
+    description: 随后，resolveDefaultModelForAgent 以 cfg 与 agentId 为输入提取目标 session 的模型配置，标志着从 session 入口解析层（caller）向状态组装层（callee）的数据流转移。该行可达即意味着
+      resolveSessionEntry 已成功返回跨 session 的 SessionEntry，越权读取在此得到确认，工具开始以目标 session 的敏感配置数据填充响应结构。
+    roles:
+    - trace
+  - file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 388
+      end: 388
+    code: 'content: [{ type: "text", text: statusText }],'
+    description: 最终，statusText 携带目标 session 的状态信息作为 content 字段的 text 值封装进工具响应，由响应构造层（callee）返回至 Agent
+      运行时（caller），是漏洞链路的终点节点。未经沙箱边界拦截的跨 session 数据在此被实际交付给调用方，机密性影响在此完全兑现。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 388
+      end: 388
+    code: 'content: [{ type: "text", text: statusText }],'
+    description: statusText 包含目标 session 的完整状态快照（含 sessionId、model、provider 等运行时字段），在此处被封装进工具的响应负载 content
+      并返回给调用方。这是读路径的污点汇聚点——当调用方为沙箱子 Agent 且目标 session 超出其可见范围时，此节点将越权获取的跨 session 状态数据实际交付，机密性损害在此兑现。
+  vulnerability:
+    title: OpenClaw session_status sandbox escape via cross-session sessionKey access - session-status-tool.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - CVE-2026-32918
+    - GHSA-WCXR-59V9-RXR8
+    source_link: https://github.com/advisories/GHSA-wcxr-59v9-rxr8
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00305
+  intent: Trace externally influenced data beginning at /src/agents/tools/session-status-tool.ts:191 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 191
+      end: 191
+    code: const requestedKeyParam = readStringParam(params, "sessionKey");
+  expected_trace:
+  - file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 191
+      end: 191
+    code: const requestedKeyParam = readStringParam(params, "sessionKey");
+    description: 工具处理函数在此行通过 readStringParam 将调用方传入的 sessionKey 参数提取为原始字符串并绑定到 requestedKeyParam，标志着外部可控的跨会话目标标识符首次进入工具执行流，是整条越权访问链路的起始节点，此时参数值未经任何归属或可见性校验即被接受。
+    roles:
+    - entrypoint
+  - file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 215
+      end: 215
+    code: "if (requestedKeyRaw.startsWith(\"agent:\")) {\n        ensureAgentAccess(resolveAgentIdFromSessionKey(requestedKeyRaw));\n\
+      \      }"
+    description: '从 entry_point 流向此处：工具以 requestedKeyRaw 是否携带 agent: 前缀为分支条件，仅在前缀存在时调用 ensureAgentAccess
+      执行跨 agentId 的 A2A 策略校验；当目标 key 与请求方同属一个 agentId 时该检查直接放行，沙箱子树可见性验证在此完全缺失，形成越权通路的关键豁口，控制流随即进入 resolveSessionEntry
+      阶段。'
+    roles:
+    - trace
+  - file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 227
+      end: 227
+    code: "let resolved = resolveSessionEntry({\n        store,\n        keyRaw: requestedKeyRaw,\n  \
+      \      alias,\n        mainKey,"
+    description: 越过不完整的访问控制分支后，resolveSessionEntry 以 requestedKeyRaw 为检索键从全局 session store 中定位并加载目标 SessionEntry；该函数自身不检查调用方是否处于沙箱上下文，仅按
+      key 完成查找，resolved 变量至此持有跨沙箱边界的 session 全量数据，为后续序列化步骤提供越权读取的原始材料。
+    roles:
+    - trace
+  - file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 357
+      end: 357
+    code: "const statusText = buildStatusMessage({\n        config: cfg,\n        agent: {\n         \
+      \ ...agentDefaults,\n          model: agentModel,\n        },"
+    description: 从 resolved 携带的目标 session 数据流向 buildStatusMessage：该调用将 resolved.entry、resolved.key 连同
+      agentModel 和 cfg 一并传入，由 buildStatusMessage 将目标 session 的模型配置、provider 信息与运行时状态等敏感字段序列化为 statusText
+      字符串，完成越权数据的格式化组装，调用链随即进入最终输出阶段。
+    roles:
+    - trace
+  - file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 387
+      end: 387
+    code: "return {\n        content: [{ type: \"text\", text: statusText }],\n        details: {\n  \
+      \        ok: true,\n          sessionKey: resolved.key,\n          changedModel,\n          statusText,"
+    description: 作为调用链的终态节点，此处是 statusText 数据流从 buildStatusMessage 序列化阶段流向最终输出的最后一跳：statusText 与 resolved.key
+      在此被打包进含 content 数组和 details 对象的工具响应结构，工具调用结果在此定型并准备交付给调用方，完成从参数接收到响应构造的完整数据流传递。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 387
+      end: 387
+    code: "return {\n        content: [{ type: \"text\", text: statusText }],\n        details: {\n  \
+      \        ok: true,\n          sessionKey: resolved.key,\n          changedModel,\n          statusText,"
+    description: 该 return 语句是越权操作的终态判定点：它将越权读取所得的目标 session 完整运行时状态——resolved.key 标识的 sessionKey、changedModel
+      及涵盖模型配置与 usage 统计的 statusText——打包为工具响应 details 对象交付给沙箱子 Agent，沙箱边界在此被穿透，信息泄露在此得以最终实现。
+  vulnerability:
+    title: OpenClaw session_status sandbox escape via cross-session sessionKey access - session-status-tool.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - CVE-2026-32918
+    - GHSA-WCXR-59V9-RXR8
+    source_link: https://github.com/advisories/GHSA-wcxr-59v9-rxr8
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00306
+  intent: Trace externally influenced data beginning at /src/agents/tools/session-status-tool.ts:197 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 197
+      end: 197
+    code: const requesterAgentId = resolveAgentIdFromSessionKey(
+  expected_trace:
+  - file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 197
+      end: 197
+    code: const requesterAgentId = resolveAgentIdFromSessionKey(
+    description: 'resolveAgentIdFromSessionKey derives the caller''s agentId from the session key, establishing
+      the requesterAgentId used by downstream access checks. This step has no sandbox context: the tool''s
+      opts type omits a sandboxed field, so the tool cannot distinguish a subagent''s own session from
+      a parent session under the same agentId, creating the precondition for the access-guard bypass that
+      follows.'
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 216
+      end: 216
+    code: ensureAgentAccess(resolveAgentIdFromSessionKey(requestedKeyRaw));
+    description: ensureAgentAccess is called with the agentId from the attacker-supplied requestedKeyRaw
+      as the cross-session access check. When the target session shares the same agentId as the requester
+      — which is always true for parent and sibling sessions — the guard returns immediately without further
+      validation, bypassing all sandbox boundary enforcement for the rest of the handler.
+    roles:
+    - trace
+  - file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 219
+      end: 219
+    code: const isExplicitAgentKey = requestedKeyRaw.startsWith("agent:");
+    description: 'isExplicitAgentKey is set to true when requestedKeyRaw begins with the agent: prefix,
+      classifying the requested key as agent-scoped. This flag drives store-path routing but enforces
+      no security boundary: no sandbox visibility check follows, so the same prefix that marks a subagent''s
+      own key also marks a parent session key, offering no protection against same-agentId cross-session
+      access.'
+    roles:
+    - trace
+  - file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 223
+      end: 223
+    code: let storePath = resolveStorePath(cfg.session?.store, { agentId });
+    description: resolveStorePath computes the filesystem path for the session store belonging to the
+      target agentId. This is where createSessionVisibilityGuard should enforce sandbox visibility before
+      the store is loaded; the missing call means any same-agentId session — including parent and sibling
+      sessions — is resolved and loaded without restriction, enabling both read and write access to their
+      state.
+    roles:
+    - trace
+  - file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 262
+      end: 262
+    code: const modelRaw = readStringParam(params, "model");
+    description: readStringParam extracts the optional model parameter from the tool input, activating
+      the model-override write path when present. Without a sandbox visibility guard on the already-loaded
+      store, this attacker-controlled value becomes a write primitive against any reachable same-agentId
+      session, enabling persistent model override of parent or sibling sessions via the subsequent store
+      update.
+    roles:
+    - trace
+  - file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 288
+      end: 288
+    code: store[resolved.key] = nextEntry;
+    description: store[resolved.key] = nextEntry is the final trace step, writing the model override into
+      the in-memory store entry for the target session. This write succeeds because the entire chain —
+      attacker-supplied key, bypassed ensureAgentAccess on same-agentId grounds, absent visibility guard
+      at store load — left no enforcement point before this mutation executes against a parent or sibling
+      session.
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 288
+      end: 288
+    code: store[resolved.key] = nextEntry;
+    description: store[resolved.key] = nextEntry writes the modified session entry into the in-memory
+      store under the resolved key. All preceding checks passed without detecting a sandbox boundary violation,
+      so a sandboxed subagent has overwritten the model configuration of a parent or sibling session,
+      completing the unauthorized mutation before the subsequent persistent write.
+  vulnerability:
+    title: OpenClaw session_status sandbox escape via cross-session sessionKey access - session-status-tool.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - CVE-2026-32918
+    - GHSA-WCXR-59V9-RXR8
+    source_link: https://github.com/advisories/GHSA-wcxr-59v9-rxr8
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00307
+  intent: Trace externally influenced data beginning at /src/agents/tools/session-status-tool.ts:191 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 191
+      end: 191
+    code: '      const requestedKeyParam = readStringParam(params, "sessionKey");'
+  expected_trace:
+  - file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 191
+      end: 191
+    code: '      const requestedKeyParam = readStringParam(params, "sessionKey");'
+    description: readStringParam 从工具调用参数中提取 sessionKey 字段，将调用方提供的目标会话键赋值给 requestedKeyParam，随后与 opts?.agentSessionKey
+      合并为 requestedKeyRaw。此处是漏洞链路的起点：外部提供的 sessionKey 值在未经沙箱可见性校验的情况下直接流入后续处理逻辑，为跨会话越权访问奠定基础。
+    roles:
+    - entrypoint
+  - file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 215
+      end: 215
+    code: '      if (requestedKeyRaw.startsWith("agent:")) {'
+    description: requestedKeyRaw.startsWith("agent:") 分支进入 ensureAgentAccess，通过 resolveAgentIdFromSessionKey
+      从 key 中解析出 agentId 并与 A2A Policy 对比。当目标 sessionKey 与请求方属于同一 agentId 时，此检查直接放行，数据流从入口校验层流向后续会话解析层。这一步是调用链中本应施加沙箱子树可见性约束的位置，但现有逻辑仅完成跨
+      agentId 的访问控制，同 agentId 下父/兄弟 session 的可见性边界完全缺失，使越权的 sessionKey 得以绕过唯一门控继续向下传播。
+    roles:
+    - trace
+  - file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 227
+      end: 227
+    code: '      let resolved = resolveSessionEntry({'
+    description: 随后，resolveSessionEntry 接收经由 trace[0] 放行的 requestedKeyRaw，结合 store、alias、mainKey 解析出完整的目标
+      SessionEntry 并赋值给 resolved。数据流在此从 caller（权限校验层）流向 callee（会话解析层）：resolved.entry 持有目标 session 的完整运行时结构，resolved.key
+      持有已规范化的会话键。由于上游未执行沙箱可见性校验，此处解析的结果将包含越权访问的目标数据，成为信息泄露链路中的关键数据容器。
+    roles:
+    - trace
+  - file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 357
+      end: 357
+    code: '      const statusText = buildStatusMessage({'
+    description: 在调用栈下游，buildStatusMessage 以 resolved.entry 和 resolved.key 为核心输入，将目标 session 的配置（cfg）、代理模型参数（agentModel）、使用量统计等运行时字段序列化为状态字符串
+      statusText。数据流从解析层流向序列化层：原本分散在 session store 中的敏感字段被聚合进单一文本载体。这一步在漏洞链路中承担信息收割角色，将越权获取的结构化 session
+      数据打包为可直接外泄的字符串，为最终返回步骤做好准备。
+    roles:
+    - trace
+  - file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 387
+      end: 387
+    code: '      return {'
+    description: return 语句将序列化完成的 statusText 连同 resolved.key、changedModel 封装进响应对象，作为工具调用结果返回给调用方。数据流在此从函数内部流向调用链顶端：content
+      字段携带完整状态卡，details 字段同时暴露 sessionKey 和模型变更信息。这是越权数据离开工具函数边界的最后节点，也是跨会话敏感信息从目标 session 完整传递至发起调用的沙箱子
+      Agent 一侧的泄露终点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/agents/tools/session-status-tool.ts
+    lines:
+      start: 387
+      end: 387
+    code: '      return {'
+    description: 同一 return 语句作为整个 session_status 工具函数的唯一出口，将 statusText、resolved.key 及 changedModel 一并打包输出。从工具函数整体视角看，此处是越权读取结果的最终承载点：无论请求来自合法调用方还是越权访问的沙箱子
+      Agent，函数均无差别地在此执行返回。缺失沙箱可见性门控的后果在这一行集中体现——目标 session 的运行时状态（含 sessionKey、模型配置等字段）无条件流出安全边界，构成该漏洞的核心越权返回点。
+  vulnerability:
+    title: OpenClaw session_status sandbox escape via cross-session sessionKey access - session-status-tool.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - CVE-2026-32918
+    - GHSA-WCXR-59V9-RXR8
+    source_link: https://github.com/advisories/GHSA-wcxr-59v9-rxr8
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 12dc299cdef3759486b52033e78b550d985c3371
+    entry_ids:
+    - entry-00304
+    - entry-00305
+    - entry-00306
+    - entry-00307
+    num_entries: 4
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-WCXR-59V9-RXR8
+    source_link: https://github.com/advisories/GHSA-wcxr-59v9-rxr8
+    vuln_ids:
+    - CVE-2026-32918
+    - GHSA-WCXR-59V9-RXR8
+    vuln_title: OpenClaw session_status sandbox escape via cross-session sessionKey access
+  filter: verify == 1

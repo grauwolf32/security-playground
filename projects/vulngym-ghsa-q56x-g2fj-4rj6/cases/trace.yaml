@@ -1,0 +1,135 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00462
+  intent: Trace externally influenced data beginning at /onnx/external_data_helper.py:186 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /onnx/external_data_helper.py
+    lines:
+      start: 186
+      end: 186
+    code: 'def save_external_data(tensor: TensorProto, base_path: str) -> None:'
+  expected_trace:
+  - file: /onnx/external_data_helper.py
+    lines:
+      start: 186
+      end: 186
+    code: 'def save_external_data(tensor: TensorProto, base_path: str) -> None:'
+    description: save_external_data 是将 tensor 数据持久化至外部文件的入口，接收 TensorProto 和 base_path 后，从 tensor.external_data
+      字段读取 location 等属性，并无验证地拼接路径。由于缺少对 location 中 '../' 序列和绝对路径的检查，攻击者可通过构造恶意模型文件将写入目标重定向到任意位置，形成路径穿越漏洞的源头。
+    roles:
+    - entrypoint
+    - trace
+  - file: /onnx/external_data_helper.py
+    lines:
+      start: 197
+      end: 197
+    code: '    if not tensor.HasField("raw_data"):'
+    description: 在从入口向文件写入操作推进的中间段，HasField 检查作为守卫分支：raw_data 缺失时函数提前终止，否则执行流程继续向下延伸，随后流入 os.path.isfile()
+      检查以及 open() 追加写入的竞态窗口区域。此分支本身不含缺陷，但一旦通过，攻击者所需的恶意路径与竞态条件已就位。
+    roles:
+    - trace
+  - file: /onnx/external_data_helper.py
+    lines:
+      start: 202
+      end: 202
+    code: '        with open(external_data_file_path, "ab"):'
+    description: 在调用栈下游的写入节点，open() 以追加二进制模式操作 external_data_file_path，承接了函数入口处注入的未净化路径。由于紧随 os.path.isfile()
+      之后执行，竞态窗口已开启；且 open() 不设 O_NOFOLLOW，若攻击者在窗口期替换目标为符号链接，则文件系统将跟随链接，任意文件均可遭到追加覆盖。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /onnx/external_data_helper.py
+    lines:
+      start: 202
+      end: 202
+    code: '        with open(external_data_file_path, "ab"):'
+    description: 以追加二进制模式打开 external_data_file_path 执行数据写入，是整个漏洞链中实际产生副作用的操作。此处既未使用 O_NOFOLLOW 标志，也位于
+      os.path.isfile() 检查之后，导致攻击者可在两次调用之间替换目标路径为符号链接，使 open() 跟随链接写入任意系统文件，同时触发竞态条件与符号链接跟随两类缺陷。
+  vulnerability:
+    title: ONNX save_external_data TOCTOU/SymlinkFollowing/PathTraversal 任意文件覆盖 - external_data_helper.py
+    category_l1: 文件操作安全
+    category_l2: TOCTOU / 符号链接跟随 / 路径穿越
+    ids:
+    - GHSA-Q56X-G2FJ-4RJ6
+    source_link: https://github.com/advisories/GHSA-q56x-g2fj-4rj6
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00463
+  intent: Trace externally influenced data beginning at /onnx/external_data_helper.py:35 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /onnx/external_data_helper.py
+    lines:
+      start: 35
+      end: 35
+    code: '            setattr(self, entry.key, entry.value)'
+  expected_trace:
+  - file: /onnx/external_data_helper.py
+    lines:
+      start: 35
+      end: 35
+    code: '            setattr(self, entry.key, entry.value)'
+    description: ExternalDataInfo.__init__ 遍历 tensor.external_data 的每条元数据条目，通过 setattr 将 entry.key 直接用作属性名、entry.value
+      存为字符串值，其中 location 键对应的路径字符串被无验证地写入 self.location。这使模型文件中嵌入的任意路径字符串成为实例属性，是整条路径注入链路的污点注入起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /onnx/external_data_helper.py
+    lines:
+      start: 193
+      end: 193
+    code: '    info = ExternalDataInfo(tensor)'
+    description: 随后，save_external_data 执行 info = ExternalDataInfo(tensor)，跨函数调用触发 __init__ 的属性赋值循环，将 tensor.external_data
+      中携带污点的 location 值写入新建 info 实例。该步骤是从 save_external_data 流向 ExternalDataInfo 构造函数的传递节点，污点路径字符串由此从原型对象转移到运行时实例中。
+    roles:
+    - trace
+  - file: /onnx/external_data_helper.py
+    lines:
+      start: 194
+      end: 194
+    code: '    external_data_file_path = os.path.join(base_path, info.location)'
+    description: 在调用栈下游，save_external_data 紧接着用 info.location 构造写入路径：os.path.join(base_path, info.location)
+      在 info.location 为绝对路径时将 base_path 完全丢弃，external_data_file_path 直接指向系统任意位置。路径穿越在此完成，后续所有文件操作均以该越权路径为目标。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /onnx/external_data_helper.py
+    lines:
+      start: 194
+      end: 194
+    code: '    external_data_file_path = os.path.join(base_path, info.location)'
+    description: save_external_data 在路径构造阶段调用 os.path.join(base_path, info.location)，将 info.location 与预设基准目录拼接为写入路径。Python
+      的 os.path.join 语义：当第二参数为绝对路径时，返回值完全等于该参数而忽略 base_path，使目录沙箱约束失效。external_data_file_path 在此被确定为攻击者可控的任意系统路径，是路径穿越与绝对路径注入的决定性节点。
+  vulnerability:
+    title: ONNX save_external_data TOCTOU/SymlinkFollowing/PathTraversal 任意文件覆盖 - external_data_helper.py
+    category_l1: 文件操作安全
+    category_l2: TOCTOU / 符号链接跟随 / 路径穿越
+    ids:
+    - GHSA-Q56X-G2FJ-4RJ6
+    source_link: https://github.com/advisories/GHSA-q56x-g2fj-4rj6
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: bca0315ff3e56bb5847509ca32fadb8d87f680e1
+    entry_ids:
+    - entry-00462
+    - entry-00463
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: onnx
+    repo_url: https://github.com/onnx/onnx
+    report_id: GHSA-Q56X-G2FJ-4RJ6
+    source_link: https://github.com/advisories/GHSA-q56x-g2fj-4rj6
+    vuln_ids:
+    - GHSA-Q56X-G2FJ-4RJ6
+    vuln_title: ONNX save_external_data TOCTOU/SymlinkFollowing/PathTraversal 任意文件覆盖
+  filter: verify == 1

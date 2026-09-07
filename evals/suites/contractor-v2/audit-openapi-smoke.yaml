@@ -1,0 +1,31 @@
+schema_version: playground.suite/v1
+id: audit-openapi-smoke
+adapter: contractor-v2-audit
+profile:
+  name: openapi-operation-trace
+  version: "1"
+requires:
+  - inputs.audit_openapi
+  - ground_truth.audit_openapi
+audit:
+  inputs:
+    openapi:
+      from: project.inputs.audit_openapi
+      namespace: eval-inputs
+      media_type: application/yaml
+    source:
+      from: project.source
+      namespace: sources
+      media_type: application/zip
+  scope:
+    objective: Trace the supplied OpenAPI operations to source evidence.
+    target: widget-service
+scoring:
+  scorer: audit-coverage@1
+  expected: project.ground_truth.audit_openapi
+  thresholds:
+    item_precision: 1
+    item_recall: 1
+    verdict_accuracy: 1
+    evidence_recall: 1
+    expected_gap_recall: 1

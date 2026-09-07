@@ -1,0 +1,39 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-25gx-x37c-7pph
+name: VulnGym GHSA-25GX-X37C-7PPH
+description: Human-verified VulnGym trace case for openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: 6cb7e16d400366602e0bd0e0ac04898b86232782
+  sparse_paths:
+  - scripts/sandbox-browser-entrypoint.sh
+  - src/agents/pi-embedded-runner/sandbox-info.ts
+  - src/agents/sandbox/browser.ts
+  - src/agents/system-prompt.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-25GX-X37C-7PPH
+  vulnerability_ids:
+  - CVE-2026-32064
+  - GHSA-25GX-X37C-7PPH
+  upstream_project: openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: 6cb7e16d400366602e0bd0e0ac04898b86232782
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 6cb7e16d400366602e0bd0e0ac04898b86232782
+  source_path: data/entries.jsonl
+  report_id: GHSA-25GX-X37C-7PPH
+  entry_ids:
+  - entry-00222
+  - entry-00223
+  license: CC-BY-4.0

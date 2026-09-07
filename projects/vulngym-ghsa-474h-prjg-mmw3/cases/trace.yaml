@@ -1,0 +1,153 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00227
+  intent: Trace externally influenced data beginning at /src/agents/tools/sessions-spawn-tool.ts:60 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/tools/sessions-spawn-tool.ts
+    lines:
+      start: 60
+      end: 60
+    code: 'export function createSessionsSpawnTool(opts?: {'
+  expected_trace:
+  - file: /src/agents/tools/sessions-spawn-tool.ts
+    lines:
+      start: 60
+      end: 60
+    code: 'export function createSessionsSpawnTool(opts?: {'
+    description: createSessionsSpawnTool 是 sessions_spawn 工具的工厂函数，通过可选的 opts 参数接收调用者上下文，其中包含标识调用者沙箱状态的
+      sandboxed 字段。这是漏洞链路的入口点：sandboxed 标识虽在函数签名处进入，却在后续进入 ACP 分支后既未被校验也未向下游传递，导致沙箱状态从入口处起静默丢失。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/agents/tools/sessions-spawn-tool.ts
+    lines:
+      start: 121
+      end: 121
+    code: '      if (runtime === "acp") {'
+    description: 随后，工具处理器根据 runtime 值进行条件分支：当 runtime 值为 acp 时进入本分支，从而完全绕过 subagent 路径中 resolveSandboxRuntimeStatus
+      所实施的沙箱状态校验逻辑，使后续执行在无任何沙箱边界检查的情况下继续向调用栈下游推进。
+    roles:
+    - trace
+  - file: /src/agents/acp-spawn.ts
+    lines:
+      start: 48
+      end: 48
+    code: export type SpawnAcpContext = {
+    description: 在调用栈下游，SpawnAcpContext 是传递给 spawnAcpDirect 的上下文类型定义。该类型自身缺失 sandboxed 字段，意味着即便上游曾持有调用者的沙箱标识，该信息在类型边界处也已无处承载，是导致
+      spawnAcpDirect 内部无法感知调用者沙箱状态的结构性根因之一。
+    roles:
+    - trace
+  - file: /src/agents/acp-spawn.ts
+    lines:
+      start: 220
+      end: 220
+    code: export async function spawnAcpDirect(
+    description: 随后进入 spawnAcpDirect 函数定义处：该异步函数负责在宿主操作系统上直接完成 ACP 会话初始化。由于接收的 SpawnAcpContext 上下文不携带
+      sandboxed 字段，函数整体执行流中均无法判断调用者是否处于沙箱，从而无条件完成宿主级 ACP 进程的启动，为最终的沙箱逃逸提供执行载体。
+    roles:
+    - trace
+  - file: /src/agents/tools/sessions-spawn-tool.ts
+    lines:
+      start: 129
+      end: 129
+    code: '        const result = await spawnAcpDirect('
+    description: 作为漏洞调用链的尾端对齐节点，await spawnAcpDirect 在此处被实际触发，控制权从 sessions-spawn-tool.ts 移交至 acp-spawn.ts
+      中的宿主级初始化逻辑。整条调用链至此收敛：沙箱内请求未经任何权限检查便完成了宿主侧 ACP 进程的启动，沙箱边界被成功穿越。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/agents/tools/sessions-spawn-tool.ts
+    lines:
+      start: 129
+      end: 129
+    code: '        const result = await spawnAcpDirect('
+    description: 在未对调用者沙箱状态执行任何校验的前提下，await spawnAcpDirect 在此处被直接调用，是漏洞链路中实际穿越沙箱边界的危险操作点。控制权从 sessions-spawn-tool.ts
+      转交至宿主级 ACP 初始化函数，沙箱内的请求者由此得以触发宿主侧 ACP 进程的无约束启动。
+  vulnerability:
+    title: OpenClaw sandbox bypass via ACP runtime spawn - sessions-spawn-tool.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - GHSA-474H-PRJG-MMW3
+    source_link: https://github.com/advisories/GHSA-474h-prjg-mmw3
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00228
+  intent: Trace externally influenced data beginning at /src/agents/subagent-spawn.ts:493 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/subagent-spawn.ts
+    lines:
+      start: 493
+      end: 493
+    code: '  let childSystemPrompt = buildSubagentSystemPrompt({'
+  expected_trace:
+  - file: /src/agents/subagent-spawn.ts
+    lines:
+      start: 493
+      end: 493
+    code: '  let childSystemPrompt = buildSubagentSystemPrompt({'
+    description: buildSubagentSystemPrompt 调用点负责为新生成的子代理构建系统提示。此处将子代理的配置参数（含 ACP 能力标志）传入提示构建器，但未依据子代理的沙箱运行状态对标志做限制性过滤。在漏洞链路中，这是错误能力配置向子代理提示渗透的起始点——沙箱化子代理将因此获得不应暴露给受限环境的
+      ACP 会话生成指导。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/agents/system-prompt.ts
+    lines:
+      start: 235
+      end: 235
+    code: '  const acpEnabled = params.acpEnabled !== false;'
+    description: '随后在 buildSubagentSystemPrompt 内部，acpEnabled 由 params.acpEnabled 宽松推导而来：仅当上游显式传入 false
+      时才置为关闭，否则默认为启用。这一从 caller 参数到内部标志的映射环节未对沙箱化场景做特判——若调用方未显式传入 acpEnabled: false，沙箱化子代理的 ACP 标志将默认为真，为后续条件守卫的误判提供了前提。'
+    roles:
+    - trace
+  - file: /src/agents/system-prompt.ts
+    lines:
+      start: 446
+      end: 446
+    code: '    ...(hasSessionsSpawn && acpEnabled'
+    description: 最终，条件 hasSessionsSpawn && acpEnabled 在 buildSubagentSystemPrompt 的输出组装阶段触发，将 ACP 会话生成能力的指导性文本展开并拼入子代理提示。此步骤是从
+      buildSubagentSystemPrompt 内部参数评估流向最终提示内容输出的终点：由于此前 acpEnabled 未受沙箱状态约束，条件在沙箱场景下依旧成立，ACP 提示内容被写入——完成了漏洞链路中从入口到关键操作的全程传播。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/agents/system-prompt.ts
+    lines:
+      start: 446
+      end: 446
+    code: '    ...(hasSessionsSpawn && acpEnabled'
+    description: 系统提示构建器中的条件守卫，决定是否将 ACP 相关指令注入子代理提示。此处仅联合检查 hasSessionsSpawn 与 acpEnabled 两个标志，完全省略对子代理沙箱状态的校验。当沙箱化子代理同时具备
+      sessions_spawn 工具权限时，条件成立，ACP 调用路径被无条件写入其提示内容——这是漏洞链路中缺失沙箱约束的关键操作节点。
+  vulnerability:
+    title: OpenClaw sandbox bypass via ACP runtime spawn - system-prompt.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - GHSA-474H-PRJG-MMW3
+    source_link: https://github.com/advisories/GHSA-474h-prjg-mmw3
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: a78ec81ae6016bbe2bd1d8824cbffb7518a47c10
+    entry_ids:
+    - entry-00227
+    - entry-00228
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-474H-PRJG-MMW3
+    source_link: https://github.com/advisories/GHSA-474h-prjg-mmw3
+    vuln_ids:
+    - GHSA-474H-PRJG-MMW3
+    vuln_title: OpenClaw sandbox bypass via ACP runtime spawn
+  filter: verify == 1

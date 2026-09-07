@@ -1,0 +1,33 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-q2hg-643c-gw8h
+name: VulnGym GHSA-Q2HG-643C-GW8H
+description: Human-verified VulnGym trace case for Apache Airflow at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/apache/airflow
+  revision: df4cb30b116c8628afc465876e08d58f2bcb897b
+  sparse_paths:
+  - airflow-core/src/airflow/example_dags/example_xcom.py
+metadata:
+  language: python
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-Q2HG-643C-GW8H
+  vulnerability_ids: []
+  upstream_project: Apache Airflow
+  repo_url: https://github.com/apache/airflow
+  commit_sha: df4cb30b116c8628afc465876e08d58f2bcb897b
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: df4cb30b116c8628afc465876e08d58f2bcb897b
+  source_path: data/entries.jsonl
+  report_id: GHSA-Q2HG-643C-GW8H
+  entry_ids:
+  - entry-00464
+  license: CC-BY-4.0

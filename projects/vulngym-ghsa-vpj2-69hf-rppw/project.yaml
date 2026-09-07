@@ -1,0 +1,38 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-vpj2-69hf-rppw
+name: VulnGym GHSA-VPJ2-69HF-RPPW
+description: Human-verified VulnGym trace case for OpenClaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: 3a93a7bb1e47070a010cc190d005daa2ada8f0e5
+  sparse_paths:
+  - src/browser/routes/agent.act.ts
+  - src/browser/server-middleware.ts
+  - src/browser/server.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-VPJ2-69HF-RPPW
+  vulnerability_ids:
+  - CVE-2026-32041
+  - GHSA-VPJ2-69HF-RPPW
+  upstream_project: OpenClaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: 3a93a7bb1e47070a010cc190d005daa2ada8f0e5
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 3a93a7bb1e47070a010cc190d005daa2ada8f0e5
+  source_path: data/entries.jsonl
+  report_id: GHSA-VPJ2-69HF-RPPW
+  entry_ids:
+  - entry-00187
+  - entry-00188
+  license: CC-BY-4.0

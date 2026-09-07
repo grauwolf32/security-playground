@@ -1,0 +1,41 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-f6mr-38g8-39rg
+name: VulnGym GHSA-F6MR-38G8-39RG
+description: Human-verified VulnGym trace case for ollama at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/ollama/ollama
+  revision: 7325791599409de52534429897481918717a9e85
+  sparse_paths:
+  - server/create.go
+  - server/routes.go
+metadata:
+  language: go
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-F6MR-38G8-39RG
+  vulnerability_ids:
+  - CVE-2025-63389
+  - GHSA-F6MR-38G8-39RG
+  upstream_project: ollama
+  repo_url: https://github.com/ollama/ollama
+  commit_sha: 7325791599409de52534429897481918717a9e85
+  verified_entries: 6
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 7325791599409de52534429897481918717a9e85
+  source_path: data/entries.jsonl
+  report_id: GHSA-F6MR-38G8-39RG
+  entry_ids:
+  - entry-00074
+  - entry-00075
+  - entry-00076
+  - entry-00077
+  - entry-00078
+  - entry-00079
+  license: CC-BY-4.0

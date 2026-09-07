@@ -1,0 +1,232 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00411
+  intent: Trace externally influenced data beginning at /src/gateway/server-methods/nodes.ts:1033 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-methods/nodes.ts
+    lines:
+      start: 1033
+      end: 1033
+    code: '  "node.event": async ({ params, respond, context, client }) => {'
+  expected_trace:
+  - file: /src/gateway/server-methods/nodes.ts
+    lines:
+      start: 1033
+      end: 1033
+    code: '  "node.event": async ({ params, respond, context, client }) => {'
+    description: The node.event JSON-RPC handler receives WebSocket requests from paired nodes, accepting
+      an event type and raw payload without imposing any restriction on which downstream agent capabilities
+      may be invoked. Role-based authorization at this boundary validates only the node role designation,
+      delegating all tool-scope enforcement to subsequent layers that contain the exploitable gap.
+    roles:
+    - entrypoint
+  - file: /src/gateway/server-methods/nodes.ts
+    lines:
+      start: 1072
+      end: 1076
+    code: "      await handleNodeEvent(nodeContext, nodeId, {\n        event: p.event,\n        payloadJSON,\n\
+      \      });\n      respond(true, { ok: true }, undefined);"
+    description: After assembling a nodeContext from gateway-level dependency references, the handler
+      forwards the node-controlled event name and raw payload JSON to handleNodeEvent without inspecting
+      event type or applying any tool-scope guard. The call site unconditionally awaits the result and
+      replies with a fixed success response regardless of which agent capabilities were exercised downstream.
+    roles:
+    - trace
+  - file: /src/gateway/server-node-events.ts
+    lines:
+      start: 448
+      end: 457
+    code: "          messageChannel: \"node\",\n          senderIsOwner: false,\n          allowModelOverride:\
+      \ false,\n        },\n        defaultRuntime,\n        ctx.deps,\n      ).catch((err) => {\n   \
+      \     ctx.logGateway.warn(`agent failed node=${nodeId}: ${formatForLog(err)}`);\n      });\n   \
+      \   return;"
+    description: The agentCommandFromIngress invocation carries messageChannel fixed to node, senderIsOwner
+      set to false, and allowModelOverride set to false. These values propagate as the authorization context
+      for all subsequent tool selection steps. The dispatch is a fire-and-forget void call with only a
+      warn-level catch handler, so execution errors remain invisible to the originating node peer.
+    roles:
+    - trace
+  - file: /src/agents/pi-embedded-runner/compact.ts
+    lines:
+      start: 432
+      end: 432
+    code: '    const resolvedMessageProvider = params.messageChannel ?? params.messageProvider;'
+    description: The resolvedMessageProvider variable is set by preferring params.messageChannel over
+      params.messageProvider via a nullish coalescing expression. Because messageChannel was fixed to
+      node at the ingress layer, this assignment yields node as the effective provider string, carried
+      forward as the messageProvider option into the tool-building call and establishing the input for
+      the policy lookup.
+    roles:
+    - trace
+  - file: /src/agents/pi-tools.ts
+    lines:
+      start: 568
+      end: 571
+    code: "  const toolsForMessageProvider = applyMessageProviderToolPolicy(\n    toolsForMemoryFlush,\n\
+      \    options?.messageProvider,\n  );"
+    description: The applyMessageProviderToolPolicy call receives the post-memory-flush tool list alongside
+      the messageProvider option resolved earlier. The node provider string triggers a deny-list lookup
+      that returns no results, causing the function to pass back the full tool set unchanged. This unfiltered
+      collection then undergoes only owner-only filtering, which does not cover exec and write class tools.
+    roles:
+    - trace
+  - file: /src/agents/pi-tools.ts
+    lines:
+      start: 76
+      end: 76
+    code: "function applyMessageProviderToolPolicy(\n  tools: AnyAgentTool[],\n  messageProvider?: string,\n\
+      ): AnyAgentTool[] {\n  const normalizedProvider = normalizeMessageProvider(messageProvider);\n \
+      \ if (!normalizedProvider) {\n    return tools;\n  }\n  const deniedTools = TOOL_DENY_BY_MESSAGE_PROVIDER[normalizedProvider];\n\
+      \  if (!deniedTools || deniedTools.length === 0) {\n    return tools;\n  }\n  const deniedSet =\
+      \ new Set(deniedTools);\n  return tools.filter((tool) => !deniedSet.has(tool.name));\n}"
+    description: The applyMessageProviderToolPolicy function filters tools via a deny-list keyed by normalized
+      provider name. When the lookup returns undefined, indicating no deny entry exists, the function
+      immediately returns the entire tool collection unmodified. The node provider has no corresponding
+      deny entry, so all tools including high-privilege exec and write capabilities are returned without
+      reduction.
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/agents/pi-tools.ts
+    lines:
+      start: 76
+      end: 76
+    code: "function applyMessageProviderToolPolicy(\n  tools: AnyAgentTool[],\n  messageProvider?: string,\n\
+      ): AnyAgentTool[] {\n  const normalizedProvider = normalizeMessageProvider(messageProvider);\n \
+      \ if (!normalizedProvider) {\n    return tools;\n  }\n  const deniedTools = TOOL_DENY_BY_MESSAGE_PROVIDER[normalizedProvider];\n\
+      \  if (!deniedTools || deniedTools.length === 0) {\n    return tools;\n  }\n  const deniedSet =\
+      \ new Set(deniedTools);\n  return tools.filter((tool) => !deniedSet.has(tool.name));\n}"
+    description: The applyMessageProviderToolPolicy function filters tools via a deny-list keyed by normalized
+      provider name. When the lookup returns undefined, indicating no deny entry exists, the function
+      immediately returns the entire tool collection unmodified. The node provider has no corresponding
+      deny entry, so all tools including high-privilege exec and write capabilities are returned without
+      reduction.
+  vulnerability:
+    title: openclaw 节点权限提升导致网关侧 RCE (GHSA-gjm7-hw8f-73rq) - pi-tools.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - GHSA-GJM7-HW8F-73RQ
+    source_link: https://github.com/advisories/GHSA-gjm7-hw8f-73rq
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00412
+  intent: Trace externally influenced data beginning at /src/gateway/server-node-events.ts:459 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-node-events.ts
+    lines:
+      start: 459
+      end: 459
+    code: "    case \"notifications.changed\": {\n      const obj = parsePayloadObject(evt.payloadJSON);\n\
+      \      if (!obj) {\n        return;\n      }\n      const change = normalizeNonEmptyString(obj.change)?.toLowerCase();\n\
+      \      if (change !== \"posted\" && change !== \"removed\") {\n        return;\n      }\n      const\
+      \ key = normalizeNonEmptyString(obj.key);\n      if (!key) {\n        return;\n      }\n      const\
+      \ sessionKeyRaw = normalizeNonEmptyString(obj.sessionKey) ?? `node-${nodeId}`;\n      const { canonicalKey:\
+      \ sessionKey } = loadSessionEntry(sessionKeyRaw);\n      const packageName = normalizeNonEmptyString(obj.packageName);\n\
+      \      const title = compactNotificationEventText(normalizeNonEmptyString(obj.title) ?? \"\");\n\
+      \      const text = compactNotificationEventText(normalizeNonEmptyString(obj.text) ?? \"\");"
+  expected_trace:
+  - file: /src/gateway/server-node-events.ts
+    lines:
+      start: 459
+      end: 459
+    code: "    case \"notifications.changed\": {\n      const obj = parsePayloadObject(evt.payloadJSON);\n\
+      \      if (!obj) {\n        return;\n      }\n      const change = normalizeNonEmptyString(obj.change)?.toLowerCase();\n\
+      \      if (change !== \"posted\" && change !== \"removed\") {\n        return;\n      }\n      const\
+      \ key = normalizeNonEmptyString(obj.key);\n      if (!key) {\n        return;\n      }\n      const\
+      \ sessionKeyRaw = normalizeNonEmptyString(obj.sessionKey) ?? `node-${nodeId}`;\n      const { canonicalKey:\
+      \ sessionKey } = loadSessionEntry(sessionKeyRaw);\n      const packageName = normalizeNonEmptyString(obj.packageName);\n\
+      \      const title = compactNotificationEventText(normalizeNonEmptyString(obj.title) ?? \"\");\n\
+      \      const text = compactNotificationEventText(normalizeNonEmptyString(obj.text) ?? \"\");"
+    description: 'notifications.changed 分支调用 parsePayloadObject 解析节点上报的 payloadJSON，从返回对象读取 key 与 packageName
+      仅经 normalizeNonEmptyString 归一化，未过滤换行符或 System: 序列；title 与 text 虽经 compactNotificationEventText 折叠空白但同样保留换行。此处是提示注入链路的起点，节点可控的四个字段在完成初步解析后直接进入后续摘要拼接，为下游构造含恶意系统行的
+      summary 提供未净化的原始素材。'
+    roles:
+    - entrypoint
+  - file: /src/gateway/server-node-events.ts
+    lines:
+      start: 478
+      end: 487
+    code: "      let summary = `Notification ${change} (node=${nodeId} key=${key}`;\n      if (packageName)\
+      \ {\n        summary += ` package=${packageName}`;\n      }\n      summary += \")\";\n      if (change\
+      \ === \"posted\") {\n        const messageParts = [title, text].filter(Boolean);\n        if (messageParts.length\
+      \ > 0) {\n          summary += `: ${messageParts.join(\" - \")}`;\n        }"
+    description: '接着，模板字符串将 key 直接内嵌于 summary 开头，随后按条件追加 packageName，change 为 posted 时依次拼入 title 与 text。整段
+      summary 经 enqueueSystemEvent 写入事件队列，调用处未传 trusted: false 参数，使含换行的节点内容以无信任标记状态落入队列。此步骤完成污染数据从 payload
+      字段到持久化事件队列的关键转移，为下游无差别施加 System: 前缀奠定基础。'
+    roles:
+    - trace
+  - file: /src/infra/system-events.ts
+    lines:
+      start: 107
+      end: 107
+    code: '    ts: Date.now(),'
+    description: 随后在 enqueueSystemEvent 内部，entry.queue.push 构建事件对象并写入队列；ts 字段赋值 Date.now()，但对象结构中缺少 trusted
+      字段，以 undefined 落库。下游 drain 函数未将 undefined trusted 视为不可信，节点来源事件与网关内部事件在队列中无法区分，时间戳写入点是标注可信度的最后机会，trusted
+      字段在此缺席直接延续了污染状态向下游传递。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/session-system-events.ts
+    lines:
+      start: 82
+      end: 91
+    code: "  const queued = drainSystemEventEntries(params.sessionKey);\n  systemLines.push(\n    ...queued\n\
+      \      .map((event) => {\n        const compacted = compactSystemEvent(event.text);\n        if\
+      \ (!compacted) {\n          return null;\n        }\n        return `[${formatSystemEventTimestamp(event.ts,\
+      \ params.cfg)}] ${compacted}`;\n      })"
+    description: '此后 drainSystemEventEntries 弹出会话全部排队事件，逐条调用 compactSystemEvent 处理 event.text，格式化为带时间戳字符串后推入
+      systemLines 数组。映射逻辑不读取 event.trusted，节点注入的 summary 行与内部事件并排进入 systemLines，无任何来源标记区分；这一步完成污染内容从队列到模型输入准备阶段的过渡，等待调用栈下游统一施加
+      System: 前缀。'
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/session-system-events.ts
+    lines:
+      start: 109
+      end: 109
+    code: "  return systemLines\n    .flatMap((line) => line.split(\"\\n\").map((subline) => `System:\
+      \ ${subline}`))\n    .join(\"\\n\");"
+    description: 'drainFormattedSystemEvents 对 systemLines 中每一项执行 split 拆分后逐子行拼接 System: 前缀，再以换行符合并为最终字符串注入模型
+      context。该操作不区分事件来源是否可信，节点在 key 字段植入的换行经上游 split 拆分后每段均独立获得 System: 标记；注入文本由此以与真实网关系统指令相同的前缀出现在模型输入中，是提示注入链路的最终执行点。'
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/auto-reply/reply/session-system-events.ts
+    lines:
+      start: 109
+      end: 109
+    code: "  return systemLines\n    .flatMap((line) => line.split(\"\\n\").map((subline) => `System:\
+      \ ${subline}`))\n    .join(\"\\n\");"
+    description: 'drainFormattedSystemEvents 对 systemLines 中每一项执行 split 拆分后逐子行拼接 System: 前缀，再以换行符合并为最终字符串注入模型
+      context。该操作不区分事件来源是否可信，节点在 key 字段植入的换行经上游 split 拆分后每段均独立获得 System: 标记；注入文本由此以与真实网关系统指令相同的前缀出现在模型输入中，是提示注入链路的最终执行点。'
+  vulnerability:
+    title: openclaw 节点权限提升导致网关侧 RCE (GHSA-gjm7-hw8f-73rq) - session-system-events.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - GHSA-GJM7-HW8F-73RQ
+    source_link: https://github.com/advisories/GHSA-gjm7-hw8f-73rq
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 9d5c5230c569fac6c0633dcd0d0b4bfb8736bf69
+    entry_ids:
+    - entry-00411
+    - entry-00412
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-GJM7-HW8F-73RQ
+    source_link: https://github.com/advisories/GHSA-gjm7-hw8f-73rq
+    vuln_ids:
+    - GHSA-GJM7-HW8F-73RQ
+    vuln_title: openclaw 节点权限提升导致网关侧 RCE (GHSA-gjm7-hw8f-73rq)
+  filter: verify == 1

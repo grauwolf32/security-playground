@@ -1,0 +1,195 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00325
+  intent: Trace externally influenced data beginning at /src/backend/base/langflow/api/v1/files.py:168
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 168
+      end: 168
+    code: '@router.get("/profile_pictures/{folder_name}/{file_name}")'
+  expected_trace:
+  - file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 168
+      end: 168
+    code: '@router.get("/profile_pictures/{folder_name}/{file_name}")'
+    description: 路由装饰器将GET请求映射到download_profile_picture处理函数，从URL路径中提取folder_name和file_name两个参数。该端点未要求身份验证，使得任意外部请求均可携带恶意路径参数进入后续的路径拼接与校验逻辑，构成路径穿越攻击的入口面。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 182
+      end: 182
+    code: '        if ".." in folder_name or ".." in file_name:'
+    description: 随后函数对folder_name和file_name执行字面量双点检测，若包含连续两个点号则拒绝请求。该检查仅能阻止经典的../遍历模式，无法防御利用startswith前缀歧义实现的目录逃逸，属于不充分的防御层。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 193
+      end: 193
+    code: '        if "/" in file_name or "\\" in file_name:'
+    description: 在调用栈下游，代码进一步检查file_name中是否含有正斜杠或反斜杠路径分隔符。此限制仅作用于文件名参数，对folder_name的路径分隔符由白名单机制另行管控，但均无法阻止前缀歧义攻击向量。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 201
+      end: 201
+    code: '        file_path = (config_path / "profile_pictures" / folder_name / file_name).resolve()'
+    description: 该返回值流入路径拼接逻辑：config_path、profile_pictures固定前缀与用户可控的folder_name、file_name串联后调用resolve方法解析符号链接和相对路径。解析后的绝对路径将被用于后续的startswith边界检查。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 206
+      end: 206
+    code: '        if not str(file_path).startswith(str(allowed_base)):'
+    description: 随后代码将解析后路径的字符串形式与allowed_base字符串做startswith前缀匹配。由于未在allowed_base末尾追加os.sep分隔符，形如/config/profile_pictures_leaked的路径也能通过校验，这是典型的前缀歧义漏洞，构成整个攻击链的核心绕过点。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 230
+      end: 230
+    code: '        file_content = await anyio.Path(file_path).read_bytes()'
+    description: 在前缀校验被绕过后，anyio的异步read_bytes方法被调用以读取file_path指向的文件内容。此时file_path已可指向allowed_base边界之外的任意可读文件，读取结果将作为HTTP响应体返回，完成任意文件读取攻击。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 230
+      end: 230
+    code: '        file_content = await anyio.Path(file_path).read_bytes()'
+    description: anyio异步文件读取接口将file_path指向的文件内容以字节形式加载到内存并最终返回给调用方。由于上游startswith前缀校验存在歧义缺陷，此处实际可读取allowed_base目录之外的任意文件，导致敏感数据泄露。
+  vulnerability:
+    title: langflow download_profile_picture 路径穿越任意文件读取（CVE-2026-33497） - files.py
+    category_l1: 路径穿越
+    category_l2: 目录遍历（Directory Traversal）
+    ids:
+    - CVE-2026-33497
+    - GHSA-PH9W-R52H-28P7
+    source_link: https://github.com/advisories/GHSA-ph9w-r52h-28p7
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00326
+  intent: Trace externally influenced data beginning at /src/backend/base/langflow/api/v1/files.py:169
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 169
+      end: 169
+    code: async def download_profile_picture(
+  expected_trace:
+  - file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 169
+      end: 169
+    code: async def download_profile_picture(
+    description: download_profile_picture 以 async 函数形式注册为 GET /api/v1/files/profile_pictures/{folder_name}/{file_name}
+      的处理器，直接接收来自任意客户端的请求。folder_name 与 file_name 参数以原始 str 类型流入函数体，没有类型约束或认证前置依赖，使该函数成为整条路径穿越漏洞的入口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 197
+      end: 197
+    code: '        config_dir = settings_service.settings.config_dir'
+    description: 随后，config_dir 从 settings_service 的全局配置对象中读取，其值决定了后续构造 allowed_base 所依赖的根路径。该变量既是路径合法性检查的起算点，也是路径穿越成功后敏感文件被访问时所处的文件系统基准，在漏洞链路中扮演信任边界锚定的角色。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 205
+      end: 205
+    code: '        allowed_base = (config_path / "profile_pictures").resolve()'
+    description: 在调用栈下游，allowed_base 通过将 config_path 与字面量 profile_pictures 拼接并调用 resolve() 生成绝对路径，作为后续路径包含检查的基准值。然而此处仅建立了字符串前缀意义上的边界，当文件系统中存在与
+      allowed_base 共享前缀的相邻目录时，该边界形同虚设，为前缀欺骗绕过埋下隐患。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 211
+      end: 211
+    code: '        if not file_path.exists():'
+    description: 随后 file_path.exists() 检查主路径是否存在于磁盘上；若文件不存在，控制流进入 fallback 分支，将由用户输入拼接而成的穿越路径继续传递到 package_base
+      维度的处理逻辑中，使得漏洞传播不因主路径缺失而终止。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 215
+      end: 215
+    code: '            package_path = (package_base / folder_name / file_name).resolve()'
+    description: 在 fallback 分支中，package_path 由 package_base 与用户直接提供的 folder_name、file_name 拼接后经 resolve()
+      展开，resolve() 会将穿越序列解析为实际绝对路径。此时 package_path 的值可能已跨越 package_base 边界，指向文件系统中任意位置，为后续路径检查创造了被绕过的条件。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 219
+      end: 219
+    code: '            if not str(package_path).startswith(str(allowed_package_base)):'
+    description: 进而，str(package_path).startswith(str(allowed_package_base)) 以纯字符串前缀匹配替代严格的路径归属判断，构成整条漏洞链路中的核心缺陷：当文件系统上存在名称以
+      allowed_package_base 路径为前缀的相邻目录时，指向该目录的 package_path 可通过此检查。这一弱校验是数据最终能够外泄的关键绕过点。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 231
+      end: 231
+    code: '        return StreamingResponse(BytesIO(file_content), media_type=content_type)'
+    description: 最终，经前序路径穿越与 startswith 绕过后得到的 file_content 字节在此步骤被封入 StreamingResponse 并推送至响应管道；污点流在此完成闭合，标志着
+      trace 链路的终止节点。file_content 所载的文件内容此刻已由攻击者控制的路径决定，任意文件读取能力在本步骤的响应边界处实现。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 231
+      end: 231
+    code: '        return StreamingResponse(BytesIO(file_content), media_type=content_type)'
+    description: StreamingResponse 将 BytesIO(file_content) 封装为 HTTP 响应体返回给调用方。经由前序各步骤的路径穿越与前缀欺骗绕过，file_content
+      中可能载有配置目录外的任意文件内容；至此漏洞链路完成闭环，未经认证的请求方获得了服务器文件系统上目标文件的完整字节流，信息泄露实际发生。
+  vulnerability:
+    title: langflow download_profile_picture 路径穿越任意文件读取（CVE-2026-33497） - files.py
+    category_l1: 路径穿越
+    category_l2: 目录遍历（Directory Traversal）
+    ids:
+    - CVE-2026-33497
+    - GHSA-PH9W-R52H-28P7
+    source_link: https://github.com/advisories/GHSA-ph9w-r52h-28p7
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 198fab1dc7d4e018fd92767e226b6da6057cd704
+    entry_ids:
+    - entry-00325
+    - entry-00326
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: langflow-ai/langflow
+    repo_url: https://github.com/langflow-ai/langflow
+    report_id: GHSA-PH9W-R52H-28P7
+    source_link: https://github.com/advisories/GHSA-ph9w-r52h-28p7
+    vuln_ids:
+    - CVE-2026-33497
+    - GHSA-PH9W-R52H-28P7
+    vuln_title: langflow download_profile_picture 路径穿越任意文件读取（CVE-2026-33497）
+  filter: verify == 1

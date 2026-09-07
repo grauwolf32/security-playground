@@ -1,0 +1,181 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00183
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts:249
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 249
+      end: 249
+    code: export async function execute(
+  expected_trace:
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 249
+      end: 249
+    code: export async function execute(
+    description: execute() 函数由工作流调度层在 Merge 节点被激活时调用，承载 Combine by SQL 模式下读取 query 参数、展开表达式、初始化数据库及执行
+      SQL 的全部逻辑。函数在宿主 Node.js 主进程中运行，不经任何沙箱隔离，用户传入的查询字符串自此进入执行上下文，是整条 SQL 到 JavaScript 注入链路的起始调用点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 262
+      end: 264
+    code: "\tfor (const resolvable of getResolvables(query)) {\n\t\tquery = query.replace(resolvable,\
+      \ this.evaluateExpression(resolvable, 0) as string);\n\t}"
+    description: getResolvables() 扫描 query 字符串，识别嵌入的 n8n 表达式占位符；随后 for 循环调用 evaluateExpression() 将各占位符替换为运行时求值结果。经此展开，query
+      字符串已完成最终形态拼接——外部数据可借助 n8n 表达式注入到 SQL 标识符位置，形成传入 AlaSQL 的带 payload 的查询字符串。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 253
+      end: 253
+    code: "\tdisableAlasqlFileAccess();"
+    description: disableAlasqlFileAccess() 在 execute() 函数体开头被调用，从 AlaSQL 实例上移除 INTO FILE 等文件读写处理器，阻断通过
+      SELECT ... INTO FILE 写任意文件的向量。该调用属于针对文件写入路径的局部防护，对通过 SQL 标识符将任意 JavaScript 注入 new Function() 函数体从而实现代码执行的攻击路径无任何拦截效果。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 290
+      end: 290
+    code: "\tconst db = new alasql.Database(node.id);"
+    description: alasql.Database(node.id) 以工作流节点 ID 为命名空间，在 Node.js 主进程内创建内存数据库实例。该实例直接运行于宿主运行时，AlaSQL
+      在后续编译 SQL 时产生的 new Function() 调用与 require、process 等宿主全局对象共享同一作用域，为 SQL 标识符注入的代码提供了可访问宿主 API 的执行环境。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 341
+      end: 341
+    code: "\t\tconst result: IDataObject[] = db.exec(query);"
+    description: db.exec(query) 在 trace 链路末端将前序步骤处理完毕的 query 字符串下发给 AlaSQL 执行核心。AlaSQL 将 SQL 标识符不经转义地拼接进
+      new Function() 体内并编译，注入的 JavaScript 在此处运行于主进程权限下，漏洞利用链路在该调用点完全闭合。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 341
+      end: 341
+    code: "\t\tconst result: IDataObject[] = db.exec(query);"
+    description: db.exec(query) 将经过展开的 SQL 字符串提交给 AlaSQL 核心编译执行。AlaSQL 把方括号或反引号括住的标识符文本直接拼接进 new Function()
+      的函数体而不转义，注入的 JavaScript 片段由此在 Node.js 主进程中作为原生代码运行。这是 SQL 标识符到宿主代码执行的汇聚边界，也是整条注入链路的最终触发点。
+  vulnerability:
+    title: n8n Merge Node SQL Query Mode Arbitrary Code Execution & Arbitrary File Write (RCE) - combineBySql.ts
+    category_l1: 代码注入
+    category_l2: SQL 驱动的 JavaScript 代码注入（SQL-to-JS Code Injection）
+    ids:
+    - CVE-2026-27497
+    - GHSA-WXX7-MCGF-J869
+    source_link: https://github.com/advisories/GHSA-wxx7-mcgf-j869
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00184
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts:260
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 260
+      end: 260
+    code: "\tlet query = this.getNodeParameter('query', 0) as string;"
+  expected_trace:
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 260
+      end: 260
+    code: "\tlet query = this.getNodeParameter('query', 0) as string;"
+    description: getNodeParameter('query', 0) 从节点参数配置中以原始字符串形式读取用户输入的 SQL 查询，并将其存入局部变量 query，此过程不做任何格式验证或内容过滤。这是漏洞触发链的入口：外部可控的查询字符串在此进入
+      combineBySql 的处理流程，成为贯穿后续所有步骤的污点数据源。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 266
+      end: 266
+    code: "\tconst isSelectQuery = node.typeVersion >= 3.1 ? query.toLowerCase().startsWith('select')\
+      \ : false;"
+    description: isSelectQuery 通过对 query 做大小写不敏感的前缀匹配判断查询类型，在节点版本不低于 3.1 时生效，其结果决定后续走 SELECT 执行分支还是其他路径。随后此分类结果将控制流引向下游分发逻辑，但该前缀检查仅作路由用途，query
+      字符串本身仍未经任何净化，漏洞传递链未在此被截断。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 270
+      end: 277
+    code: "\tif (isSelectQuery) {\n\t\ttry {\n\t\t\treturn await executeSelectWithMappedPairedItems(\n\
+      \t\t\t\tnode,\n\t\t\t\tinputsData,\n\t\t\t\tquery,\n\t\t\t\treturnSuccessItemIfEmpty,\n\t\t\t);"
+    description: 在调用栈下游，if (isSelectQuery) 分支将携带原始 query 字符串的控制流从 combineBySql 主函数（caller）分发给 executeSelectWithMappedPairedItems（callee），node、inputsData
+      及未净化的 query 作为实参一并传入。这一步完成了污点字符串从顶层执行函数向 AlaSQL 数据库初始化与查询执行层的跨函数传递，延续了漏洞链路的数据流。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 206
+      end: 206
+    code: "\tconst db = new alasql.Database(node.id);"
+    description: 随后进入 executeSelectWithMappedPairedItems 内部，new alasql.Database(node.id) 以节点 ID 为标识在当前
+      Node.js 主进程中实例化 AlaSQL 数据库对象 db。此实例化不创建任何 VM 沙箱，AlaSQL 运行时与宿主共享同一 JS 引擎上下文，db 可直接访问 require 和 process
+      等宿主 API，为后续 db.exec 执行注入 payload 提供了结构性条件。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 227
+      end: 227
+    code: "\t\tconst result = db.exec(modifySelectQuery(query, inputsData.length)) as IDataObject[];"
+    description: db.exec 接收经 modifySelectQuery 转换的查询字符串，由 AlaSQL 引擎在主进程内完成 SQL 编译与执行，AlaSQL 将 SQL 标识符直接拼入
+      new Function() 函数体而不转义，若标识符中嵌有 JavaScript 代码，则代码在此被实际执行，以 n8n 进程权限操作宿主环境。这是从 caller（executeSelectWithMappedPairedItems）流向
+      callee（AlaSQL 执行器）的最终一步，漏洞在此处实际触发。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 227
+      end: 227
+    code: "\t\tconst result = db.exec(modifySelectQuery(query, inputsData.length)) as IDataObject[];"
+    description: db.exec 将经 modifySelectQuery 适配的查询字符串直接提交给 AlaSQL 引擎在 Node.js 主进程中编译并执行。AlaSQL 在构建执行逻辑时把
+      SQL 标识符直接拼入 new Function() 函数体而不做转义，若标识符包含注入的 JavaScript 表达式，则该代码将以 n8n 进程权限在宿主环境执行，构成漏洞链路的最终引爆点。
+  vulnerability:
+    title: n8n Merge Node SQL Query Mode Arbitrary Code Execution & Arbitrary File Write (RCE) - combineBySql.ts
+    category_l1: 代码注入
+    category_l2: SQL 驱动的 JavaScript 代码注入（SQL-to-JS Code Injection）
+    ids:
+    - CVE-2026-27497
+    - GHSA-WXX7-MCGF-J869
+    source_link: https://github.com/advisories/GHSA-wxx7-mcgf-j869
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 8e81f3e31398b04fd6f8cc27cf844980cd382117
+    entry_ids:
+    - entry-00183
+    - entry-00184
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: n8n
+    repo_url: https://github.com/n8n-io/n8n
+    report_id: GHSA-WXX7-MCGF-J869
+    source_link: https://github.com/advisories/GHSA-wxx7-mcgf-j869
+    vuln_ids:
+    - CVE-2026-27497
+    - GHSA-WXX7-MCGF-J869
+    vuln_title: n8n Merge Node SQL Query Mode Arbitrary Code Execution & Arbitrary File Write (RCE)
+  filter: verify == 1

@@ -1,0 +1,204 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00222
+  intent: Trace externally influenced data beginning at /scripts/sandbox-browser-entrypoint.sh:69 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /scripts/sandbox-browser-entrypoint.sh
+    lines:
+      start: 69
+      end: 69
+    code: if [[ "${ENABLE_NOVNC}" == "1" && "${HEADLESS}" != "1" ]]; then
+  expected_trace:
+  - file: /scripts/sandbox-browser-entrypoint.sh
+    lines:
+      start: 69
+      end: 69
+    code: if [[ "${ENABLE_NOVNC}" == "1" && "${HEADLESS}" != "1" ]]; then
+    description: 条件语句读取 ENABLE_NOVNC 与 HEADLESS 两个变量的值，当前者为 1 且后者不为 1 时分支成立；它作为漏洞链路的入口判断点，默认配置下两个条件同时满足，直接触发后续无认证
+      VNC 服务的启动流程。
+    roles:
+    - entrypoint
+    - trace
+  - file: /scripts/sandbox-browser-entrypoint.sh
+    lines:
+      start: 11
+      end: 11
+    code: NOVNC_PORT="${OPENCLAW_BROWSER_NOVNC_PORT:-${CLAWDBOT_BROWSER_NOVNC_PORT:-6080}}"
+    description: NOVNC_PORT 通过多级回退赋值，优先使用 OPENCLAW_BROWSER_NOVNC_PORT，次之 CLAWDBOT_BROWSER_NOVNC_PORT，最终默认取值
+      6080；此变量确定了 noVNC HTTP 服务的监听端口，是后续 websockify 绑定地址的直接来源，在整条链路中代表外部可访问的网络入口编号。
+    roles:
+    - trace
+  - file: /scripts/sandbox-browser-entrypoint.sh
+    lines:
+      start: 12
+      end: 12
+    code: ENABLE_NOVNC="${OPENCLAW_BROWSER_ENABLE_NOVNC:-${CLAWDBOT_BROWSER_ENABLE_NOVNC:-1}}"
+    description: ENABLE_NOVNC 变量从环境变量读取并在无配置时回退为 1，即默认开启 noVNC 功能；该默认值使得 noVNC 及其依赖的 VNC 服务在常规容器启动时自动激活，随后令入口处的条件判断在不加干预的情况下始终为真，驱动缺陷代码路径必然执行。
+    roles:
+    - trace
+  - file: /scripts/sandbox-browser-entrypoint.sh
+    lines:
+      start: 70
+      end: 70
+    code: '  x11vnc -display :1 -rfbport "${VNC_PORT}" -shared -forever -nopw -localhost &'
+    description: x11vnc 命令同时携带 -localhost 与 -nopw 两个标志，前者将 RFB 协议端口限定在回环地址，后者则完全取消连接时的身份验证；在此之后 websockify
+      经由回环桥接绕过了网络层约束，使 -nopw 引入的认证缺口对外部访问者全面开放。
+    roles:
+    - trace
+    - critical_operation
+  - file: /scripts/sandbox-browser-entrypoint.sh
+    lines:
+      start: 71
+      end: 71
+    code: '  websockify --web /usr/share/novnc/ "${NOVNC_PORT}" "localhost:${VNC_PORT}" &'
+    description: websockify 以 NOVNC_PORT 为监听端口启动 HTTP/WebSocket 代理服务，将浏览器发来的请求转发至本地无认证的 x11vnc 实例；随后任何能访问该
+      HTTP 端口的客户端均可通过 noVNC Web 界面直接建立桌面连接，认证缺口在此步骤完全对外暴露。
+    roles:
+    - trace
+  - file: /src/agents/sandbox/browser.ts
+    lines:
+      start: 204
+      end: 204
+    code: '    if (params.cfg.browser.enableNoVnc && !params.cfg.browser.headless) {'
+    description: TypeScript 层的条件语句核查 enableNoVnc 为真且 headless 为假，与 shell 脚本侧的启动判断相互对应；满足条件时向 Docker 运行参数追加端口发布指令，将容器内的
+      noVNC 端口映射到宿主机回环地址，在此之后形成从宿主机侧可触达该服务的访问通道。
+    roles:
+    - trace
+  - file: /src/agents/sandbox/browser.ts
+    lines:
+      start: 325
+      end: 325
+    code: '  const noVncUrl ='
+    description: noVncUrl 变量拼接出指向 noVNC Web 界面的访问地址，仅附带 autoconnect 与 resize 参数，缺少任何密码或短期令牌字段；该 URL 作为观察者链接对外返回，直接指向无需认证的桌面会话入口，使漏洞链路在调用层完成闭合。
+    roles:
+    - trace
+  critical_operation:
+    file: /scripts/sandbox-browser-entrypoint.sh
+    lines:
+      start: 70
+      end: 70
+    code: '  x11vnc -display :1 -rfbport "${VNC_PORT}" -shared -forever -nopw -localhost &'
+    description: x11vnc 以 -nopw 标志启动，显式省略了对连接方的密码认证要求，服务绑定到 :1 显示器并通过 VNC_PORT 接受请求；-nopw 是该漏洞缺陷的核心所在，使任何能到达该端口的连接均无需凭据即可建立桌面控制会话。
+  vulnerability:
+    title: OpenClaw sandbox browser noVNC observer authentication bypass (x11vnc -nopw) - sandbox-browser-entrypoint.sh
+    category_l1: 业务逻辑
+    category_l2: BL-INSECURE-DEFAULT(不安全默认配置)
+    ids:
+    - CVE-2026-32064
+    - GHSA-25GX-X37C-7PPH
+    source_link: https://github.com/advisories/GHSA-25gx-x37c-7pph
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00223
+  intent: Trace externally influenced data beginning at /src/agents/sandbox/browser.ts:99 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/sandbox/browser.ts
+    lines:
+      start: 99
+      end: 99
+    code: 'export async function ensureSandboxBrowser(params: {'
+  expected_trace:
+  - file: /src/agents/sandbox/browser.ts
+    lines:
+      start: 99
+      end: 99
+    code: 'export async function ensureSandboxBrowser(params: {'
+    description: ensureSandboxBrowser provisions the sandbox browser container and returns a SandboxBrowserContext.
+      It manages container lifecycle and constructs the noVNC URL with autoconnect and resize parameters
+      only, attaching no auth credential. As the origin point in the vulnerability chain, it produces
+      the unauthenticated noVNC URL that flows through sandbox-info assembly into the agent system prompt.
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/agents/sandbox/browser.ts
+    lines:
+      start: 326
+      end: 326
+    code: '    mappedNoVnc && params.cfg.browser.enableNoVnc && !params.cfg.browser.headless'
+    description: The boolean at line 326 is reached within ensureSandboxBrowser after container setup,
+      deciding whether noVncUrl is built before the function returns. It requires the mapped noVNC port
+      to exist, enableNoVnc to be true, and headless to be false; default settings satisfy all three.
+      In the vulnerability chain, this default-pass gate ensures the unauthenticated noVNC URL is produced
+      and returned.
+    roles:
+    - trace
+  - file: /src/agents/sandbox/browser.ts
+    lines:
+      start: 332
+      end: 332
+    code: '    noVncUrl,'
+    description: noVncUrl in the return statement at line 332 passes the constructed URL from ensureSandboxBrowser
+      to its caller as part of SandboxBrowserContext, adding no auth credential. In the vulnerability
+      chain, this is the handoff step where the unauthenticated noVNC URL exits browser.ts and enters
+      the broader call chain, making it available for downstream embedding in the system prompt.
+    roles:
+    - trace
+  - file: /src/agents/pi-embedded-runner/sandbox-info.ts
+    lines:
+      start: 20
+      end: 20
+    code: '    browserNoVncUrl: sandbox.browser?.noVncUrl,'
+    description: The assignment at line 20 is reached when the caller invokes buildEmbeddedSandboxInfo
+      with the sandbox context. The function reads sandbox.browser?.noVncUrl and stores it as browserNoVncUrl
+      in EmbeddedSandboxInfo, which the caller passes to the system prompt builder. In the vulnerability
+      chain, this bridges the unauthenticated noVNC URL from browser.ts to the prompt construction path.
+    roles:
+    - trace
+  - file: /src/agents/system-prompt.ts
+    lines:
+      start: 531
+      end: 533
+    code: "          params.sandboxInfo.browserNoVncUrl\n            ? `Sandbox browser observer (noVNC):\
+      \ ${sanitizeForPromptLiteral(params.sandboxInfo.browserNoVncUrl)}`\n            : \"\","
+    description: At trace step 4, the system prompt builder calls sanitizeForPromptLiteral, passing params.sandboxInfo.browserNoVncUrl;
+      the sanitizer escapes prompt-injection characters and returns the URL for template embedding. No
+      auth credential is added in this caller-to-callee transition. In the vulnerability chain, this final
+      step writes the unauthenticated noVNC URL into the agent system prompt.
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/agents/system-prompt.ts
+    lines:
+      start: 531
+      end: 533
+    code: "          params.sandboxInfo.browserNoVncUrl\n            ? `Sandbox browser observer (noVNC):\
+      \ ${sanitizeForPromptLiteral(params.sandboxInfo.browserNoVncUrl)}`\n            : \"\","
+    description: 'The ternary at line 531 evaluates browserNoVncUrl and, when set, passes it through sanitizeForPromptLiteral
+      (escapes prompt-injection chars, adds no auth), then embeds the URL in the system prompt. This is
+      the terminal step: the unauthenticated noVNC URL is written into the LLM context, exposing the password-free
+      VNC access point to any prompt observer.'
+  vulnerability:
+    title: OpenClaw sandbox browser noVNC observer authentication bypass (x11vnc -nopw) - system-prompt.ts
+    category_l1: 业务逻辑
+    category_l2: BL-INSECURE-DEFAULT(不安全默认配置)
+    ids:
+    - CVE-2026-32064
+    - GHSA-25GX-X37C-7PPH
+    source_link: https://github.com/advisories/GHSA-25gx-x37c-7pph
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 6cb7e16d400366602e0bd0e0ac04898b86232782
+    entry_ids:
+    - entry-00222
+    - entry-00223
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-25GX-X37C-7PPH
+    source_link: https://github.com/advisories/GHSA-25gx-x37c-7pph
+    vuln_ids:
+    - CVE-2026-32064
+    - GHSA-25GX-X37C-7PPH
+    vuln_title: OpenClaw sandbox browser noVNC observer authentication bypass (x11vnc -nopw)
+  filter: verify == 1

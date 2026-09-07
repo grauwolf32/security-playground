@@ -1,0 +1,438 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00430
+  intent: Trace externally influenced data beginning at /src/google/adk/cli/adk_web_server.py:972 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/google/adk/cli/adk_web_server.py
+    lines:
+      start: 972
+      end: 974
+    code: "      @app.get(\"/dev/build_graph/{app_name}\")\n      async def get_app_info(app_name: str)\
+      \ -> Any:\n        runner = await self.get_runner_async(app_name)"
+  expected_trace:
+  - file: /src/google/adk/cli/adk_web_server.py
+    lines:
+      start: 972
+      end: 974
+    code: "      @app.get(\"/dev/build_graph/{app_name}\")\n      async def get_app_info(app_name: str)\
+      \ -> Any:\n        runner = await self.get_runner_async(app_name)"
+    description: 该GET路由处理函数直接从URL路径参数中提取app_name，未配置任何身份认证中间件即接受外部请求，作为整条代码注入链的用户输入入口将不可信数据传递至get_runner_async调用
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/google/adk/cli/adk_web_server.py
+    lines:
+      start: 687
+      end: 687
+    code: '    agent_or_app = self.agent_loader.load_agent(app_name)'
+    description: 随后get_runner_async方法内部调用agent_loader.load_agent，将未经验证的app_name原样传入加载器实例，污染数据在此处跨越了Web请求处理层与业务逻辑层的边界
+    roles:
+    - trace
+  - file: /src/google/adk/cli/utils/agent_loader.py
+    lines:
+      start: 330
+      end: 330
+    code: '    agent_or_app = self._perform_load(agent_name)'
+    description: 在调用栈下游load_agent方法将接收到的agent_name直接委托给_perform_load执行实际加载逻辑，未对模块名进行任何白名单校验或路径规范化处理
+    roles:
+    - trace
+  - file: /src/google/adk/cli/utils/agent_loader.py
+    lines:
+      start: 190
+      end: 190
+    code: '  def _perform_load(self, agent_name: str) -> Union[BaseAgent, App]:'
+    description: _perform_load方法接收字符串类型的agent_name参数作为待加载的模块标识，该方法负责协调多种加载策略，其中包含对_load_from_module_or_package的直接调用分支
+    roles:
+    - trace
+  - file: /src/google/adk/cli/utils/agent_loader.py
+    lines:
+      start: 66
+      end: 68
+    code: "  def _load_from_module_or_package(\n      self, agent_name: str\n  ) -> Optional[Union[BaseAgent,\
+      \ App]]:"
+    description: 该返回值流入_load_from_module_or_package方法，此函数尝试将agent_name视为合法Python模块名进行动态导入，是污染数据到达危险API前的最后一层调用封装
+    roles:
+    - trace
+  - file: /src/google/adk/cli/utils/agent_loader.py
+    lines:
+      start: 74
+      end: 74
+    code: '      module_candidate = importlib.import_module(agent_name)'
+    description: importlib.import_module以攻击者可控的agent_name为参数执行动态模块导入，Python导入机制将执行目标模块的全部顶层代码，从而实现未认证的远程任意代码执行
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/google/adk/cli/utils/agent_loader.py
+    lines:
+      start: 74
+      end: 74
+    code: '      module_candidate = importlib.import_module(agent_name)'
+    description: 标准库importlib.import_module函数以外部可控字符串为参数执行动态模块导入，该调用无任何模块名白名单限制，攻击者可借此触发任意Python模块的顶层代码执行从而达成远程命令执行
+  vulnerability:
+    title: Google ADK (google-adk) Code Injection & Missing Authentication allows unauthenticated RCE
+      - agent_loader.py
+    category_l1: 代码注入
+    category_l2: 任意模块导入
+    ids:
+    - CVE-2026-4810
+    - GHSA-RG7C-G689-FR3X
+    source_link: https://github.com/advisories/GHSA-rg7c-g689-fr3x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00431
+  intent: Trace externally influenced data beginning at /src/google/adk/cli/adk_web_server.py:1836 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/google/adk/cli/adk_web_server.py
+    lines:
+      start: 1836
+      end: 1836
+    code: '    @app.post("/run_sse")'
+  expected_trace:
+  - file: /src/google/adk/cli/adk_web_server.py
+    lines:
+      start: 1836
+      end: 1836
+    code: '    @app.post("/run_sse")'
+    description: 此装饰器将 /run_sse 注册为 FastAPI 应用的 POST 端点，系统未对该路由施加任何身份认证或访问控制。请求体中的 app_name 字段作为用户可控输入被直接接收，构成漏洞利用链路的外部入口；攻击者只需发送一个携带恶意
+      app_name 的 POST 请求，即可触发后续的不受限模块加载流程。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/google/adk/cli/adk_web_server.py
+    lines:
+      start: 1839
+      end: 1839
+    code: '      runner = await self.get_runner_async(req.app_name)'
+    description: 调用栈中间跳转：/run_sse 处理函数从请求对象中提取 req.app_name 后，将其作为参数传入 get_runner_async 工厂方法，完成从 HTTP
+      层到业务逻辑层的跨越。随后该工厂方法将 app_name 转交给 AgentLoader，整个过程中参数值未被修改或验证，污点数据得以原封不动地穿越中间层，继续向模块加载操作传递。
+    roles:
+    - trace
+  - file: /src/google/adk/cli/utils/agent_loader.py
+    lines:
+      start: 122
+      end: 122
+    code: '      module_candidate = importlib.import_module(f"{agent_name}.agent")'
+    description: 污点数据流终点：在调用栈下游，agent_name 到达 AgentLoader 内部后被拼接为模块路径并传入 importlib.import_module，Python
+      解释器随即执行目标模块的顶层代码。由于全程未设置白名单或路径约束，攻击者控制的字符串在此被当作可执行模块名处理，远程代码执行在该行被最终触发。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/google/adk/cli/utils/agent_loader.py
+    lines:
+      start: 122
+      end: 122
+    code: '      module_candidate = importlib.import_module(f"{agent_name}.agent")'
+    description: 此处是 AgentLoader 类内部的动态模块加载操作，_load_from_submodule 方法将外部传入的 agent_name 直接拼接为模块路径字符串后调用
+      importlib.import_module，无任何白名单校验、正则过滤或文件系统存在性检查。这是整条漏洞链路的触发点——攻击者构造的 agent_name 在此被 Python 运行时当作合法模块名执行，任意第三方代码随即被引入进程上下文。
+  vulnerability:
+    title: Google ADK (google-adk) Code Injection & Missing Authentication allows unauthenticated RCE
+      - agent_loader.py
+    category_l1: 代码注入
+    category_l2: 任意模块导入
+    ids:
+    - CVE-2026-4810
+    - GHSA-RG7C-G689-FR3X
+    source_link: https://github.com/advisories/GHSA-rg7c-g689-fr3x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00432
+  intent: Trace externally influenced data beginning at /src/google/adk/cli/adk_web_server.py:1959 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/google/adk/cli/adk_web_server.py
+    lines:
+      start: 1959
+      end: 1959
+    code: '    @app.websocket("/run_live")'
+  expected_trace:
+  - file: /src/google/adk/cli/adk_web_server.py
+    lines:
+      start: 1959
+      end: 1959
+    code: '    @app.websocket("/run_live")'
+    description: '@app.websocket("/run_live") 以装饰器形式在 adk_web_server.py 中注册了 /run_live WebSocket 端点，该端点不要求任何身份凭证即可建立连接，客户端通过查询参数传入的
+      app_name 值无阻地进入处理函数主体。在漏洞链路中，此处是外部可控输入进入服务端执行流的网络层入口，由此出发的参数传递路径将最终到达动态模块导入的危险调用点。'
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/google/adk/cli/adk_web_server.py
+    lines:
+      start: 1994
+      end: 1994
+    code: '      async def forward_events():'
+    description: 随后控制流进入 async def forward_events()，该异步协程定义于 /run_live WebSocket 处理器内部，负责在 caller 与下游
+      callee 之间转发事件。它从外层作用域继承了未清洗的 agent_name 参数，并将该值向调用栈更深处传递至 agent_loader 模块，是参数从网络入口向危险导入点流动路径上不可缺少的中继节点。
+    roles:
+    - trace
+  - file: /src/google/adk/cli/utils/agent_loader.py
+    lines:
+      start: 74
+      end: 74
+    code: '      module_candidate = importlib.import_module(agent_name)'
+    description: 在调用栈下游，经 forward_events() 传递而来的 agent_name 抵达 agent_loader.py 中的 importlib.import_module(agent_name)，此为
+      callee 侧的终止节点。Python 运行时在此依据字符串内容解析并加载对应模块，完成从无鉴权 WebSocket 入口出发的整条参数注入路径，是链路中实现远程任意代码执行的决定性操作。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/google/adk/cli/utils/agent_loader.py
+    lines:
+      start: 74
+      end: 74
+    code: '      module_candidate = importlib.import_module(agent_name)'
+    description: importlib.import_module(agent_name) 在 agent_loader.py 中直接以外部传入的字符串作为模块名执行动态导入，该 agent_name
+      值沿 WebSocket 端点到事件转发协程的调用路径传递至此，全程未经白名单过滤或合法性验证。此处是代码注入链路的最终执行点，Python 运行时将依据字符串内容解析并加载对应模块，任意可导入包名均可在此触发服务端任意代码执行。
+  vulnerability:
+    title: Google ADK (google-adk) Code Injection & Missing Authentication allows unauthenticated RCE
+      - agent_loader.py
+    category_l1: 代码注入
+    category_l2: 任意模块导入
+    ids:
+    - CVE-2026-4810
+    - GHSA-RG7C-G689-FR3X
+    source_link: https://github.com/advisories/GHSA-rg7c-g689-fr3x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00433
+  intent: Trace externally influenced data beginning at /src/google/adk/cli/adk_web_server.py:1816 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/google/adk/cli/adk_web_server.py
+    lines:
+      start: 1816
+      end: 1816
+    code: '    @app.post("/run", response_model_exclude_none=True)'
+  expected_trace:
+  - file: /src/google/adk/cli/adk_web_server.py
+    lines:
+      start: 1816
+      end: 1816
+    code: '    @app.post("/run", response_model_exclude_none=True)'
+    description: FastAPI路由装饰器将POST /run端点绑定至run_agent处理函数，该端点无需任何身份认证即可被外部访问，请求体中的app_name字段作为后续代码注入链的污染源入口直接传递给内部runner获取逻辑
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/google/adk/cli/adk_web_server.py
+    lines:
+      start: 686
+      end: 686
+    code: '    envs.load_dotenv_for_agent(os.path.basename(app_name), self.agents_dir)'
+    description: 在get_runner_async方法内部，用户可控的app_name先经os.path.basename做路径分量提取后传入load_dotenv_for_agent，此处展示了污染数据在runner初始化流程中的中间传播节点，随后同一app_name值将继续流入agent_loader的加载逻辑
+    roles:
+    - trace
+  - file: /src/google/adk/cli/utils/agent_loader.py
+    lines:
+      start: 330
+      end: 330
+    code: '    agent_or_app = self._perform_load(agent_name)'
+    description: 该返回值流入AgentLoader实例的_perform_load方法，此方法内部通过importlib.import_module动态导入以agent_name为名称的Python模块，未经充分校验的模块名在此被解析并触发实际代码加载，构成远程代码执行的最终触发点
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/google/adk/cli/utils/agent_loader.py
+    lines:
+      start: 330
+      end: 330
+    code: '    agent_or_app = self._perform_load(agent_name)'
+    description: AgentLoader._perform_load方法接收经请求链路传递而来的agent_name参数，内部调用importlib.import_module实现任意Python模块的动态导入与执行，这是整条未认证代码注入链的最终汇聚点，恶意构造的模块名可直接导致远程代码执行
+  vulnerability:
+    title: Google ADK (google-adk) Code Injection & Missing Authentication allows unauthenticated RCE
+      - agent_loader.py
+    category_l1: 代码注入
+    category_l2: 任意模块导入
+    ids:
+    - CVE-2026-4810
+    - GHSA-RG7C-G689-FR3X
+    source_link: https://github.com/advisories/GHSA-rg7c-g689-fr3x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00434
+  intent: Trace externally influenced data beginning at /src/google/adk/cli/fast_api.py:422 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/google/adk/cli/fast_api.py
+    lines:
+      start: 422
+      end: 422
+    code: '    @app.post("/builder/save", response_model_exclude_none=True)'
+  expected_trace:
+  - file: /src/google/adk/cli/fast_api.py
+    lines:
+      start: 422
+      end: 422
+    code: '    @app.post("/builder/save", response_model_exclude_none=True)'
+    description: /builder/save 端点的路由注册装饰器，是该漏洞链路的网络层入口。此装饰器将处理函数挂载为无需身份认证的 POST 端点，允许任意远程客户端提交 agent 配置数据；内容落盘后
+      AgentLoader 随即被触发进入 YAML 解析流程，将请求层的输入控制权转交配置解析子系统，开启通往动态代码执行的完整调用链。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/google/adk/cli/utils/agent_loader.py
+    lines:
+      start: 248
+      end: 248
+    code: '    if root_agent := self._load_from_yaml_config(actual_agent_name, agents_dir):'
+    description: trace 第二跳：从 /builder/save 处理函数向下进入 AgentLoader 后，由 get_root_agent 以 walrus 赋值调用 _load_from_yaml_config（caller：get_root_agent；callee：_load_from_yaml_config），传入
+      actual_agent_name 与 agents_dir 作为路径依据。该调用对 agent 名称不施加路径合法性校验，随即将控制权传递至 config_agent_utils 的 YAML
+      解析层。
+    roles:
+    - trace
+  - file: /src/google/adk/agents/config_agent_utils.py
+    lines:
+      start: 83
+      end: 83
+    code: 'def _load_config_from_path(config_path: str) -> AgentConfig:'
+    description: trace 第三跳：_load_from_yaml_config 将控制权下转至 config_agent_utils._load_config_from_path（caller
+      → callee）。此函数读取 config_path 所指 YAML 文件，经 yaml.safe_load 反序列化后由 AgentConfig.model_validate 构建结构化配置对象；code.name
+      与 code.args 字段不受任何约束，原样保留于输出实例中，随后作为含污点数据的 CodeConfig 传入下游 resolve_code_reference。
+    roles:
+    - trace
+  - file: /src/google/adk/agents/config_agent_utils.py
+    lines:
+      start: 175
+      end: 175
+    code: 'def resolve_code_reference(code_config: CodeConfig) -> Any:'
+    description: trace 第四跳：_load_config_from_path 的调用链进入 resolve_code_reference 函数（caller 为解析层函数，callee
+      为 resolve_code_reference），接收含 code.name 与 code.args 的 CodeConfig 对象。函数将 code.name 按最后一个点号拆分为 module_path
+      与 obj_name，不对 module_path 施加白名单校验；在调用栈下游，控制流随即进入 importlib.import_module 分支，标志着从配置对象跨入动态模块加载阶段。
+    roles:
+    - trace
+  - file: /src/google/adk/agents/config_agent_utils.py
+    lines:
+      start: 191
+      end: 191
+    code: '  module = importlib.import_module(module_path)'
+    description: trace 第五跳：resolve_code_reference 内部调用 importlib.import_module(module_path)（caller：resolve_code_reference；callee：importlib.import_module），module_path
+      完全由 YAML code.name 拆分所得，未经过滤。随后 getattr(module, obj_name) 提取目标属性 obj，并将 code.args 整理为 positional_args
+      与 kwargs；在调用栈下游，已装载的 obj 将以这两组参数被直接调用，此处是污点从字符串值转化为可执行对象的关键步骤。
+    roles:
+    - trace
+  - file: /src/google/adk/agents/config_agent_utils.py
+    lines:
+      start: 198
+      end: 198
+    code: '    return obj(*positional_args, **kwargs)'
+    description: trace 第六跳即终点：resolve_code_reference 对动态载入的 obj 发起调用（caller：resolve_code_reference；callee：obj
+      所指任意可调用符号）。positional_args 与 kwargs 均源自 YAML code.args，未经过滤；此行执行后，经 /builder/save 注入的 code.name
+      所代指的任意函数以攻击者指定参数完成调用，漏洞链路收束于此，与 critical_operation 坐标重合。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/google/adk/agents/config_agent_utils.py
+    lines:
+      start: 198
+      end: 198
+    code: '    return obj(*positional_args, **kwargs)'
+    description: resolve_code_reference 函数的最终返回语句，将 importlib 动态载入并经 getattr 提取的对象 obj 以攻击者可控的参数集合触发执行。positional_args
+      与 kwargs 均直接映射自 YAML code.args 字段，未施加任何运行时过滤；obj 指向的可调用符号不受白名单约束，任意 Python 可导入函数均可在此以攻击者指定参数被调用，是整条链路中代码执行实际发生的最终节点。
+  vulnerability:
+    title: Google ADK (google-adk) Code Injection & Missing Authentication allows unauthenticated RCE
+      - config_agent_utils.py
+    category_l1: 代码注入
+    category_l2: 任意模块导入
+    ids:
+    - CVE-2026-4810
+    - GHSA-RG7C-G689-FR3X
+    source_link: https://github.com/advisories/GHSA-rg7c-g689-fr3x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00435
+  intent: Trace externally influenced data beginning at /src/google/adk/cli/fast_api.py:497 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/google/adk/cli/fast_api.py
+    lines:
+      start: 497
+      end: 497
+    code: '    @app.get('
+  expected_trace:
+  - file: /src/google/adk/cli/fast_api.py
+    lines:
+      start: 497
+      end: 497
+    code: '    @app.get('
+    description: 此装饰器将 GET 路由注册为 HTTP 端点，接受路径参数 app_name 及查询参数 file_path。用户可传入任意相对路径作为 file_path 的值，该值未经扩展名校验即进入后续处理流程，构成信息泄露漏洞的外部输入入口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/google/adk/cli/fast_api.py
+    lines:
+      start: 317
+      end: 317
+    code: '    def _parse_file_path(file_path: str) -> str:'
+    description: 随后，route handler 将 file_path 原始字符串传入此路径解析函数，从 caller 流向 callee 的这一段将外部输入转化为规范化路径。函数内部通过字符串处理推导目标文件的磁盘位置，但未在此阶段施加扩展名过滤，漏洞利用路径得以延续。
+    roles:
+    - trace
+  - file: /src/google/adk/cli/fast_api.py
+    lines:
+      start: 329
+      end: 329
+    code: '      resolved_root_dir = root_dir.resolve()'
+    description: 在调用栈下游 _parse_file_path 函数体内，此语句调用 resolve() 将根目录规范化为绝对路径，确保后续目录边界检测有效。该步骤处于上一阶段 caller
+      传入的解析流程之中，防御点仅覆盖目录逃逸，不涉及文件扩展名约束，从而为最终的敏感文件泄露保留了通路。
+    roles:
+    - trace
+  - file: /src/google/adk/cli/fast_api.py
+    lines:
+      start: 537
+      end: 537
+    code: '      return FileResponse('
+    description: 最终，经解析规范化后的路径被交回 route handler，在调用链末端以此路径实例化文件响应并返回给客户端；从 caller 传至此 callee 的这段路径全程未受扩展名白名单约束，使敏感文件内容得以在此处直接泄露。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/google/adk/cli/fast_api.py
+    lines:
+      start: 537
+      end: 537
+    code: '      return FileResponse('
+    description: 此语句以经路径解析后的磁盘路径为参数构造文件响应，直接将文件内容返回给 HTTP 客户端。由于调用链上游缺少对文件扩展名的白名单校验，攻击者通过构造 file_path
+      参数可在此处取得 .py 源码或 .env 凭证文件的完整内容，是信息泄露链路的终点。
+  vulnerability:
+    title: Google ADK (google-adk) Code Injection & Missing Authentication allows unauthenticated RCE
+      - fast_api.py
+    category_l1: 代码注入
+    category_l2: 任意模块导入
+    ids:
+    - CVE-2026-4810
+    - GHSA-RG7C-G689-FR3X
+    source_link: https://github.com/advisories/GHSA-rg7c-g689-fr3x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: d1121317ef4e1ac559f4ae13855ac1af28eef8f6
+    entry_ids:
+    - entry-00430
+    - entry-00431
+    - entry-00432
+    - entry-00433
+    - entry-00434
+    - entry-00435
+    num_entries: 6
+    origin: GitHub Advisory Database (reviewed)
+    project: google/adk-python
+    repo_url: https://github.com/google/adk-python
+    report_id: GHSA-RG7C-G689-FR3X
+    source_link: https://github.com/advisories/GHSA-rg7c-g689-fr3x
+    vuln_ids:
+    - CVE-2026-4810
+    - GHSA-RG7C-G689-FR3X
+    vuln_title: Google ADK (google-adk) Code Injection & Missing Authentication allows unauthenticated
+      RCE
+  filter: verify == 1

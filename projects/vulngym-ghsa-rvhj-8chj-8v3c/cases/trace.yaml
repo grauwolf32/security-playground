@@ -1,0 +1,215 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00389
+  intent: Trace externally influenced data beginning at /mlflow/pyfunc/backend.py:229 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /mlflow/pyfunc/backend.py
+    lines:
+      start: 229
+      end: 231
+    code: "    def serve(\n        self,\n        model_uri,"
+  expected_trace:
+  - file: /mlflow/pyfunc/backend.py
+    lines:
+      start: 229
+      end: 231
+    code: "    def serve(\n        self,\n        model_uri,"
+    description: serve 方法是 pyfunc 后端暴露给外部的模型服务入口，接受 model_uri 作为必传参数。该参数来自调用方（CLI 命令行或 API 层），在 serve
+      内部不做 shell 特殊字符过滤就直接传入下游构造命令的函数，因此 serve 是漏洞链路中外部可控字符串进入系统的第一道门。
+    roles:
+    - entrypoint
+    - trace
+  - file: /mlflow/pyfunc/backend.py
+    lines:
+      start: 244
+      end: 244
+    code: '        local_path = _download_artifact_from_uri(model_uri)'
+    description: 从 serve（caller）到 _download_artifact_from_uri（callee）的中间段：serve 将 model_uri 传入 _download_artifact_from_uri
+      以解析并下载本地模型文件，返回 local_path。随后，serve 并未以 local_path 替换对 model_uri 的后续引用，原始 model_uri 字符串仍被保留并继续向
+      get_cmd 传递，污点在此步骤后未被截断。
+    roles:
+    - trace
+  - file: /mlflow/pyfunc/mlserver.py
+    lines:
+      start: 10
+      end: 18
+    code: "def get_cmd(\n    model_uri: str,\n    port: int | None = None,\n    host: str | None = None,\n\
+      \    timeout: int | None = None,\n    nworkers: int | None = None,\n    model_name: str | None =\
+      \ None,\n    model_version: str | None = None,\n) -> tuple[str, dict[str, str]]:"
+    description: 随后，从 serve（caller）到 get_cmd（callee）的关键段：serve 将原始 model_uri 作为首个位置参数传入 get_cmd，由 get_cmd
+      在内部以 f-string 将其直接嵌入 mlserver 启动命令字符串，完成从输入字符串到可执行 shell 片段的转化。get_cmd 是整条链路中注入内容被实际拼入命令的核心位置。
+    roles:
+    - trace
+  - file: /mlflow/pyfunc/backend.py
+    lines:
+      start: 309
+      end: 309
+    code: '                command = ["bash", "-c", command]'
+    description: 在调用栈下游，serve 将 get_cmd 返回的命令字符串重新包装为 ['bash', '-c', command] 列表形式。这一步将字符串形态的命令转变为将由 bash
+      以 shell 模式解析的指令，shell 元字符的展开从此不可避免。包含注入内容的命令串作为 -c 参数交给 bash，为最终的命令注入触发创造了直接条件。
+    roles:
+    - trace
+  - file: /mlflow/pyfunc/backend.py
+    lines:
+      start: 311
+      end: 317
+    code: "            child_proc = subprocess.Popen(\n                command,\n                env=command_env,\n\
+      \                preexec_fn=setup_sigterm_on_parent_death,\n                stdout=stdout,\n   \
+      \             stderr=stderr,\n            )"
+    description: 随后，subprocess.Popen 以 ['bash', '-c', command] 为参数启动子进程，bash 解析 command 字符串并展开其中由 model_uri
+      引入的 shell 元字符，将命令替换表达式作为真实系统命令执行。这是调用栈中污点传播路径的终点，也是命令注入漏洞最终触发的执行节点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /mlflow/pyfunc/backend.py
+    lines:
+      start: 311
+      end: 317
+    code: "            child_proc = subprocess.Popen(\n                command,\n                env=command_env,\n\
+      \                preexec_fn=setup_sigterm_on_parent_death,\n                stdout=stdout,\n   \
+      \             stderr=stderr,\n            )"
+    description: subprocess.Popen 以 command 列表为参数启动子进程，其中 command 已被包装为 bash -c 形式。bash 在解析命令字符串时展开未经转义的
+      shell 元字符，将 model_uri 携带的命令替换表达式执行为真实系统命令。这是漏洞链路中任意命令执行最终发生的节点。
+  vulnerability:
+    title: MLflow model serving 命令注入漏洞（enable_mlserver=True）CVE-2026-0596 - mlserver.py
+    category_l1: 命令注入
+    category_l2: OS命令注入
+    ids:
+    - CVE-2026-0596
+    - GHSA-RVHJ-8CHJ-8V3C
+    source_link: https://github.com/advisories/GHSA-rvhj-8chj-8v3c
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00390
+  intent: Trace externally influenced data beginning at /mlflow/models/cli.py:24 through validation and
+    security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /mlflow/models/cli.py
+    lines:
+      start: 24
+      end: 24
+    code: '@commands.command("serve")'
+  expected_trace:
+  - file: /mlflow/models/cli.py
+    lines:
+      start: 24
+      end: 24
+    code: '@commands.command("serve")'
+    description: '@commands.command 将 mlflow models serve 注册为 Click CLI 子命令，配套的 @cli_args.MODEL_URI 声明
+      model_uri 为必填参数。serve() 函数直接接收外部传入的 model_uri 原始值，缺乏 shell 元字符过滤逻辑。这是 OS 命令注入链路的起点——model_uri 在此以用户原始输入进入后端处理流程，未经任何净化便向下游传递。'
+    roles:
+    - entrypoint
+  - file: /mlflow/models/cli.py
+    lines:
+      start: 24
+      end: 25
+    code: '@commands.command("serve")
+
+      @cli_args.MODEL_URI'
+    description: mlflow models serve 子命令的双层装饰器声明：@commands.command 将函数注册为可调用子命令，@cli_args.MODEL_URI 将
+      model_uri 设为必填 CLI 参数并直接绑定到 serve() 函数签名。随后 serve() 函数体获得 model_uri 的原始字符串值，是污点数据从 CLI 输入层进入后端调用链的第一个传递点。
+    roles:
+    - trace
+  - file: /mlflow/models/cli.py
+    lines:
+      start: 100
+      end: 100
+    code: '    env_manager = _EnvManager.LOCAL if no_conda else env_manager'
+    description: serve() 函数完成 env_manager 赋值后，将 model_uri 原样传入 get_flavor_backend().serve() 并路由至 PyfuncBackend.serve()。这是污点数据在后端调用链中的第一个中转节点——model_uri
+      未经任何验证便进入 pyfunc 后端，随后触发 MLServer 路径的命令字符串构造阶段。
+    roles:
+    - trace
+  - file: /mlflow/pyfunc/mlserver.py
+    lines:
+      start: 43
+      end: 45
+    code: "    cmd_env[\"MLSERVER_MODEL_URI\"] = model_uri\n\n    return cmd, cmd_env"
+    description: get_cmd() 在函数体上方将 model_uri 以 f-string 方式直接拼入 mlserver start 命令字符串，此处再把 model_uri 赋给环境变量
+      MLSERVER_MODEL_URI 后将 (cmd, cmd_env) 对返回给调用方。cmd 变量是命令注入的核心载体——model_uri 中的 shell 元字符已原样嵌入字符串，在调用栈下游将被
+      exec 前缀修饰并送入 bash -c 执行。
+    roles:
+    - trace
+  - file: /mlflow/pyfunc/backend.py
+    lines:
+      start: 294
+      end: 294
+    code: '            command = "exec " + command'
+    description: PyfuncBackend._serve() 在非 Windows 路径中为命令字符串加上 exec 前缀，令后续 bash 以 exec 模式运行命令，使评分服务进程直接替换
+      bash 进程。此步骤不提供任何注入防护——exec 仅调整进程替换行为，携带未净化 model_uri 的命令字符串仍以原样向下传递，在调用栈下游由 Environment.execute()
+      送入 bash -c。
+    roles:
+    - trace
+  - file: /mlflow/pyfunc/backend.py
+    lines:
+      start: 296
+      end: 303
+    code: "        if self._env_manager != em.LOCAL:\n            return self.prepare_env(local_path).execute(\n\
+      \                command,\n                command_env,\n                stdout=stdout,\n      \
+      \          stderr=stderr,\n                preexec_fn=setup_sigterm_on_parent_death,\n         \
+      \       synchronous=synchronous,"
+    description: PyfuncBackend._serve() 依据 env_manager 值分叉执行：非 LOCAL 管理器路径调用 prepare_env().execute() 将命令字符串委派给
+      Environment 对象处理；LOCAL 路径则直接构造 bash -c 列表。两条路径的命令字符串来源相同，携带未净化 model_uri 的 payload 在两条分支中均可到达 bash
+      -c 执行点。
+    roles:
+    - trace
+  - file: /mlflow/utils/environment.py
+    lines:
+      start: 1013
+      end: 1014
+    code: "        command = separator.join(map(str, self._activate_cmd + command))\n        command =\
+      \ [\"bash\", \"-c\", command] if not is_windows() else [\"cmd\", \"/c\", command]"
+    description: Environment.execute() 先将激活环境的前置命令列表与 command 列表合并并 join 为字符串，随后将其包装为 ["bash", "-c", command]
+      列表以便传入 subprocess 执行。这两行是污点从字符串形态转化为 bash 可执行参数的最后一步——拼接后的命令字符串送入 bash，其中来自 model_uri 的 shell 元字符被展开为实际命令，完成命令注入触发。
+    roles:
+    - trace
+  - file: /mlflow/utils/environment.py
+    lines:
+      start: 1014
+      end: 1014
+    code: '        command = ["bash", "-c", command] if not is_windows() else ["cmd", "/c", command]'
+    description: Environment.execute() 将已携带未净化 model_uri 的命令字符串包装为 ["bash", "-c", command] 列表，触发 subprocess
+      执行。此赋值是命令注入漏洞的终点——bash 收到该字符串后，对其中的 shell 元字符（如 $() 或反引号）执行命令展开，使 model_uri 中嵌入的任意 OS 命令在服务器进程上下文中运行。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /mlflow/utils/environment.py
+    lines:
+      start: 1014
+      end: 1014
+    code: '        command = ["bash", "-c", command] if not is_windows() else ["cmd", "/c", command]'
+    description: Environment.execute() 将已携带未净化 model_uri 的命令字符串包装为 ["bash", "-c", command] 列表，触发 subprocess
+      执行。此赋值是命令注入漏洞的终点——bash 收到该字符串后，对其中的 shell 元字符（如 $() 或反引号）执行命令展开，使 model_uri 中嵌入的任意 OS 命令在服务器进程上下文中运行。
+  vulnerability:
+    title: MLflow model serving 命令注入漏洞（enable_mlserver=True）CVE-2026-0596 - environment.py
+    category_l1: 命令注入
+    category_l2: OS命令注入
+    ids:
+    - CVE-2026-0596
+    - GHSA-RVHJ-8CHJ-8V3C
+    source_link: https://github.com/advisories/GHSA-rvhj-8chj-8v3c
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: d1312edfca36c7acae0d064ef6a094eded88e14f
+    entry_ids:
+    - entry-00389
+    - entry-00390
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: MLflow
+    repo_url: https://github.com/mlflow/mlflow
+    report_id: GHSA-RVHJ-8CHJ-8V3C
+    source_link: https://github.com/advisories/GHSA-rvhj-8chj-8v3c
+    vuln_ids:
+    - CVE-2026-0596
+    - GHSA-RVHJ-8CHJ-8V3C
+    vuln_title: MLflow model serving 命令注入漏洞（enable_mlserver=True）CVE-2026-0596
+  filter: verify == 1

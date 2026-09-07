@@ -1,0 +1,494 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00150
+  intent: Trace externally influenced data beginning at /nemo/collections/multimodal/speech_llm/modules/common/audio_text_generation_utils.py:167
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /nemo/collections/multimodal/speech_llm/modules/common/audio_text_generation_utils.py
+    lines:
+      start: 167
+      end: 167
+    code: '    torch.distributed.broadcast(array_size, src, model_parallel_group)'
+  expected_trace:
+  - file: /nemo/collections/multimodal/speech_llm/modules/common/audio_text_generation_utils.py
+    lines:
+      start: 167
+      end: 167
+    code: '    torch.distributed.broadcast(array_size, src, model_parallel_group)'
+    description: 分布式广播调用，将来自远端 rank（src）的 array_size 接收到本地进程，是外部不可信数据首次进入当前进程的语义边界。作为漏洞链路的污点入口，攻击者若控制广播源
+      rank，即可在此处注入恶意的尺寸信息，为后续缓冲区分配和反序列化步骤奠定基础。
+    roles:
+    - entrypoint
+    - trace
+  - file: /nemo/collections/multimodal/speech_llm/modules/common/audio_text_generation_utils.py
+    lines:
+      start: 169
+      end: 169
+    code: '    string_tensor = torch.empty(array_size[0], dtype=torch.int8, device=torch.cuda.current_device())'
+    description: 继接收到 array_size 后，依据该尺寸在当前 GPU 设备上分配 int8 类型的空张量 string_tensor；由于 array_size 来源于不可信的广播数据，此处实际上以受攻击者控制的大小预留了用于承载恶意载荷的缓冲区。
+    roles:
+    - trace
+  - file: /nemo/collections/multimodal/speech_llm/modules/common/audio_text_generation_utils.py
+    lines:
+      start: 171
+      end: 171
+    code: '    bytes = string_tensor.cpu().numpy().tobytes()'
+    description: 紧接缓冲区分配之后，将 GPU 上的 string_tensor 移至 CPU、转换为 numpy 数组并序列化为字节串 bytes；此步骤完成数据格式转换，将污点张量内容整理成可供
+      pickle.loads 直接消费的字节流，是连接分布式接收与最终反序列化的关键中间环节。
+    roles:
+    - trace
+  - file: /nemo/collections/multimodal/speech_llm/modules/common/audio_text_generation_utils.py
+    lines:
+      start: 172
+      end: 172
+    code: '    end_strings = pickle.loads(bytes)'
+    description: 链路的最终一步，将前序步骤积累的字节流交予 pickle.loads 反序列化，若攻击者在链路起点注入了恶意 payload，此处即完成从分布式通信污点传播到任意代码执行的完整闭环。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /nemo/collections/multimodal/speech_llm/modules/common/audio_text_generation_utils.py
+    lines:
+      start: 172
+      end: 172
+    code: '    end_strings = pickle.loads(bytes)'
+    description: 反序列化漏洞的终止点：对 bytes 直接调用 pickle.loads，未作任何类型检查或签名验证即将字节流还原为 Python 对象。攻击者若使 bytes 携带恶意
+      pickle payload，该调用将触发任意 Python 代码执行，完成从数据注入到 RCE 的完整利用链。
+  vulnerability:
+    title: NVIDIA NeMo pickle 不可信数据反序列化远程代码执行漏洞 (CVE-2025-33245) - audio_text_generation_utils.py
+    category_l1: 反序列化
+    category_l2: 不可信数据反序列化 / 远程代码执行
+    ids: []
+    source_link: https://github.com/advisories/GHSA-9379-mwvr-7wxx
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00151
+  intent: Trace externally influenced data beginning at /nemo/collections/multimodal/speech_llm/modules/common/audio_text_generation_utils.py:181
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /nemo/collections/multimodal/speech_llm/modules/common/audio_text_generation_utils.py
+    lines:
+      start: 181
+      end: 181
+    code: '        torch.distributed.broadcast(array_size, src, model_parallel_group)'
+  expected_trace:
+  - file: /nemo/collections/multimodal/speech_llm/modules/common/audio_text_generation_utils.py
+    lines:
+      start: 181
+      end: 181
+    code: '        torch.distributed.broadcast(array_size, src, model_parallel_group)'
+    description: receive_generate_info() 在此处调用 torch.distributed.broadcast，经 model_parallel_group 从 src
+      rank 广播同步 array_size 张量，获取远端即将发送的数据体长度元信息。这是漏洞链路的入口：src 进程所广播的内容来自外部网络，此处无来源认证机制，为后续接收完整数据载荷并经 pickle
+      反序列化执行任意代码埋下隐患。
+    roles:
+    - entrypoint
+    - trace
+  - file: /nemo/collections/multimodal/speech_llm/modules/common/audio_text_generation_utils.py
+    lines:
+      start: 184
+      end: 184
+    code: '        bytes = context_idx_tensor.cpu().numpy().tobytes()'
+    description: 紧接 trace[0] 的广播完成后，context_idx_tensor.cpu().numpy().tobytes() 以方法链形式将已接收的数据张量从 GPU 移至
+      CPU，转为 NumPy 数组后序列化为原始字节序列，赋值给 bytes。这一步处于从 torch.distributed 通信层到 pickle.loads 反序列化层的中间过渡段：张量所承载的任意字节内容在此被原样转出，不经任何过滤，直接为
+      trace[2] 的 pickle 解析提供输入，是攻击载荷完整传递的关键桥接步骤。
+    roles:
+    - trace
+  - file: /nemo/collections/multimodal/speech_llm/modules/common/audio_text_generation_utils.py
+    lines:
+      start: 185
+      end: 185
+    code: '        context_start_idx = pickle.loads(bytes)'
+    description: 最终，receive_generate_info() 将 bytes 直接传入 pickle.loads()，完成从应用层调用方到 pickle 模块被调用方的最后一段跳转；pickle
+      按序执行字节流中的操作码并将结果赋给 context_start_idx。这是漏洞链路的闭合点：经由 trace[0] 注入、trace[1] 桥接的不可信字节在此被无条件反序列化，pickle
+      内置的任意代码执行能力在无防护状态下完全暴露，最终实现远程代码执行。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /nemo/collections/multimodal/speech_llm/modules/common/audio_text_generation_utils.py
+    lines:
+      start: 185
+      end: 185
+    code: '        context_start_idx = pickle.loads(bytes)'
+    description: pickle.loads(bytes) 将经分布式广播接收并转换后的原始字节流直接反序列化为 Python 对象，结果赋值给 context_start_idx。这是漏洞链路的触发点：pickle
+      协议在解析时会执行字节流中嵌入的任意操作码，而此处既无类型校验也无签名验证，只要攻击者控制了广播源端节点，即可在本进程内触发任意代码执行。
+  vulnerability:
+    title: NVIDIA NeMo pickle 不可信数据反序列化远程代码执行漏洞 (CVE-2025-33245) - audio_text_generation_utils.py
+    category_l1: 反序列化
+    category_l2: 不可信数据反序列化 / 远程代码执行
+    ids: []
+    source_link: https://github.com/advisories/GHSA-9379-mwvr-7wxx
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00152
+  intent: Trace externally influenced data beginning at /nemo/collections/speechlm/utils/text_generation/audio_text_generation_utils.py:190
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /nemo/collections/speechlm/utils/text_generation/audio_text_generation_utils.py
+    lines:
+      start: 190
+      end: 190
+    code: '    torch.distributed.broadcast(string_tensor, src, model_parallel_group)'
+  expected_trace:
+  - file: /nemo/collections/speechlm/utils/text_generation/audio_text_generation_utils.py
+    lines:
+      start: 190
+      end: 190
+    code: '    torch.distributed.broadcast(string_tensor, src, model_parallel_group)'
+    description: torch.distributed.broadcast 将 string_tensor 缓冲区从广播源 rank 同步至当前进程，此刻缓冲区内容完全由网络另一端的广播方决定。在分布式推理场景中，若攻击者已控制
+      src 所在 rank，则可令任意字节序列经此调用进入本进程，成为后续 pickle 反序列化链路的污点起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /nemo/collections/speechlm/utils/text_generation/audio_text_generation_utils.py
+    lines:
+      start: 191
+      end: 191
+    code: '    bytes = string_tensor.cpu().numpy().tobytes()'
+    description: 随后，string_tensor.cpu().numpy().tobytes() 将前一步通过广播填入的 GPU 张量内容搬回 CPU 内存，再转换为原始 bytes 字节对象。此数据搬运步骤无损地传递了攻击者注入的字节序列，充当从网络接收端到
+      pickle.loads 调用之间的数据中转节点。
+    roles:
+    - trace
+  - file: /nemo/collections/speechlm/utils/text_generation/audio_text_generation_utils.py
+    lines:
+      start: 192
+      end: 192
+    code: '    end_strings = pickle.loads(bytes)'
+    description: 在调用栈下游，pickle.loads 对 bytes 字节序列执行反序列化，还原出 end_strings 对象，是污点链路的终点。由于 bytes 直接来源于攻击者可控的广播数据且未经任何校验，pickle
+      在还原过程中可触发 __reduce__ 方法执行嵌入 payload 的任意代码，实现远程代码执行。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /nemo/collections/speechlm/utils/text_generation/audio_text_generation_utils.py
+    lines:
+      start: 192
+      end: 192
+    code: '    end_strings = pickle.loads(bytes)'
+    description: pickle.loads 以无任何签名验证的方式对 bytes 字节序列执行反序列化，并将还原结果赋值给 end_strings。pickle 协议允许对象在还原时执行任意
+      Python 代码（通过 __reduce__ 等魔术方法），攻击者预先在广播 payload 中植入的恶意指令在此处被触发，是整条漏洞链路的最终代码执行点。
+  vulnerability:
+    title: NVIDIA NeMo pickle 不可信数据反序列化远程代码执行漏洞 (CVE-2025-33245) - audio_text_generation_utils.py
+    category_l1: 反序列化
+    category_l2: 不可信数据反序列化 / 远程代码执行
+    ids: []
+    source_link: https://github.com/advisories/GHSA-9379-mwvr-7wxx
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00153
+  intent: Trace externally influenced data beginning at /nemo/collections/speechlm/utils/text_generation/audio_text_generation_utils.py:203
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /nemo/collections/speechlm/utils/text_generation/audio_text_generation_utils.py
+    lines:
+      start: 203
+      end: 203
+    code: '        torch.distributed.broadcast(context_idx_tensor, src, model_parallel_group)'
+  expected_trace:
+  - file: /nemo/collections/speechlm/utils/text_generation/audio_text_generation_utils.py
+    lines:
+      start: 203
+      end: 203
+    code: '        torch.distributed.broadcast(context_idx_tensor, src, model_parallel_group)'
+    description: torch.distributed.broadcast 将 src rank 广播的字节数据写入本地预分配的 context_idx_tensor 张量，此为不可信数据进入非
+      src rank 进程内存的边界时刻；该调用执行完毕后 context_idx_tensor 即携带来源不明的内容，成为污点传播链路的入口节点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /nemo/collections/speechlm/utils/text_generation/audio_text_generation_utils.py
+    lines:
+      start: 204
+      end: 204
+    code: '        bytes = context_idx_tensor.cpu().numpy().tobytes()'
+    description: context_idx_tensor.cpu().numpy().tobytes() 将设备张量中的全部字节搬移至 CPU 并打包为 Python bytes 对象，赋值给变量
+      bytes；在此之后该字节串的原始内容不再经过任何变换，将被直接交给 pickle.loads() 作为反序列化输入，使污点由张量形式完整转移至可执行的 pickle payload。
+    roles:
+    - trace
+  - file: /nemo/collections/speechlm/utils/text_generation/audio_text_generation_utils.py
+    lines:
+      start: 205
+      end: 205
+    code: '        context_start_idx = pickle.loads(bytes)'
+    description: pickle.loads 以 bytes 变量为输入完成整条污点链路的最终反序列化，context_start_idx 被赋予解析结果；bytes 中的字节内容来自分布式广播且未受任何约束，pickle
+      在解析时可执行嵌入其中的任意操作码，从而在接收 rank 的进程地址空间内触发任意代码执行，构成该漏洞链路的危害终点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /nemo/collections/speechlm/utils/text_generation/audio_text_generation_utils.py
+    lines:
+      start: 205
+      end: 205
+    code: '        context_start_idx = pickle.loads(bytes)'
+    description: pickle.loads(bytes) 对来自 torch.distributed.broadcast 广播的字节序列执行反序列化，将结果写入 context_start_idx；此处未对
+      bytes 的内容施加任何签名校验或类型约束，pickle 协议在解析阶段可执行任意字节码指令，使当前函数调用直接暴露于任意代码执行风险。
+  vulnerability:
+    title: NVIDIA NeMo pickle 不可信数据反序列化远程代码执行漏洞 (CVE-2025-33245) - audio_text_generation_utils.py
+    category_l1: 反序列化
+    category_l2: 不可信数据反序列化 / 远程代码执行
+    ids: []
+    source_link: https://github.com/advisories/GHSA-9379-mwvr-7wxx
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00154
+  intent: Trace externally influenced data beginning at /nemo/export/tensorrt_llm.py:1671 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /nemo/export/tensorrt_llm.py
+    lines:
+      start: 1671
+      end: 1671
+    code: '            pt_path = Path(os.path.join(self.model_dir, ''prompt_tables.pkl''))'
+  expected_trace:
+  - file: /nemo/export/tensorrt_llm.py
+    lines:
+      start: 1671
+      end: 1671
+    code: '            pt_path = Path(os.path.join(self.model_dir, ''prompt_tables.pkl''))'
+    description: pt_path 通过 os.path.join(self.model_dir, 'prompt_tables.pkl') 拼接出 pickle 文件的磁盘路径，并封装为
+      Path 对象。self.model_dir 来自外部模型配置，代码此处未对路径进行完整性或来源校验，从而为后续读取并反序列化该文件埋下伏笔——这是整条不可信数据反序列化链路的起始节点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /nemo/export/tensorrt_llm.py
+    lines:
+      start: 1673
+      end: 1673
+    code: '                with open(pt_path, ''rb'') as f:'
+    description: 随后，with open(pt_path, 'rb') 以二进制只读模式打开 pt_path 所指向的文件，将文件句柄 f 传递给调用链的下一环。这一步处于从路径构建到实际反序列化之间的中间段，负责将磁盘文件内容引入内存访问边界；文件来源在此处仍未经过签名或哈希校验，使得任何能够写入该路径的外部输入均可到达最终的
+      pickle 执行点。
+    roles:
+    - trace
+  - file: /nemo/export/tensorrt_llm.py
+    lines:
+      start: 1674
+      end: 1674
+    code: '                    self.ptuning_tables = pickle.load(f)'
+    description: 在调用栈下游，pickle.load(f) 对打开的文件句柄进行完整字节流反序列化，将结果写入 self.ptuning_tables，完成调用链的最末一环。pickle
+      在此无条件执行文件中嵌入的任意 Python 指令，缺乏类型约束或签名保护；该步骤是漏洞链路的触发终点，决定着恶意载荷能否最终被执行。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /nemo/export/tensorrt_llm.py
+    lines:
+      start: 1674
+      end: 1674
+    code: '                    self.ptuning_tables = pickle.load(f)'
+    description: pickle.load(f) 对文件句柄 f 中的全部字节流执行 Python 对象反序列化，并将结果赋给实例属性 self.ptuning_tables。pickle
+      协议允许在反序列化过程中执行任意 Python 代码，而此处既无类型白名单校验也无签名验证；一旦磁盘上的 prompt_tables.pkl 被替换为精心构造的恶意载荷，该调用即成为触发任意代码执行的最终引爆点。
+  vulnerability:
+    title: NVIDIA NeMo pickle 不可信数据反序列化远程代码执行漏洞 (CVE-2025-33245) - tensorrt_llm.py
+    category_l1: 反序列化
+    category_l2: 不可信数据反序列化 / 远程代码执行
+    ids: []
+    source_link: https://github.com/advisories/GHSA-9379-mwvr-7wxx
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00155
+  intent: Trace externally influenced data beginning at /nemo/export/trt_llm/nemo_ckpt_loader/nemo_file.py:59
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /nemo/export/trt_llm/nemo_ckpt_loader/nemo_file.py
+    lines:
+      start: 59
+      end: 59
+    code: '    if isinstance(val, torch.Tensor):'
+  expected_trace:
+  - file: /nemo/export/trt_llm/nemo_ckpt_loader/nemo_file.py
+    lines:
+      start: 59
+      end: 59
+    code: '    if isinstance(val, torch.Tensor):'
+    description: load_extra_state_from_bytes() 中，isinstance(val, torch.Tensor) 判断传入的 val 参数类型：当 val 来自
+      .nemo 检查点且为 torch.Tensor 时，函数将进入专门处理 Tensor 字节的分支。这一类型检查是后续不加验证地调用 pickle.loads() 的必要前置跳板，也是漏洞可被触发的分支入口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /nemo/export/trt_llm/nemo_ckpt_loader/nemo_file.py
+    lines:
+      start: 63
+      end: 63
+    code: '        val = val.detach().numpy(force=True).tobytes()'
+    description: 随后，val.detach().numpy(force=True).tobytes() 对 Tensor 执行三步转换：detach() 将张量从计算图分离，numpy(force=True)
+      强制转为 numpy 数组，tobytes() 再将数组的底层内存布局展开为连续字节串并覆写 val。这一中间转换处于调用栈下游，是将结构化 Tensor 变为可直接传入 pickle.loads()
+      的裸字节序列的过渡环节。
+    roles:
+    - trace
+  - file: /nemo/export/trt_llm/nemo_ckpt_loader/nemo_file.py
+    lines:
+      start: 64
+      end: 64
+    code: '        return pickle.loads(val)'
+    description: 在调用栈下游，pickle.loads(val) 接收上一步生成的裸字节 val，执行 Python 对象反序列化后将结果返回给调用方。此处是整条不安全数据流的最终执行点：val
+      中携带的内容完全由外部 .nemo 文件决定，若其中植入恶意指令，pickle 在还原对象时将立即触发代码执行，构成贯穿整条链路的 RCE 漏洞终点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /nemo/export/trt_llm/nemo_ckpt_loader/nemo_file.py
+    lines:
+      start: 64
+      end: 64
+    code: '        return pickle.loads(val)'
+    description: pickle.loads(val) 对从 torch.Tensor 中提取的原始字节流执行 Python 对象反序列化，并将还原结果直接返回给调用方；此时 val 已由
+      tobytes() 展开为裸字节，函数未施加任何签名或类型约束。这是漏洞链路的终点，若 .nemo 检查点中嵌有恶意 pickle payload，任意 Python 代码将在此处随反序列化过程被执行。
+  vulnerability:
+    title: NVIDIA NeMo pickle 不可信数据反序列化远程代码执行漏洞 (CVE-2025-33245) - nemo_file.py
+    category_l1: 反序列化
+    category_l2: 不可信数据反序列化 / 远程代码执行
+    ids: []
+    source_link: https://github.com/advisories/GHSA-9379-mwvr-7wxx
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00156
+  intent: Trace externally influenced data beginning at /nemo/collections/llm/gpt/model/baichuan.py:107
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /nemo/collections/llm/gpt/model/baichuan.py
+    lines:
+      start: 107
+      end: 107
+    code: '    def apply(self, output_path: Path) -> Path:'
+  expected_trace:
+  - file: /nemo/collections/llm/gpt/model/baichuan.py
+    lines:
+      start: 107
+      end: 107
+    code: '    def apply(self, output_path: Path) -> Path:'
+    description: apply 方法是 Baichuan 模型导入器的顶层公开入口，接收 output_path 参数后负责将 HuggingFace 上的 Baichuan 预训练模型转换并写出为
+      NeMo 可用格式。在漏洞链路中，apply 是整条危险调用序列的 caller 侧起点：方法体内部不包含任何对远程来源的校验逻辑，一旦被上层框架调用便无条件向下传递执行权，为后续硬编码 trust_remote_code
+      的远程代码加载提供了入口条件。
+    roles:
+    - entrypoint
+    - trace
+  - file: /nemo/collections/llm/gpt/model/baichuan.py
+    lines:
+      start: 117
+      end: 117
+    code: '        from transformers import AutoModelForCausalLM'
+    description: 随后，apply 方法体执行至延迟导入语句，将 transformers 库的 AutoModelForCausalLM 类引入当前函数的局部命名空间。此步骤在调用栈中承接
+      apply 入口与 from_pretrained 调用之间的过渡段，完成了从 caller 到 callee 的中间环节：一旦导入成功，后续代码即可以无条件方式调用带有危险参数的预训练模型加载接口，使得整条加载链路在结构上不可被中途拦截。
+    roles:
+    - trace
+  - file: /nemo/collections/llm/gpt/model/baichuan.py
+    lines:
+      start: 119
+      end: 119
+    code: '        source = AutoModelForCausalLM.from_pretrained(str(self), trust_remote_code=True, torch_dtype=''auto'')'
+    description: 在调用栈下游，AutoModelForCausalLM.from_pretrained 被以 trust_remote_code=True 无条件触发，直接从远程 HuggingFace
+      仓库拉取 Baichuan 模型并执行其附带的自定义代码，完成了从 apply caller 流向 from_pretrained callee 的完整调用链终点。此节点是整条链路中危险代码得以实际运行的位置：外部传入的模型路径经
+      apply 入口、延迟导入后在此处被转化为对远程任意代码的直接执行，全程无沙箱或签名校验机制介入。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /nemo/collections/llm/gpt/model/baichuan.py
+    lines:
+      start: 119
+      end: 119
+    code: '        source = AutoModelForCausalLM.from_pretrained(str(self), trust_remote_code=True, torch_dtype=''auto'')'
+    description: AutoModelForCausalLM.from_pretrained 调用以 trust_remote_code=True 硬编码方式向 HuggingFace Hub
+      发起模型加载请求，允许目标仓库中的自定义 Python 脚本在本地进程空间内直接被执行。此调用是漏洞链路中发生实际代码引入的危险节点：trust_remote_code 参数不受任何配置开关或运行时条件约束，控制对应
+      HuggingFace 仓库的攻击方可借此将任意代码注入调用进程，造成任意代码执行。
+  vulnerability:
+    title: NVIDIA NeMo pickle 不可信数据反序列化远程代码执行漏洞 (CVE-2025-33245) - baichuan.py
+    category_l1: 反序列化
+    category_l2: 不可信数据反序列化 / 远程代码执行
+    ids: []
+    source_link: https://github.com/advisories/GHSA-9379-mwvr-7wxx
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00157
+  intent: Trace externally influenced data beginning at /nemo/collections/llm/gpt/model/deepseek.py:228
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /nemo/collections/llm/gpt/model/deepseek.py
+    lines:
+      start: 228
+      end: 228
+    code: 'def apply(self, output_path: Path, convert_mtp: bool = False) -> Path:'
+  expected_trace:
+  - file: /nemo/collections/llm/gpt/model/deepseek.py
+    lines:
+      start: 228
+      end: 228
+    code: 'def apply(self, output_path: Path, convert_mtp: bool = False) -> Path:'
+    description: apply 方法是 DeepSeek 模型导入器的公开接口，接收目标路径 output_path 与可选参数 convert_mtp，负责编排从来源校验到模型加载的完整转换流程。调用方通过此函数触发整条导入链路，使其成为漏洞利用路径的起点——攻击者只需控制被导入的远程模型仓库，等待受害者调用该方法即可启动后续危险操作。
+    roles:
+    - entrypoint
+    - trace
+  - file: /nemo/collections/llm/gpt/model/deepseek.py
+    lines:
+      start: 232
+      end: 232
+    code: self._verify_source()
+    description: _verify_source 由 apply 方法在进入 AutoModelForCausalLM.from_pretrained 之前调用，对模型来源执行前置校验。随后在调用栈下游，该校验仅验证来源路径的合法性，并不审查远端仓库中自定义代码的安全性；即便校验通过，trust_remote_code=True
+      仍将在下一步无条件授权执行远程代码，揭示了来源验证与代码执行授权之间的防御缺口。
+    roles:
+    - trace
+  - file: /nemo/collections/llm/gpt/model/deepseek.py
+    lines:
+      start: 233
+      end: 233
+    code: source = AutoModelForCausalLM.from_pretrained(str(self), trust_remote_code=True, torch_dtype='auto')
+    description: AutoModelForCausalLM.from_pretrained 是 apply 调用链的终点帧，承接 _verify_source 放行的来源路径，并以硬编码的
+      trust_remote_code=True 完成模型权重加载。在调用栈下游，HuggingFace Transformers 在此解析并执行仓库自定义建模代码；若来源仓库已植入恶意逻辑，宿主进程在权重加载之前即遭受任意代码执行，是整条链路的最终触发位置。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /nemo/collections/llm/gpt/model/deepseek.py
+    lines:
+      start: 233
+      end: 233
+    code: source = AutoModelForCausalLM.from_pretrained(str(self), trust_remote_code=True, torch_dtype='auto')
+    description: AutoModelForCausalLM.from_pretrained 以硬编码的 trust_remote_code=True 参数从 str(self) 指定的路径加载
+      DeepSeek 权重，该标志指示 HuggingFace Transformers 在无任何验证的情况下执行模型仓库中的自定义 Python 代码。这是漏洞链路的直接触发点：若 self 指向攻击者控制的恶意仓库，远程代码在权重加载之前即在宿主进程中执行，造成任意代码执行。
+  vulnerability:
+    title: NVIDIA NeMo pickle 不可信数据反序列化远程代码执行漏洞 (CVE-2025-33245) - deepseek.py
+    category_l1: 反序列化
+    category_l2: 不可信数据反序列化 / 远程代码执行
+    ids: []
+    source_link: https://github.com/advisories/GHSA-9379-mwvr-7wxx
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 4d313cf5f097529420f27278b28a569e15190b1b
+    entry_ids:
+    - entry-00150
+    - entry-00151
+    - entry-00152
+    - entry-00153
+    - entry-00154
+    - entry-00155
+    - entry-00156
+    - entry-00157
+    num_entries: 8
+    origin: GitHub Advisory Database (reviewed)
+    project: NVIDIA NeMo
+    repo_url: https://github.com/NVIDIA/NeMo
+    report_id: GHSA-9379-MWVR-7WXX
+    source_link: https://github.com/advisories/GHSA-9379-mwvr-7wxx
+    vuln_ids: []
+    vuln_title: NVIDIA NeMo pickle 不可信数据反序列化远程代码执行漏洞 (CVE-2025-33245)
+  filter: verify == 1

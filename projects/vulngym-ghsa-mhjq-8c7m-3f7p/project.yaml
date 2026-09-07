@@ -1,0 +1,37 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-mhjq-8c7m-3f7p
+name: VulnGym GHSA-MHJQ-8C7M-3F7P
+description: Human-verified VulnGym trace case for milvus-io/milvus at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/milvus-io/milvus
+  revision: 2fad5b34f7d3cf44cf0436ae7f1f31fabf17b6a0
+  sparse_paths:
+  - internal/distributed/proxy/service.go
+  - internal/proxy/authentication_interceptor.go
+  - pkg/util/constant.go
+metadata:
+  language: go
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-MHJQ-8C7M-3F7P
+  vulnerability_ids:
+  - CVE-2025-64513
+  - GHSA-MHJQ-8C7M-3F7P
+  upstream_project: milvus-io/milvus
+  repo_url: https://github.com/milvus-io/milvus
+  commit_sha: 2fad5b34f7d3cf44cf0436ae7f1f31fabf17b6a0
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 2fad5b34f7d3cf44cf0436ae7f1f31fabf17b6a0
+  source_path: data/entries.jsonl
+  report_id: GHSA-MHJQ-8C7M-3F7P
+  entry_ids:
+  - entry-00058
+  license: CC-BY-4.0

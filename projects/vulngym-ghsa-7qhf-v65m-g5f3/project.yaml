@@ -1,0 +1,42 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-7qhf-v65m-g5f3
+name: VulnGym GHSA-7QHF-V65M-G5F3
+description: Human-verified VulnGym trace case for mlflow at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/mlflow/mlflow
+  revision: 083eac9cd0be4a8934fac7010f9248c7888c6da4
+  sparse_paths:
+  - mlflow/server/auth/__init__.py
+  - mlflow/server/fastapi_app.py
+  - mlflow/server/job_api.py
+  - mlflow/server/jobs/__init__.py
+  - mlflow/server/jobs/utils.py
+metadata:
+  language: python
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-7QHF-V65M-G5F3
+  vulnerability_ids:
+  - CVE-2026-0545
+  - GHSA-7QHF-V65M-G5F3
+  upstream_project: mlflow
+  repo_url: https://github.com/mlflow/mlflow
+  commit_sha: 083eac9cd0be4a8934fac7010f9248c7888c6da4
+  verified_entries: 4
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 083eac9cd0be4a8934fac7010f9248c7888c6da4
+  source_path: data/entries.jsonl
+  report_id: GHSA-7QHF-V65M-G5F3
+  entry_ids:
+  - entry-00413
+  - entry-00414
+  - entry-00415
+  - entry-00416
+  license: CC-BY-4.0

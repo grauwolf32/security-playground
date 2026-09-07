@@ -1,0 +1,105 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00186
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/Files/ReadWriteFile/actions/write.operation.ts:70
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/Files/ReadWriteFile/actions/write.operation.ts
+    lines:
+      start: 70
+      end: 70
+    code: "\t\t\tfileName = this.getNodeParameter('fileName', itemIndex) as string;"
+  expected_trace:
+  - file: /packages/nodes-base/nodes/Files/ReadWriteFile/actions/write.operation.ts
+    lines:
+      start: 70
+      end: 70
+    code: "\t\t\tfileName = this.getNodeParameter('fileName', itemIndex) as string;"
+    description: getNodeParameter 在 execute 的逐项循环内读取用户提交的 fileName 参数，将原始字符串值直接赋给本地变量并向调用栈下游传递。此处对路径内容不施加任何格式或语义校验，安全决策完全委托给下游辅助层；在漏洞链路中，这是攻击者可控的目标路径值首次进入写入执行流的位置，是后续全部攻击步骤的数据源头。
+    roles:
+    - entrypoint
+  - file: /packages/nodes-base/nodes/Files/ReadWriteFile/actions/write.operation.ts
+    lines:
+      start: 62
+      end: 71
+    code: "export async function execute(this: IExecuteFunctions, items: INodeExecutionData[]) {\n\tconst\
+      \ returnData: INodeExecutionData[] = [];\n\tlet fileName;\n\n\tlet item: INodeExecutionData;\n\t\
+      for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {\n\t\ttry {\n\t\t\tconst dataPropertyName\
+      \ = this.getNodeParameter('dataPropertyName', itemIndex);\n\t\t\tfileName = this.getNodeParameter('fileName',\
+      \ itemIndex) as string;\n\t\t\tconst options = this.getNodeParameter('options', itemIndex, {});"
+    description: execute() 是写操作调用链的 caller 端起点，从此处向文件系统辅助函数发起写入请求：函数体遍历输入数据项，通过 getNodeParameter 依次读取
+      dataPropertyName 与 fileName，随后将路径值向辅助层传递。这一段覆盖从节点参数采集到辅助层入口的全程，fileName 在此处未经任何校验即离开节点层；在漏洞链路中，该段确立了用户可控路径进入安全检测函数的前提，是整条利用序列的第一跳。
+    roles:
+    - trace
+  - file: /packages/core/src/execution-engine/node-execution-context/utils/file-system-helper-functions.ts
+    lines:
+      start: 128
+      end: 132
+    code: "\t\treturn await fsWriteFile(resolvedFilePath, content, {\n\t\t\tencoding: 'binary',\n\t\t\t\
+      flag: (flag ?? 0) | constants.O_NOFOLLOW,\n\t\t});\n\t},"
+    description: 在调用栈下游，此段由辅助函数内部 caller 向 fsWriteFile callee 移交最终写入控制权，以 binary 编码和 O_NOFOLLOW 标志将 content
+      落盘到 resolvedFilePath，随后无任何安全门控介入。由于 isFilePathBlocked 在前序步骤中未拦截 .git 目录路径，fsWriteFile 于此处成为漏洞链路中恶意内容被实际持久化到目标文件的最终执行节点。
+    roles:
+    - trace
+  - file: /packages/core/src/execution-engine/node-execution-context/utils/file-system-helper-functions.ts
+    lines:
+      start: 61
+      end: 63
+    code: "\tif (allowedPaths.length) {\n\t\treturn !allowedPaths.some((allowedPath) => isContainedWithin(allowedPath,\
+      \ resolvedFilePath));\n\t}"
+    description: 随后在 isFilePathBlocked 函数体（caller）内，allowedPaths 条件块调用 isContainedWithin（callee）对 resolvedFilePath
+      执行包含关系检测，决定是否向上层返回阻断标志。该段位于 execute 路径传入之后、fsWriteFile 落盘之前，是整条调用链中仅有的路径访问控制节点；其逻辑仅覆盖 allowlist
+      场景且对 .git 子目录无专项拦截，是漏洞链路中应阻断而实际放行恶意路径的关键缺陷位置。
+    roles:
+    - trace
+  - file: /packages/core/src/execution-engine/node-execution-context/utils/file-system-helper-functions.ts
+    lines:
+      start: 61
+      end: 61
+    code: "\tif (allowedPaths.length) {"
+    description: isFilePathBlocked 的 allowedPaths 条件分支是文件路径访问控制的核心判定节点：仅当 allowedPaths 非空时才进入基于包含关系的合法性判定，随后调用
+      isContainedWithin 做最终裁决。该分支仅实现 allowlist 过滤，对 .git 目录没有专项屏蔽；在漏洞链路中，此处是决定 resolvedFilePath 能否抵达写入层的唯一路径检查点，其对
+      .git 子路径的静默放行使恶意配置写入成为可能。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /packages/core/src/execution-engine/node-execution-context/utils/file-system-helper-functions.ts
+    lines:
+      start: 61
+      end: 61
+    code: "\tif (allowedPaths.length) {"
+    description: isFilePathBlocked 的 allowedPaths 条件分支是文件路径访问控制的核心判定节点：仅当 allowedPaths 非空时才进入基于包含关系的合法性判定，随后调用
+      isContainedWithin 做最终裁决。该分支仅实现 allowlist 过滤，对 .git 目录没有专项屏蔽；在漏洞链路中，此处是决定 resolvedFilePath 能否抵达写入层的唯一路径检查点，其对
+      .git 子路径的静默放行使恶意配置写入成为可能。
+  vulnerability:
+    title: n8n ReadWriteFile节点写入.git目录缺失路径过滤导致RCE (CVE-2026-27498) - file-system-helper-functions.ts
+    category_l1: 命令注入
+    category_l2: Git配置注入触发任意命令执行
+    ids:
+    - CVE-2026-27498
+    - GHSA-X2MW-7J39-93XQ
+    source_link: https://github.com/advisories/GHSA-x2mw-7j39-93xq
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 538181cbe32a92616df5e00d7ffaf4d568557f4f
+    entry_ids:
+    - entry-00185
+    - entry-00186
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: n8n
+    repo_url: https://github.com/n8n-io/n8n
+    report_id: GHSA-X2MW-7J39-93XQ
+    source_link: https://github.com/advisories/GHSA-x2mw-7j39-93xq
+    vuln_ids:
+    - CVE-2026-27498
+    - GHSA-X2MW-7J39-93XQ
+    vuln_title: n8n ReadWriteFile节点写入.git目录缺失路径过滤导致RCE (CVE-2026-27498)
+  filter: verify == 1

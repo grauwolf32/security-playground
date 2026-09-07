@@ -1,0 +1,43 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-jv6r-27ww-4gw4
+name: VulnGym GHSA-JV6R-27WW-4GW4
+description: Human-verified VulnGym trace case for openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: d08dafb08fee1e36ef929d6ccfdc322fdf52cee6
+  sparse_paths:
+  - extensions/mattermost/src/mattermost/monitor.ts
+  - src/channels/allow-from.ts
+  - src/line/bot-access.ts
+  - src/line/bot-handlers.ts
+  - src/pairing/pairing-store.ts
+  - src/telegram/bot-access.ts
+  - src/telegram/bot-message-context.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-JV6R-27WW-4GW4
+  vulnerability_ids:
+  - CVE-2026-32027
+  - GHSA-JV6R-27WW-4GW4
+  upstream_project: openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: d08dafb08fee1e36ef929d6ccfdc322fdf52cee6
+  verified_entries: 3
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: d08dafb08fee1e36ef929d6ccfdc322fdf52cee6
+  source_path: data/entries.jsonl
+  report_id: GHSA-JV6R-27WW-4GW4
+  entry_ids:
+  - entry-00216
+  - entry-00217
+  - entry-00218
+  license: CC-BY-4.0

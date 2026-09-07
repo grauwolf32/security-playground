@@ -1,0 +1,425 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00177
+  intent: Trace externally influenced data beginning at /packages/workflow/src/expression.ts:360 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /packages/workflow/src/expression.ts
+    lines:
+      start: 360
+      end: 360
+    code: "\t\tif (!isExpression(parameterValue)) {"
+  expected_trace:
+  - file: /packages/workflow/src/expression.ts
+    lines:
+      start: 360
+      end: 360
+    code: "\t\tif (!isExpression(parameterValue)) {"
+    description: resolveSimpleParameterValue 在参数求值入口处，通过 isExpression 判断 parameterValue 是否符合表达式语法；若通过检测，执行流将进入上下文构建与求值路径，而非直接返回原始值。此门控仅做格式判断，不对表达式内容进行安全校验，是外部可控参数进入表达式沙盒管线的唯一闸口，决定了漏洞利用链能否被触发。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/workflow/src/expression.ts
+    lines:
+      start: 371
+      end: 371
+    code: "\t\tdata.process ="
+    description: 随后在 resolveSimpleParameterValue 函数体内，data.process 字段被赋值以遮蔽同名的 Node.js 全局对象；然而仅屏蔽 process
+      一个字段，Buffer、global、require、module 等标识符未得到同等处理。这一不完整的屏蔽操作在上下文净化阶段制造缺口，为下游 initializeGlobalContext
+      中更多标识符的遗漏提供了背景，是防护失效的局部起点。
+    roles:
+    - trace
+  - file: /packages/workflow/src/expression.ts
+    lines:
+      start: 385
+      end: 385
+    code: "\t\tExpression.initializeGlobalContext(data);"
+    description: 在调用栈下游，resolveSimpleParameterValue 调用 Expression.initializeGlobalContext 以 data 为参数完成全局执行上下文的填充；该方法未将
+      require、module、Buffer 等 Node.js 内置标识符覆盖为安全占位值，使这些标识符在后续求值时可解析为宿主原生对象。这一 caller 到 callee 的调用是沙盒防护链中最关键的失效节点。
+    roles:
+    - trace
+  - file: /packages/workflow/src/expression.ts
+    lines:
+      start: 410
+      end: 410
+    code: "\t\tconst returnValue = this.renderExpression(extendedExpression, data);"
+    description: 随后 resolveSimpleParameterValue 将扩展后的表达式字符串 extendedExpression 与带有未覆盖全局标识符的 data，通过 this.renderExpression(...)
+      正式传递给渲染方法；returnValue 接收返回结果。这是从参数解析层 caller 流向表达式渲染层 callee 的关键跨越，携带危险上下文的 data 在此被递交给执行链的下一级。
+    roles:
+    - trace
+  - file: /packages/workflow/src/expression-evaluator-proxy.ts
+    lines:
+      start: 19
+      end: 19
+    code: 'export const evaluateExpression: Evaluator = (expr, data) => {'
+    description: evaluateExpression 作为跨文件的求值代理函数，由 renderExpression 调用，接收 expr 与 data 并分发至底层模板引擎执行。这一从
+      expression.ts 的 renderExpression（caller）流向 expression-evaluator-proxy.ts 的 evaluateExpression（callee）的跨文件传递，是上下文中未受约束的
+      Node.js 全局标识符到达宿主执行引擎的最后一段路径。
+    roles:
+    - trace
+  - file: /packages/workflow/src/expression.ts
+    lines:
+      start: 427
+      end: 427
+    code: "\tprivate renderExpression(expression: string, data: IWorkflowDataProxyData) {"
+    description: renderExpression 作为 callee 接收 resolveSimpleParameterValue 传入的 extendedExpression 与 data，函数声明本身即标志着从外部调用到内部执行的边界。随后此方法将进一步调用
+      evaluateExpression，使携带未屏蔽全局标识符的 data 最终抵达宿主 JavaScript 引擎，构成漏洞链路中代码执行的实际发生点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/workflow/src/expression.ts
+    lines:
+      start: 427
+      end: 427
+    code: "\tprivate renderExpression(expression: string, data: IWorkflowDataProxyData) {"
+    description: renderExpression 私有方法是表达式字符串最终被执行的关卡：它接收 extendedExpression 与携带全局上下文的 data，并调用 evaluateExpression
+      交由宿主 JavaScript 引擎处理。由于上游 initializeGlobalContext 未完成对 Node.js 全局标识符的覆盖，data 在此处仍暴露危险的宿主原生接口，使任意代码执行成为可能，是整条漏洞链路的执行终点。
+  vulnerability:
+    title: n8n Expression Sandbox Escape leads to RCE (CVE-2026-27577) - expression.ts
+    category_l1: 代码注入
+    category_l2: 表达式沙箱逃逸
+    ids:
+    - CVE-2026-27577
+    - GHSA-VPCF-GVG4-6QWR
+    source_link: https://github.com/advisories/GHSA-vpcf-gvg4-6qwr
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00178
+  intent: Trace externally influenced data beginning at /packages/workflow/src/expression.ts:354 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /packages/workflow/src/expression.ts
+    lines:
+      start: 354
+      end: 354
+    code: resolveSimpleParameterValue(
+  expected_trace:
+  - file: /packages/workflow/src/expression.ts
+    lines:
+      start: 354
+      end: 354
+    code: resolveSimpleParameterValue(
+    description: Expression 类的 resolveSimpleParameterValue 方法接收工作流节点参数值，检测到等号前缀后进入表达式求值分支，将字符串传入 Tournament
+      引擎执行；执行前仅通过正则拦截 .constructor 字面量调用，不检查动态父类语法。该方法是低权限认证用户注入恶意 class 继承 payload 的最外层入口，payload 将从此处经由
+      expression-evaluator-proxy.ts 中配置的 AST 钩子链到达 PrototypeSanitizer。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/workflow/src/expression-evaluator-proxy.ts
+    lines:
+      start: 9
+      end: 9
+    code: const tournamentEvaluator = new Tournament(errorHandler, undefined, undefined, {
+    description: expression-evaluator-proxy.ts 在模块加载时通过 new Tournament 构造全局求值器实例，将 ThisSanitizer 注册为前置
+      AST 钩子、PrototypeSanitizer 与 DollarSignValidator 注册为后置钩子。随后所有表达式调用经由 tournamentEvaluator.execute
+      派发——后置钩子的注册内容在此处静态固化，PrototypeSanitizer 仅覆盖 Identifier 型父类的防御缺口正是在这一配置中形成。
+    roles:
+    - trace
+  - file: /packages/workflow/src/expression-sandboxing.ts
+    lines:
+      start: 290
+      end: 290
+    code: visitClassExpression(path) {
+    description: PrototypeSanitizer 的 visitClassExpression 钩子处理类表达式形式的继承节点，逻辑与 visitClassDeclaration 对称——同样仅当
+      superClass.type 为 Identifier 时才拦截。在调用栈下游，该钩子与 visitClassDeclaration 先后被 AST 遍历触发；两者共享相同的类型判断缺口，计算型父类表达式在此通过后将继续命中
+      visitClassDeclaration 处等效的漏洞检查点。
+    roles:
+    - trace
+  - file: /packages/workflow/src/expression-sandboxing.ts
+    lines:
+      start: 281
+      end: 281
+    code: visitClassDeclaration(path) {
+    description: visitClassDeclaration 是 trace 序列的终止锚点，也是整个 PrototypeSanitizer 钩子链的最后防线。在此处，AST 遍历到恶意
+      class 声明的 superClass 节点时，因 type 非 Identifier 而跳过 ExpressionClassExtensionError 的抛出；Tournament 引擎随后继续执行该类定义，payload
+      中引用的 process 等宿主全局对象得以在表达式上下文内被访问，沙箱逃逸完成。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/workflow/src/expression-sandboxing.ts
+    lines:
+      start: 281
+      end: 281
+    code: visitClassDeclaration(path) {
+    description: PrototypeSanitizer 的 visitClassDeclaration 钩子遍历 AST 类声明节点时，仅当 superClass.type 等于 Identifier
+      且名称在 blockedBaseClasses 集合中时才抛出 ExpressionClassExtensionError；父类为 IIFE 或函数调用形式时 superClass.type
+      不是 Identifier，判断短路，异常不会触发。这是本次沙箱逃逸的根因触发点：关键类型判断遗漏了计算型父类表达式，使 class X extends (()=>process)(){} 形式的
+      payload 得以静默通过最后一道防线。
+  vulnerability:
+    title: n8n Expression Sandbox Escape leads to RCE (CVE-2026-27577) - expression-sandboxing.ts
+    category_l1: 代码注入
+    category_l2: 表达式沙箱逃逸
+    ids:
+    - CVE-2026-27577
+    - GHSA-VPCF-GVG4-6QWR
+    source_link: https://github.com/advisories/GHSA-vpcf-gvg4-6qwr
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00179
+  intent: Trace externally influenced data beginning at /packages/workflow/src/expression-sandboxing.ts:22
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/workflow/src/expression-sandboxing.ts
+    lines:
+      start: 22
+      end: 22
+    code: const EMPTY_CONTEXT = b.objectExpression([
+  expected_trace:
+  - file: /packages/workflow/src/expression-sandboxing.ts
+    lines:
+      start: 22
+      end: 22
+    code: const EMPTY_CONTEXT = b.objectExpression([
+    description: EMPTY_CONTEXT 以 AST 节点形式定义了一个对象字面量，用作 IIFE 及回调函数中 this 的静态替代值。该常量是沙箱防护链的根源定义：ThisSanitizer
+      在执行 AST 变换时将直接引用它，但其字段集合缺失 Buffer、global 等危险标识符，导致经替换后的上下文仍可通过这些名称触达宿主运行时，成为沙箱逃逸的原始根因。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/workflow/src/expression-sandboxing.ts
+    lines:
+      start: 250
+      end: 250
+    code: 'export const PrototypeSanitizer: ASTAfterHook = (ast, dataNode) => {'
+    description: 随后，PrototypeSanitizer 以 ASTAfterHook 的形式在 AST 后处理阶段运行，负责检查类继承结构及危险全局标识符的出现。然而其 visitor
+      实现未覆盖 visitSpreadElement 与 visitSpreadProperty 两类节点，spread 展开语法内部的标识符完全逃过扫描，攻击者可借此在 spread 表达式中隐匿对
+      Buffer 等危险对象的引用，绕过该钩子的拦截。
+    roles:
+    - trace
+  - file: /packages/workflow/src/expression-sandboxing.ts
+    lines:
+      start: 71
+      end: 71
+    code: const GLOBAL_IDENTIFIERS = new Set(['globalThis']);
+    description: 在调用栈下游，GLOBAL_IDENTIFIERS 被定义为仅包含 globalThis 一项的 Set 集合，供 ThisSanitizer 的 visitIdentifier
+      钩子判断哪些标识符需要拦截。该集合的不完整性直接制约了 ThisSanitizer 的识别范围：global 与 Buffer 未被纳入，意味着即便 ThisSanitizer 正常运行，这两个高危名称在函数体内仍可自由出现而不触发替换，与调用链末端的防护形成断裂。
+    roles:
+    - trace
+  - file: /packages/workflow/src/expression-sandboxing.ts
+    lines:
+      start: 76
+      end: 76
+    code: 'export const ThisSanitizer: ASTBeforeHook = (ast, dataNode) => {'
+    description: 作为调用链的最终执行节点，ThisSanitizer 接收 AST 和数据节点，对函数体内的 this 表达式实施重写并注入 EMPTY_CONTEXT。至此，调用链起点处定义的不完整上下文与
+      trace[2] 处遗漏的标识符集合共同作用：ThisSanitizer 完成了替换动作，但替换后的 AST 仍含有可访问宿主危险对象的路径，沙箱防护在这一终端节点上失效并允许逃逸。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/workflow/src/expression-sandboxing.ts
+    lines:
+      start: 76
+      end: 76
+    code: 'export const ThisSanitizer: ASTBeforeHook = (ast, dataNode) => {'
+    description: ThisSanitizer 作为 ASTBeforeHook 在 AST 解析阶段介入，遍历函数体内的 this 引用，将其替换为预定义的 EMPTY_CONTEXT 对象，以阻断表达式通过
+      this 访问宿主全局对象。然而由于 EMPTY_CONTEXT 字段不完整，实际替换结果仍保留了通往 Buffer 和 global 的通路，使该钩子成为整条防护链中失效的关键屏障。
+  vulnerability:
+    title: n8n Expression Sandbox Escape leads to RCE (CVE-2026-27577) - expression-sandboxing.ts
+    category_l1: 代码注入
+    category_l2: 表达式沙箱逃逸
+    ids:
+    - CVE-2026-27577
+    - GHSA-VPCF-GVG4-6QWR
+    source_link: https://github.com/advisories/GHSA-vpcf-gvg4-6qwr
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00180
+  intent: Trace externally influenced data beginning at /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts:633
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 633
+      end: 633
+    code: "\tbuildContext("
+  expected_trace:
+  - file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 633
+      end: 633
+    code: "\tbuildContext("
+    description: buildContext() 作为 VM 沙箱上下文的组装入口，接收任务数据并将 module:{} 裸对象混入待注入的属性集。该裸对象未经原型链冻结，是整条漏洞链路的根源——未受约束的
+      module 从此随上下文注入沙箱执行环境。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 640
+      end: 640
+    code: "\t\treturn createContext({"
+    description: buildContext() 内部调用 return createContext({...})，将已组装完毕的属性集（含未冻结 module 对象）移交给 vm.createContext()
+      完成沙箱实例化。此步骤是从上下文组装到沙箱生效的分界点——一旦 createContext() 返回，module 便作为全局变量绑定至沙箱作用域，原型链再无法从外部截断。
+    roles:
+    - trace
+  - file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 653
+      end: 653
+    code: "\tprivate createVmExecutableCode(code: string) {"
+    description: createVmExecutableCode(code) 负责在用户 code 外包裹保护前导代码并构造最终可执行字符串，是从上下文准备跨越到代码生成的步骤。然而此函数未对
+      module 执行冻结或原型切断，是链路中防御机制缺失的关键节点，使 module.constructor 链在随后的 VmCodeWrapper 内始终可达。
+    roles:
+    - trace
+  - file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 677
+      end: 677
+    code: "\t\t\t`module.exports = async function VmCodeWrapper() {${code}\\n}()`,"
+    description: createVmExecutableCode() 内部以模板字符串将 code 嵌入 VmCodeWrapper 并赋值给 module.exports，是用户代码进入沙箱前的最后封装层。此时
+      module 仍为来自 buildContext() 的未冻结裸对象，VmCodeWrapper 函数体内可直接经 module.constructor.constructor 穿透至宿主 Function，完成沙箱逃逸，与
+      critical_operation 形成路径闭合。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 677
+      end: 677
+    code: "\t\t\t`module.exports = async function VmCodeWrapper() {${code}\\n}()`,"
+    description: module.exports 赋值模板将用户提供的 code 嵌入 VmCodeWrapper 异步 IIFE 函数体，使其在沙箱中以 module 为宿主执行。由于 module
+      始终未被冻结，此处即为漏洞的触发终点——代码执行时可经 module.constructor.constructor 还原宿主 Function，完成沙箱逃逸并执行任意指令。
+  vulnerability:
+    title: n8n Expression Sandbox Escape leads to RCE (CVE-2026-27577) - js-task-runner.ts
+    category_l1: 代码注入
+    category_l2: 表达式沙箱逃逸
+    ids:
+    - CVE-2026-27577
+    - GHSA-VPCF-GVG4-6QWR
+    source_link: https://github.com/advisories/GHSA-vpcf-gvg4-6qwr
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00181
+  intent: Trace externally influenced data beginning at /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts:245
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 245
+      end: 245
+    code: "\t\t\tBuffer: new Proxy(Buffer, {"
+  expected_trace:
+  - file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 245
+      end: 245
+    code: "\t\t\tBuffer: new Proxy(Buffer, {"
+    description: getNativeVariables() 在构建沙箱全局上下文时，以 new Proxy(Buffer, ...) 将原生 Buffer 对象包裹为受控代理并注入返回值。Proxy
+      意图限制危险内存分配方法，但 get 拦截器防护范围极窄，仅覆盖 allocUnsafe 与 allocUnsafeSlow，constructor 等原型链属性均未被列入拦截条件。这一行标志着防护残缺的
+      Buffer 代理进入沙箱作用域，是整条 Proxy 绕过链路的起始节点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 252
+      end: 252
+    code: "\t\t\t\t\treturn target[prop as keyof typeof Buffer];"
+    description: 紧接 trace[0] 的 Proxy 构建阶段之后，沙箱代码访问非受限属性时，执行流进入 get 拦截器并最终落到此 return 语句，完成从 Proxy 外层 caller
+      流向 get handler callee 的最后一段，与 critical_operation 重合。allocUnsafe/allocUnsafeSlow 之外的所有属性在此被直接放行，包含构造函数链路在内的原型属性均可穿透
+      Proxy，沙箱逃逸于链路末端在此得以实现。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 252
+      end: 252
+    code: "\t\t\t\t\treturn target[prop as keyof typeof Buffer];"
+    description: get 拦截器在判定 prop 不属于受限方法后，执行此 return 语句将 target 的原始属性值直接回传，不加任何额外校验，整条属性访问路径对沙箱代码全部敞开。沙箱内代码沿
+      constructor 等原型链属性逐级溯源时，经由此处拿到未受 Proxy 包装的原始 Buffer 构造函数引用，Proxy 隔离语义在此彻底失效，是漏洞可利用的关键放行点。
+  vulnerability:
+    title: n8n Expression Sandbox Escape leads to RCE (CVE-2026-27577) - js-task-runner.ts
+    category_l1: 代码注入
+    category_l2: 表达式沙箱逃逸
+    ids:
+    - CVE-2026-27577
+    - GHSA-VPCF-GVG4-6QWR
+    source_link: https://github.com/advisories/GHSA-vpcf-gvg4-6qwr
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00182
+  intent: Trace externally influenced data beginning at /packages/@n8n/task-runner-python/src/constants.py:126
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/@n8n/task-runner-python/src/constants.py
+    lines:
+      start: 126
+      end: 126
+    code: BLOCKED_ATTRIBUTES = {
+  expected_trace:
+  - file: /packages/@n8n/task-runner-python/src/constants.py
+    lines:
+      start: 126
+      end: 126
+    code: BLOCKED_ATTRIBUTES = {
+    description: constants.py L126 定义 BLOCKED_ATTRIBUTES 静态集合，充当 Python Task Runner 沙箱的属性访问黑名单入口。集合内容在模块加载时一次性固化，任何未被收录的属性名均可在后续拦截检查中被放行。__objclass__
+      的缺失使沙箱对该属性视而不见，形成漏洞利用链的入口节点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/@n8n/task-runner-python/src/constants.py
+    lines:
+      start: 118
+      end: 118
+    code: BUILTINS_DENY_DEFAULT = "eval,exec,compile,open,input,breakpoint,getattr,object,type,vars,setattr,delattr,hasattr,dir,memoryview,__build_class__,globals,locals,license,help,credits,copyright"
+    description: 调用链第三步（绕过 builtins 拦截）：__objclass__ 被放行后，攻击者借其获取底层类引用，进而遍历 __subclasses__() 找到可执行类完成命令执行。L118
+      的 BUILTINS_DENY_DEFAULT 仅针对内置函数名，对通过属性链间接构造的执行路径无拦截效果，两层防御的覆盖盲区由此被贯穿。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/@n8n/task-runner-python/src/constants.py
+    lines:
+      start: 118
+      end: 118
+    code: BUILTINS_DENY_DEFAULT = "eval,exec,compile,open,input,breakpoint,getattr,object,type,vars,setattr,delattr,hasattr,dir,memoryview,__build_class__,globals,locals,license,help,credits,copyright"
+    description: constants.py L118 的 BUILTINS_DENY_DEFAULT 字符串列举沙箱默认禁止的内置标识符，覆盖 eval、exec 等高危函数。然而该禁止列表仅作用于
+      builtins 命名空间，未能与属性访问层的 BLOCKED_ATTRIBUTES 形成协同防御；__objclass__ 之类的特殊属性既不在此列表也不在集合中，致使攻击者可绕过两道防线。
+  vulnerability:
+    title: n8n Expression Sandbox Escape leads to RCE (CVE-2026-27577) - constants.py
+    category_l1: 代码注入
+    category_l2: 表达式沙箱逃逸
+    ids:
+    - CVE-2026-27577
+    - GHSA-VPCF-GVG4-6QWR
+    source_link: https://github.com/advisories/GHSA-vpcf-gvg4-6qwr
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 8e81f3e31398b04fd6f8cc27cf844980cd382117
+    entry_ids:
+    - entry-00177
+    - entry-00178
+    - entry-00179
+    - entry-00180
+    - entry-00181
+    - entry-00182
+    num_entries: 6
+    origin: GitHub Advisory Database (reviewed)
+    project: n8n
+    repo_url: https://github.com/n8n-io/n8n
+    report_id: GHSA-VPCF-GVG4-6QWR
+    source_link: https://github.com/advisories/GHSA-vpcf-gvg4-6qwr
+    vuln_ids:
+    - CVE-2026-27577
+    - GHSA-VPCF-GVG4-6QWR
+    vuln_title: n8n Expression Sandbox Escape leads to RCE (CVE-2026-27577)
+  filter: verify == 1

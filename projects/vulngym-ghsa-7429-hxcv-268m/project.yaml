@@ -1,0 +1,36 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-7429-hxcv-268m
+name: VulnGym GHSA-7429-HXCV-268M
+description: Human-verified VulnGym trace case for open-webui at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/open-webui/open-webui
+  revision: e4e69a10ec08a725bf2ab3db499ef664f2bd7570
+  sparse_paths:
+  - backend/open_webui/routers/tools.py
+  - backend/open_webui/utils/auth.py
+metadata:
+  language: python
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-7429-HXCV-268M
+  vulnerability_ids:
+  - CVE-2026-34222
+  - GHSA-7429-HXCV-268M
+  upstream_project: open-webui
+  repo_url: https://github.com/open-webui/open-webui
+  commit_sha: e4e69a10ec08a725bf2ab3db499ef664f2bd7570
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: e4e69a10ec08a725bf2ab3db499ef664f2bd7570
+  source_path: data/entries.jsonl
+  report_id: GHSA-7429-HXCV-268M
+  entry_ids:
+  - entry-00401
+  license: CC-BY-4.0

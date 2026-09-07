@@ -1,0 +1,38 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-cwc3-p92j-g7qm
+name: VulnGym GHSA-CWC3-P92J-G7QM
+description: Human-verified VulnGym trace case for Flowise at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/FlowiseAI/Flowise
+  revision: af81d87063b63829459ffdad3d05008dfbd2a238
+  sparse_paths:
+  - packages/server/src/enterprise/controllers/login-method.controller.ts
+  - packages/server/src/enterprise/routes/login-method.route.ts
+  - packages/server/src/enterprise/services/login-method.service.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-CWC3-P92J-G7QM
+  vulnerability_ids:
+  - CVE-2026-30823
+  - GHSA-CWC3-P92J-G7QM
+  upstream_project: Flowise
+  repo_url: https://github.com/FlowiseAI/Flowise
+  commit_sha: af81d87063b63829459ffdad3d05008dfbd2a238
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: af81d87063b63829459ffdad3d05008dfbd2a238
+  source_path: data/entries.jsonl
+  report_id: GHSA-CWC3-P92J-G7QM
+  entry_ids:
+  - entry-00269
+  - entry-00270
+  license: CC-BY-4.0

@@ -1,0 +1,357 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00074
+  intent: Trace externally influenced data beginning at /server/routes.go:1503 through validation and
+    security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /server/routes.go
+    lines:
+      start: 1503
+      end: 1503
+    code: "\tr.POST(\"/api/pull\", s.PullHandler)"
+  expected_trace:
+  - file: /server/routes.go
+    lines:
+      start: 1503
+      end: 1503
+    code: "\tr.POST(\"/api/pull\", s.PullHandler)"
+    description: GenerateRoutes 函数在路由注册段调用 r.POST 将 /api/pull 端点绑定至 PullHandler，此时中间件链仅含 CORS 策略处理器和 allowedHostsMiddleware（基于
+      Host 头的 IP 地址校验），未挂载任何身份验证节点；该注册行是漏洞链路中未经认证的外部 HTTP 请求被 gin 框架合法接纳并派发的暴露起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /server/routes.go
+    lines:
+      start: 848
+      end: 848
+    code: func (s *Server) PullHandler(c *gin.Context) {
+    description: 从 trace[0] 的路由派发层流向此函数后，PullHandler 以 gin.Context 为入口，依次执行 ShouldBindJSON 解析 JSON 请求体、校验模型名称合法性，随后直接触发模型拉取操作；在整个从路由派发到业务执行的链路中，始终不存在认证前置守卫，使得任意未认证请求均可在此完成完整的模型拉取逻辑。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /server/routes.go
+    lines:
+      start: 848
+      end: 848
+    code: func (s *Server) PullHandler(c *gin.Context) {
+    description: PullHandler 是 /api/pull 端点的 gin 处理函数，接收 gin.Context 后直接进入 ShouldBindJSON 解析请求体、校验模型名称、触发模型拉取流程，函数体内不含任何认证或授权前置检查；这一设计使整条调用链在此节点完全绕过权限验证，是漏洞链路中缺失认证守卫的关键执行位置。
+  vulnerability:
+    title: Ollama 多个 API 端点缺少服务端认证导致未授权模型管理操作 (CVE-2025-63389) - routes.go
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2025-63389
+    - GHSA-F6MR-38G8-39RG
+    source_link: https://github.com/advisories/GHSA-f6mr-38g8-39rg
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00075
+  intent: Trace externally influenced data beginning at /server/routes.go:1508 through validation and
+    security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /server/routes.go
+    lines:
+      start: 1508
+      end: 1508
+    code: "\tr.DELETE(\"/api/delete\", s.DeleteHandler)"
+  expected_trace:
+  - file: /server/routes.go
+    lines:
+      start: 1508
+      end: 1508
+    code: "\tr.DELETE(\"/api/delete\", s.DeleteHandler)"
+    description: r.DELETE 在全局路由器 r 上将路径 /api/delete 与 s.DeleteHandler 绑定，整个注册过程未附加任何认证或授权中间件。在漏洞链路中，这一语句是权限缺失的暴露起点：路由层不验证调用方身份，将所有命中该路径的
+      DELETE 请求统一派发至删除处理器。
+    roles:
+    - entrypoint
+    - trace
+  - file: /server/routes.go
+    lines:
+      start: 982
+      end: 990
+    code: "func (s *Server) DeleteHandler(c *gin.Context) {\n\tvar r api.DeleteRequest\n\tif err := c.ShouldBindJSON(&r);\
+      \ errors.Is(err, io.EOF) {\n\t\tc.AbortWithStatusJSON(http.StatusBadRequest, gin.H{\"error\": \"\
+      missing request body\"})\n\t\treturn\n\t} else if err != nil {\n\t\tc.AbortWithStatusJSON(http.StatusBadRequest,\
+      \ gin.H{\"error\": err.Error()})\n\t\treturn\n\t}"
+    description: DeleteHandler 是调用链从路由分发流入实际处理逻辑的 callee 入口，函数体通过 c.ShouldBindJSON 完成请求体格式合法性校验，确认 model
+      字段存在后即向下继续执行，全程未对调用方身份进行鉴权。随后控制流传递至模型查找与删除逻辑，这一函数体构成了从 HTTP 路由层到存储操作层的过渡节点，是权限缺失穿透至破坏性操作的关键中间跳。
+    roles:
+    - trace
+  - file: /server/routes.go
+    lines:
+      start: 1015
+      end: 1023
+    code: "\tif err := m.Remove(); err != nil {\n\t\tc.JSON(http.StatusInternalServerError, gin.H{\"error\"\
+      : err.Error()})\n\t\treturn\n\t}\n\n\tif err := m.RemoveLayers(); err != nil {\n\t\tc.JSON(http.StatusInternalServerError,\
+      \ gin.H{\"error\": err.Error()})\n\t\treturn\n\t}"
+    description: 在调用栈下游，m.Remove() 删除模型清单记录，随后 m.RemoveLayers() 清除该模型关联的所有层数据 blob，两步操作共同完成对本地模型的完整移除。由于
+      DeleteHandler 未对请求来源执行身份验证，该代码块在漏洞链路中充当不可逆的终端破坏节点，任意未授权请求均可驱动其完整执行。
+    roles:
+    - trace
+  - file: /server/routes.go
+    lines:
+      start: 1015
+      end: 1015
+    code: "\tif err := m.Remove(); err != nil {"
+    description: m.Remove() 调用底层存储接口，将指定模型的清单记录从本地文件系统删除。该调用位于整条处理链路的末端，其前序路径中没有任何一处执行了调用方身份验证或权限检查，因此这一删除操作可由任意未经授权的外部请求直接驱动，在漏洞链路中充当不可逆破坏的终止节点。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /server/routes.go
+    lines:
+      start: 1015
+      end: 1015
+    code: "\tif err := m.Remove(); err != nil {"
+    description: m.Remove() 调用底层存储接口，将指定模型的清单记录从本地文件系统删除。该调用位于整条处理链路的末端，其前序路径中没有任何一处执行了调用方身份验证或权限检查，因此这一删除操作可由任意未经授权的外部请求直接驱动，在漏洞链路中充当不可逆破坏的终止节点。
+  vulnerability:
+    title: Ollama 多个 API 端点缺少服务端认证导致未授权模型管理操作 (CVE-2025-63389) - routes.go
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2025-63389
+    - GHSA-F6MR-38G8-39RG
+    source_link: https://github.com/advisories/GHSA-f6mr-38g8-39rg
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00076
+  intent: Trace externally influenced data beginning at /server/routes.go:1506 through validation and
+    security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /server/routes.go
+    lines:
+      start: 1506
+      end: 1506
+    code: "\tr.GET(\"/api/tags\", s.ListHandler)"
+  expected_trace:
+  - file: /server/routes.go
+    lines:
+      start: 1506
+      end: 1506
+    code: "\tr.GET(\"/api/tags\", s.ListHandler)"
+    description: GenerateRoutes 函数在此处将 GET /api/tags 路由绑定至 ListHandler，所属 gin 路由器的中间件链仅含 CORS 与 allowedHostsMiddleware，完全缺少认证检查。该绑定使
+      /api/tags 端点在无任何鉴权保护的状态下对外暴露，是整条未认证模型枚举漏洞链路的外部入口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /server/routes.go
+    lines:
+      start: 1217
+      end: 1217
+    code: func (s *Server) ListHandler(c *gin.Context) {
+    description: 随后，路由分发将控制流从 r.GET 注册的处理入口转移至此函数体，ListHandler 作为 callee 开始执行。函数签名接收 gin.Context 但全程不调用任何鉴权逻辑，直接进行模型数据查询与响应构造，使漏洞路径在调用栈中层无阻延续至数据输出。
+    roles:
+    - trace
+  - file: /server/routes.go
+    lines:
+      start: 1266
+      end: 1266
+    code: "\tc.JSON(http.StatusOK, api.ListResponse{Models: models})"
+    description: 在调用栈下游，c.JSON 将 ListHandler 已组装的模型列表序列化为 JSON 并以 HTTP 200 写回，完成从路由注册入口到数据输出的完整链路闭合。作为
+      trace 的末端节点，此行是信息在当前请求周期内离开系统的确切时刻，与入口处的无鉴权绑定共同界定了整条漏洞路径的边界。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /server/routes.go
+    lines:
+      start: 1266
+      end: 1266
+    code: "\tc.JSON(http.StatusOK, api.ListResponse{Models: models})"
+    description: ListHandler 执行至此行时，将已查询到的本地模型列表封装为 api.ListResponse，以 HTTP 200 状态码写入响应体，模型名称、大小与量化级别等元数据随之离开服务器。c.JSON
+      是漏洞链路中敏感数据外泄的最终操作，标志着信息在网络层面的完成输出。
+  vulnerability:
+    title: Ollama 多个 API 端点缺少服务端认证导致未授权模型管理操作 (CVE-2025-63389) - routes.go
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2025-63389
+    - GHSA-F6MR-38G8-39RG
+    source_link: https://github.com/advisories/GHSA-f6mr-38g8-39rg
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00077
+  intent: Trace externally influenced data beginning at /server/routes.go:1517 through validation and
+    security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /server/routes.go
+    lines:
+      start: 1517
+      end: 1517
+    code: "\tr.POST(\"/api/create\", s.CreateHandler)"
+  expected_trace:
+  - file: /server/routes.go
+    lines:
+      start: 1517
+      end: 1517
+    code: "\tr.POST(\"/api/create\", s.CreateHandler)"
+    description: 这一行路由注册语句将 HTTP POST 方法与路径 /api/create 绑定到 CreateHandler 处理函数，是外部请求进入模型创建流程的唯一入口。在漏洞链路中，路由器在挂载该端点时未附加任何凭据验证中间件，致使所有到达此路由的
+      POST 请求均绕过认证直接转发至业务逻辑。
+    roles:
+    - entrypoint
+    - trace
+  - file: /server/create.go
+    lines:
+      start: 44
+      end: 44
+    code: func (s *Server) CreateHandler(c *gin.Context) {
+    description: 在调用栈下游，CreateHandler 函数体作为调用链的终点接收来自路由器转发的 gin.Context，进入模型创建的实际执行阶段。由于上游路由注册阶段已放弃认证拦截，此处函数入口处同样缺乏权限核验逻辑，整条调用路径因此形成贯通的权限空洞。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /server/create.go
+    lines:
+      start: 44
+      end: 44
+    code: func (s *Server) CreateHandler(c *gin.Context) {
+    description: CreateHandler 函数在接收 gin 框架传递的请求上下文后，立即进入模型创建的核心逻辑处理，其函数签名本身不包含任何权限前置检查。在整个漏洞利用链路中，此函数是未经验证的请求抵达实质性操作的终点，由于路由层未拦截，任何请求均可无障碍执行到此处并完成模型创建。
+  vulnerability:
+    title: Ollama 多个 API 端点缺少服务端认证导致未授权模型管理操作 (CVE-2025-63389) - create.go
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2025-63389
+    - GHSA-F6MR-38G8-39RG
+    source_link: https://github.com/advisories/GHSA-f6mr-38g8-39rg
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00078
+  intent: Trace externally influenced data beginning at /server/routes.go:1524 through validation and
+    security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /server/routes.go
+    lines:
+      start: 1524
+      end: 1524
+    code: r.POST("/api/generate", s.GenerateHandler)
+  expected_trace:
+  - file: /server/routes.go
+    lines:
+      start: 1524
+      end: 1524
+    code: r.POST("/api/generate", s.GenerateHandler)
+    description: r.POST 将路径 /api/generate 与 GenerateHandler 绑定，完成路由注册并将推理接口暴露在公共 HTTP 层。注册时路由器挂载的全局中间件仅为跨域处理与
+      allowedHostsMiddleware 的 Host 头校验，未插入任何服务端身份验证拦截器。这一配置缺口是漏洞链路的起点：外部 HTTP 请求不携带任何凭据即可直接命中此路由，随后由
+      GenerateHandler 无条件执行推理逻辑，构成关键功能缺少认证的根本原因。
+    roles:
+    - entrypoint
+    - trace
+  - file: /server/routes.go
+    lines:
+      start: 176
+      end: 176
+    code: func (s *Server) GenerateHandler(c *gin.Context) {
+    description: 随后，在调用栈下游，GenerateHandler 接收来自 gin 路由分发的 HTTP 请求，成为链路的终端 callee。函数开头调用 ShouldBindJSON
+      直接解析请求体，既未检查 Authorization 头的合法性，也未调用任何令牌验证接口。至此，从路由注册到推理执行的完整漏洞调用链闭合：路由器将未认证请求透传至此，GenerateHandler
+      无条件消费并调度模型推理，暴露出 GPU 计算资源与模型权限被任意访问的风险。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /server/routes.go
+    lines:
+      start: 176
+      end: 176
+    code: func (s *Server) GenerateHandler(c *gin.Context) {
+    description: GenerateHandler 是绑定到 POST /api/generate 路由的核心处理函数，接收 gin.Context 后立即开始计时并对请求体执行 ShouldBindJSON
+      解析，直接进入推理流程。函数入口处不存在任何身份验证或会话校验逻辑，路由层透传过来的未认证请求可直接到达此处并触发 GPU 推理资源消耗。在漏洞链路中，GenerateHandler 是攻击面的终点：一旦
+      r.POST 注册的路由被命中，此函数无条件执行推理操作，最终导致计算资源被任意滥用。
+  vulnerability:
+    title: Ollama 多个 API 端点缺少服务端认证导致未授权模型管理操作 (CVE-2025-63389) - routes.go
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2025-63389
+    - GHSA-F6MR-38G8-39RG
+    source_link: https://github.com/advisories/GHSA-f6mr-38g8-39rg
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00079
+  intent: Trace externally influenced data beginning at /server/routes.go:1504 through validation and
+    security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /server/routes.go
+    lines:
+      start: 1504
+      end: 1504
+    code: "\tr.POST(\"/api/push\", s.PushHandler)"
+  expected_trace:
+  - file: /server/routes.go
+    lines:
+      start: 1504
+      end: 1504
+    code: "\tr.POST(\"/api/push\", s.PushHandler)"
+    description: r.POST("/api/push", s.PushHandler) 在路由初始化阶段将 POST /api/push 端点绑定至 PushHandler，构成整个漏洞链路的暴露面入口。此注册语句所处的中间件链仅包含
+      CORS 处理与 allowedHostsMiddleware（依据 Host 头做粗粒度来源校验），服务端完全未挂载身份认证中间件；任何能在网络层触达此地址的 HTTP 客户端均可不携带凭据地直接进入模型推送流程，使该路由成为未授权访问的起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /server/routes.go
+    lines:
+      start: 899
+      end: 899
+    code: func (s *Server) PushHandler(c *gin.Context) {
+    description: PushHandler 是从路由分派跳转至业务逻辑的第一个处理函数，控制流由 trace[0] 的路由注册流转至此，接收 gin.Context 作为请求载体。函数入口处直接执行请求体
+      JSON 绑定与模型名称解析，未插入任何令牌校验或会话验证步骤。随后，PushHandler 构建 regOpts 并向下游发起 PushModel 调用，将未经鉴权的请求参数无过滤地传递给推送逻辑，充当暴露面与危害动作之间的传导中间环节。
+    roles:
+    - trace
+  - file: /server/routes.go
+    lines:
+      start: 941
+      end: 941
+    code: "\t\tif err := PushModel(ctx, name.DisplayShortest(), regOpts, fn); err != nil {"
+    description: 在调用栈下游，PushModel 通过 name.DisplayShortest() 与 regOpts 获取完整的推送目标和 Registry 配置后，直接触发将模型权重上传至外部
+      Registry 的操作。此步骤紧承 trace[1] 中 PushHandler 的参数组装逻辑，不再感知调用方的身份状态，对所有抵达此处的请求一视同仁地执行上传，是整条未授权访问链路从网络入口延伸至外部数据泄露的最终落点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /server/routes.go
+    lines:
+      start: 941
+      end: 941
+    code: "\t\tif err := PushModel(ctx, name.DisplayShortest(), regOpts, fn); err != nil {"
+    description: PushModel 调用位于 PushHandler 内部深层，以 name.DisplayShortest() 传入规范化后的模型标识，并将请求体解析出的目标 Registry
+      地址和凭据封装入 regOpts 后触发真实上传。由于整条 PushHandler 执行路径上均未插入令牌验证逻辑，regOpts 所携带的目标与参数完全由未经鉴权的请求方掌控，使本次调用成为漏洞链路中将本地模型权重推送至外部
+      Registry 的最终危害动作。
+  vulnerability:
+    title: Ollama 多个 API 端点缺少服务端认证导致未授权模型管理操作 (CVE-2025-63389) - routes.go
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2025-63389
+    - GHSA-F6MR-38G8-39RG
+    source_link: https://github.com/advisories/GHSA-f6mr-38g8-39rg
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 7325791599409de52534429897481918717a9e85
+    entry_ids:
+    - entry-00074
+    - entry-00075
+    - entry-00076
+    - entry-00077
+    - entry-00078
+    - entry-00079
+    num_entries: 6
+    origin: GitHub Advisory Database (reviewed)
+    project: ollama
+    repo_url: https://github.com/ollama/ollama
+    report_id: GHSA-F6MR-38G8-39RG
+    source_link: https://github.com/advisories/GHSA-f6mr-38g8-39rg
+    vuln_ids:
+    - CVE-2025-63389
+    - GHSA-F6MR-38G8-39RG
+    vuln_title: Ollama 多个 API 端点缺少服务端认证导致未授权模型管理操作 (CVE-2025-63389)
+  filter: verify == 1

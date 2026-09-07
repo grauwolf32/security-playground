@@ -1,0 +1,212 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00262
+  intent: Trace externally influenced data beginning at /packages/server/src/routes/attachments/index.ts:8
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/server/src/routes/attachments/index.ts
+    lines:
+      start: 8
+      end: 8
+    code: router.post('/:chatflowId/:chatId', getMulterStorage().array('files'), attachmentsController.createAttachment)
+  expected_trace:
+  - file: /packages/server/src/routes/attachments/index.ts
+    lines:
+      start: 8
+      end: 8
+    code: router.post('/:chatflowId/:chatId', getMulterStorage().array('files'), attachmentsController.createAttachment)
+    description: router.post 在 attachments 路由模块中将 POST /:chatflowId/:chatId 路径与两个中间件绑定：getMulterStorage().array('files')
+      负责解析并暂存上传文件，attachmentsController.createAttachment 执行业务层处理。该路由挂载于 /api/v1/attachments 前缀下，是整条文件上传漏洞链路的公开入口——外部请求经此进入后依次经过认证绕过和文件类型误判两处缺陷。
+    roles:
+    - entrypoint
+  - file: /packages/server/src/utils/constants.ts
+    lines:
+      start: 25
+      end: 25
+    code: '''/api/v1/attachments'','
+    description: constants.ts 中该字符串字面量将 /api/v1/attachments 路径前缀写入 WHITELIST_URLS 静态数组，从常量定义模块（caller）向认证中间件消费侧（callee）提供免认证路径集合。这是漏洞链路认证缺失段的静态根源，使得所有指向该前缀的请求在到达路由层之前即被标记为无需校验。
+    roles:
+    - trace
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 226
+      end: 226
+    code: const isWhitelisted = whitelistURLs.some((url) => req.path.startsWith(url))
+    description: 认证中间件在 index.ts 中对每个入站请求执行前缀检测：isWhitelisted 从上游 Express 中间件链（caller）接收 req.path，通过 whitelistURLs.some
+      逐项以 startsWith 比对，将结果向下游判断分支（callee）传递。/api/v1/attachments/... 形式的路径在此命中匹配，为认证跳过提供布尔依据。
+    roles:
+    - trace
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 227
+      end: 227
+    code: if (isWhitelisted) {
+    description: 随后，isWhitelisted 为真的分支直接调用 next()，将控制权从认证中间件（caller）转交给路由处理层（callee），全程跳过 JWT 令牌与 API-Key
+      的合法性校验。这一无条件放行是漏洞链路中未授权上传请求得以抵达业务逻辑的关键跳转。
+    roles:
+    - trace
+  - file: /packages/server/src/utils/index.ts
+    lines:
+      start: 1958
+      end: 1958
+    code: 'return multer({ dest: getUploadPath() })'
+    description: getMulterStorage 以 dest 目录为唯一参数构建 multer 实例并返回，从工具函数层（caller）向路由注册层（callee）交付文件解析能力。multer
+      构造时未传入 fileFilter 回调，使得解析阶段对文件类型无任何约束，上传内容在业务校验介入前即已落盘，为后续 MIME 欺骗提供了前置条件。
+    roles:
+    - trace
+  - file: /packages/server/src/utils/createAttachment.ts
+    lines:
+      start: 124
+      end: 124
+    code: const files = (req.files as Express.Multer.File[]) || []
+    description: 随后在 createAttachment 主体中，req.files 被强制转型后赋值给 files，完成从 Express 请求上下文（caller）到文件校验逻辑（callee）的数据流转。每个
+      file 对象的 mimetype 字段此时已承载请求方在 Content-Type 中填写的任意字符串，是污点数据流进入后续类型判断的入口节点。
+    roles:
+    - trace
+  - file: /packages/server/src/utils/createAttachment.ts
+    lines:
+      start: 129
+      end: 129
+    code: if (!allowedFileTypes.length) {
+    description: 随后，allowedFileTypes 非空判断将流程从上方配置读取步骤（caller）引向下方 MIME 校验步骤（callee）：当数组为空时抛出错误终止，否则控制流继续向下传递。在白名单已配置的常规场景下，此守卫不拦截请求，流程紧接进入最终的文件类型比对逻辑。
+    roles:
+    - trace
+  - file: /packages/server/src/utils/createAttachment.ts
+    lines:
+      start: 137
+      end: 137
+    code: if (allowedFileTypes.length > 0 && !allowedFileTypes.includes(file.mimetype)) {
+    description: 在调用栈下游，allowedFileTypes.includes(file.mimetype) 判断构成文件类型的最终门控：当 MIME 值在白名单内时文件被无条件接受。由于缺少对文件扩展名与内容特征的交叉核查，伪造了合法
+      MIME 类型的请求在此顺利通过，文件得以持久化，漏洞链路在此处完成闭合。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/server/src/utils/createAttachment.ts
+    lines:
+      start: 137
+      end: 137
+    code: if (allowedFileTypes.length > 0 && !allowedFileTypes.includes(file.mimetype)) {
+    description: createAttachment 中该条件以 allowedFileTypes.includes(file.mimetype) 为唯一判据决定是否拒绝上传。file.mimetype
+      直接取自请求 Content-Type 头，未经服务端独立验证；扩展名与文件内容特征均未参与判断。正是这一单点校验的局限性，使得声明合法 MIME 类型的恶意文件能够通过筛选并被持久化，是漏洞链路中文件内容与声明类型不一致问题实际生效的位置。
+  vulnerability:
+    title: Flowise 任意文件上传（MIME 类型欺骗绕过白名单） - createAttachment.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-30821
+    - GHSA-J8G8-J7FC-43V6
+    source_link: https://github.com/advisories/GHSA-j8g8-j7fc-43v6
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00263
+  intent: Trace externally influenced data beginning at /packages/server/src/utils/createAttachment.ts:124
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/server/src/utils/createAttachment.ts
+    lines:
+      start: 124
+      end: 124
+    code: '    const files = (req.files as Express.Multer.File[]) || []'
+  expected_trace:
+  - file: /packages/server/src/utils/createAttachment.ts
+    lines:
+      start: 124
+      end: 124
+    code: '    const files = (req.files as Express.Multer.File[]) || []'
+    description: req.files 经由 multer 解析多部分上传后赋值给 files。由于该端点位于 WHITELIST_URLS，请求已无需认证即可到达此处。files 数组中每个
+      file 对象的 mimetype 字段直接取自 HTTP Content-Type 头部，originalname 取自上传表单字段，均由调用方完全控制。这是漏洞链路的污点引入点，后续所有验证和存储操作均以这两个未经净化的字段为输入。
+    roles:
+    - entrypoint
+  - file: /packages/server/src/utils/createAttachment.ts
+    lines:
+      start: 128
+      end: 128
+    code: '        for (const file of files) {'
+    description: for...of 循环从 files 数组中逐个取出 file 对象，开始对每个上传文件执行验证与存储流程。污点随循环进入单次迭代作用域，file.mimetype 和
+      file.originalname 两个调用方可控字段随之流向后续分支检查。在调用栈下游，循环体内的每一步操作均以当前 file 对象为数据载体。
+    roles:
+    - trace
+  - file: /packages/server/src/utils/createAttachment.ts
+    lines:
+      start: 137
+      end: 137
+    code: '            if (allowedFileTypes.length > 0 && !allowedFileTypes.includes(file.mimetype)) {'
+    description: allowedFileTypes.includes(file.mimetype) 对上传文件执行唯一的类型校验，仅将 file.mimetype 字符串与白名单列表做相等比较。由于
+      file.mimetype 完全来自 HTTP Content-Type 头部而非文件内容本身，调用方只需声明白名单内的 MIME 类型（如 application/pdf）即可通过此检查，缺失对文件扩展名或
+      magic bytes 的交叉验证使该防线形同虚设。随后流程继续向文件读取阶段推进。
+    roles:
+    - trace
+  - file: /packages/server/src/utils/createAttachment.ts
+    lines:
+      start: 146
+      end: 146
+    code: '            const fileBuffer = await getFileFromUpload(file.path ?? file.key)'
+    description: getFileFromUpload 以 file.path 或 file.key 为路径读取已由 multer 暂存到磁盘的文件内容，返回值赋给 fileBuffer。此调用处于
+      caller（循环体）到 callee（存储函数）的中间传递段：文件的实际字节此时被加载进内存，但仍不经任何内容检测。随后 fileBuffer 连同污点字段一起向 addArrayFilesToStorage
+      汇聚。
+    roles:
+    - trace
+  - file: /packages/server/src/utils/createAttachment.ts
+    lines:
+      start: 149
+      end: 149
+    code: '            file.originalname = Buffer.from(file.originalname, ''latin1'').toString(''utf8'')'
+    description: Buffer.from(file.originalname, 'latin1').toString('utf8') 对上传时携带的原始文件名进行字符集转换，将 latin1
+      编码重新解释为 utf8，结果写回 file.originalname。此操作保留了原始文件名中的全部字符，包括 .js、.html 等危险扩展名，不做任何过滤或替换。在调用栈下游，转换后的
+      originalname 将作为存储文件名的决定性来源直接传入 addArrayFilesToStorage。
+    roles:
+    - trace
+  - file: /packages/server/src/utils/createAttachment.ts
+    lines:
+      start: 150
+      end: 150
+    code: '            const { path: storagePath, totalSize } = await addArrayFilesToStorage('
+    description: addArrayFilesToStorage 的调用标志着循环体内污点传播的终点，同时也是从 createFileAttachment 流向底层存储模块的跨层边界。file.mimetype（调用方指定的白名单
+      MIME 值）与 file.originalname（含危险扩展名）在此汇聚为函数实参，由存储层接管后以调用方预期的路径和文件名持久化，完成整条漏洞链路的最终落地。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/server/src/utils/createAttachment.ts
+    lines:
+      start: 150
+      end: 150
+    code: '            const { path: storagePath, totalSize } = await addArrayFilesToStorage('
+    description: addArrayFilesToStorage 接收 file.mimetype、fileBuffer 和 file.originalname 作为参数，将文件字节写入后端存储（本地磁盘、S3
+      或 GCS）。此处是污点汇聚点：攻击者指定的 MIME 类型决定存储分类，攻击者指定的 originalname（含危险扩展名如 .js/.html）决定落盘文件名，使恶意内容以合法伪装的形式持久化，为后续
+      XSS 或 RCE 提供条件。
+  vulnerability:
+    title: Flowise 任意文件上传（MIME 类型欺骗绕过白名单） - createAttachment.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-30821
+    - GHSA-J8G8-J7FC-43V6
+    source_link: https://github.com/advisories/GHSA-j8g8-j7fc-43v6
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 55b6913c03f0dba37cc207975f0c0d0786e0f3c7
+    entry_ids:
+    - entry-00262
+    - entry-00263
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: FlowiseAI/Flowise
+    repo_url: https://github.com/FlowiseAI/Flowise
+    report_id: GHSA-J8G8-J7FC-43V6
+    source_link: https://github.com/advisories/GHSA-j8g8-j7fc-43v6
+    vuln_ids:
+    - CVE-2026-30821
+    - GHSA-J8G8-J7FC-43V6
+    vuln_title: Flowise 任意文件上传（MIME 类型欺骗绕过白名单）
+  filter: verify == 1

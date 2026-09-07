@@ -1,0 +1,133 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00129
+  intent: Trace externally influenced data beginning at /extensions/bluebubbles/src/monitor.ts:1444 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /extensions/bluebubbles/src/monitor.ts
+    lines:
+      start: 1444
+      end: 1444
+    code: export async function handleBlueBubblesWebhookRequest(
+  expected_trace:
+  - file: /extensions/bluebubbles/src/monitor.ts
+    lines:
+      start: 1444
+      end: 1444
+    code: export async function handleBlueBubblesWebhookRequest(
+    description: handleBlueBubblesWebhookRequest is the exported async handler registered by the OpenClaw
+      gateway HTTP server for the BlueBubbles webhook endpoint; it accepts every incoming POST request
+      as an IncomingMessage and ServerResponse pair and serves as the sole entry point through which all
+      authentication logic and event dispatch are subsequently reached.
+    roles:
+    - entrypoint
+  - file: /extensions/bluebubbles/src/monitor.ts
+    lines:
+      start: 1444
+      end: 1448
+    code: "export async function handleBlueBubblesWebhookRequest(\n  req: IncomingMessage,\n  res: ServerResponse,\n\
+      ): Promise<boolean> {\n  const url = new URL(req.url ?? \"/\", \"http://localhost\");"
+    description: handleBlueBubblesWebhookRequest is invoked with the raw HTTP request and immediately
+      constructs a URL object from req.url to expose query parameters for later credential extraction;
+      at this point req.socket.remoteAddress is already fixed by the underlying TCP layer, so any request
+      forwarded through a reverse proxy on the same host carries a loopback value as its socket source
+      address.
+    roles:
+    - trace
+  - file: /extensions/bluebubbles/src/monitor.ts
+    lines:
+      start: 1521
+      end: 1530
+    code: "const matching = targets.filter((target) => {\n    const token = target.account.config.password?.trim();\n\
+      \    if (!token) {\n      return true;\n    }\n    const guidParam = url.searchParams.get(\"guid\"\
+      ) ?? url.searchParams.get(\"password\");\n    const headerToken =\n      req.headers[\"x-guid\"\
+      ] ??\n      req.headers[\"x-password\"] ??\n      req.headers[\"x-bluebubbles-guid\"] ??"
+    description: The targets.filter predicate reads the per-target configured password token; when no
+      token is set the target is admitted immediately; otherwise it collects the submitted credential
+      from the guid and password query parameters and from x-guid, x-password, x-bluebubbles-guid, and
+      authorization headers, then compares against the stored secret before falling through to the loopback
+      check.
+    roles:
+    - trace
+  - file: /extensions/bluebubbles/src/monitor.ts
+    lines:
+      start: 1536
+      end: 1541
+    code: "const remote = req.socket?.remoteAddress ?? \"\";\n    if (remote === \"127.0.0.1\" || remote\
+      \ === \"::1\" || remote === \"::ffff:127.0.0.1\") {\n      return true;\n    }\n    return false;\n\
+      \  });"
+    description: 'After token comparison fails, the filter predicate reads req.socket?.remoteAddress into
+      remote and returns true for loopback literals 127.0.0.1, ::1, or ::ffff:127.0.0.1, granting authentication
+      without a valid secret; this is the bypass: a reverse proxy forwards external traffic via a loopback
+      socket, satisfying the condition and admitting the unauthenticated request.'
+    roles:
+    - trace
+  - file: /extensions/bluebubbles/src/monitor.ts
+    lines:
+      start: 1552
+      end: 1561
+    code: "for (const target of matching) {\n    target.statusSink?.({ lastInboundAt: Date.now() });\n\
+      \    if (reaction) {\n      processReaction(reaction, target).catch((err) => {\n        target.runtime.error?.(\n\
+      \          `[${target.account.accountId}] BlueBubbles reaction failed: ${String(err)}`,\n      \
+      \  );\n      });\n    } else if (message) {\n      // Route messages through debouncer to coalesce\
+      \ rapid-fire events"
+    description: The for-of loop iterates over every target in the matching set, updates its status sink
+      with the current timestamp, then routes reaction payloads to processReaction or enqueues message
+      payloads into the per-target debouncer; any target admitted through the loopback bypass is processed
+      here identically to legitimately authenticated targets, so injected events reach the AI runtime
+      with full effect.
+    roles:
+    - trace
+  - file: /extensions/bluebubbles/src/monitor.ts
+    lines:
+      start: 1536
+      end: 1536
+    code: const remote = req.socket?.remoteAddress ?? "";
+    description: req.socket?.remoteAddress is read from the TCP connection layer and stored in remote;
+      the immediately following conditional compares this value against three loopback literals and returns
+      true on any match, granting authentication unconditionally without a valid password; this is the
+      defective operation that allows a reverse-proxy-forwarded external request to bypass the configured
+      webhook secret.
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /extensions/bluebubbles/src/monitor.ts
+    lines:
+      start: 1536
+      end: 1536
+    code: const remote = req.socket?.remoteAddress ?? "";
+    description: req.socket?.remoteAddress is read from the TCP connection layer and stored in remote;
+      the immediately following conditional compares this value against three loopback literals and returns
+      true on any match, granting authentication unconditionally without a valid password; this is the
+      defective operation that allows a reverse-proxy-forwarded external request to bypass the configured
+      webhook secret.
+  vulnerability:
+    title: openclaw BlueBubbles webhook 认证绕过 (CVE-2026-29613)
+    category_l1: 业务逻辑
+    category_l2: BL-AUTH-BYPASS(身份认证绕过)
+    ids:
+    - CVE-2026-29613
+    - GHSA-XC7W-V5X6-CC87
+    source_link: https://github.com/advisories/GHSA-xc7w-v5x6-cc87
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 8dd60fc7d9efb86557ddb249d9b25cbb1ef2d397
+    entry_ids:
+    - entry-00129
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-XC7W-V5X6-CC87
+    source_link: https://github.com/advisories/GHSA-xc7w-v5x6-cc87
+    vuln_ids:
+    - CVE-2026-29613
+    - GHSA-XC7W-V5X6-CC87
+    vuln_title: openclaw BlueBubbles webhook 认证绕过 (CVE-2026-29613)
+  filter: verify == 1

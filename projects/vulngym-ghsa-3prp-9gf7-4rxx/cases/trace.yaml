@@ -1,0 +1,286 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00489
+  intent: Trace externally influenced data beginning at /packages/server/src/controllers/documentstore/index.ts:28
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/server/src/controllers/documentstore/index.ts
+    lines:
+      start: 28
+      end: 28
+    code: '        const body = req.body'
+  expected_trace:
+  - file: /packages/server/src/controllers/documentstore/index.ts
+    lines:
+      start: 28
+      end: 28
+    code: '        const body = req.body'
+    description: 控制器在接受 POST 请求时直接将 req.body 赋值给局部变量 body，未对请求体字段进行白名单过滤或类型校验。客户端在请求体中提交的所有属性（包括 id 等主键字段）此时以原始形态进入变量，是整个漏洞利用链路的起始数据来源点。
+    roles:
+    - entrypoint
+  - file: /packages/server/src/controllers/documentstore/index.ts
+    lines:
+      start: 28
+      end: 29
+    code: "        const body = req.body\n        body.workspaceId = req.user?.activeWorkspaceId"
+    description: 控制器从 HTTP 请求中提取完整请求体并赋给 body，随即将 body.workspaceId 覆盖为当前认证用户的 activeWorkspaceId，试图在服务端固定工作区归属。然而
+      body 中由客户端注入的其他字段（包括 id）在此步骤中未受任何限制，workspaceId 的局部修正并不能阻止后续 toEntity 将全部字段批量写入实体，构成漏洞链路从 HTTP 请求到业务逻辑的起始传递段。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/documentstore/index.ts
+    lines:
+      start: 36
+      end: 36
+    code: '        const docStore = DocumentStoreDTO.toEntity(body)'
+    description: 随后，控制器将携带客户端原始字段的 body 传入 DocumentStoreDTO.toEntity()，此调用是从控制器（caller）流向 DocumentStoreDTO
+      静态方法（callee）的跨层转换点。body 中保留的 id 字段将在 toEntity 内部经 Object.assign 写入实体，为下游持久层触发 UPSERT 覆写预置了必要条件。
+    roles:
+    - trace
+  - file: /packages/server/src/Interface.DocumentStore.ts
+    lines:
+      start: 300
+      end: 308
+    code: "    static toEntity(body: any): DocumentStore {\n        const docStore = new DocumentStore()\n\
+      \        Object.assign(docStore, body)\n        docStore.loaders = body.loaders ?? '[]'\n      \
+      \  docStore.whereUsed = body.whereUsed ?? '[]'\n        // when a new document store is created,\
+      \ it is empty and in sync\n        docStore.status = DocumentStoreStatus.EMPTY_SYNC\n        return\
+      \ docStore\n    }"
+    description: 在调用栈下游，DocumentStoreDTO.toEntity() 接收来自控制器的 body 参数，以 Object.assign(docStore, body) 将请求体所有属性不加区分地批量复制到新建的
+      DocumentStore 实体；随后仅对 loaders、whereUsed、status 三个字段进行显式赋值，id 等其他字段则保持客户端提交的原始值。此方法是批量赋值漏洞的直接发生位置，实体在离开此方法时已携带外部可控的主键字段。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/documentstore/index.ts
+    lines:
+      start: 37
+      end: 37
+    code: '        const apiResponse = await documentStoreService.createDocumentStore(docStore, orgId)'
+    description: 此后控制器以完成批量赋值的 docStore 实体和 orgId 为参数，发起对 documentStoreService.createDocumentStore() 的跨层调用，将携带外部可控
+      id 字段的实体从控制器（caller）移交给服务层（callee）。这一调用是漏洞链路中实体从表示层流入持久层服务的衔接节点，实体携带的 id 将在服务内部触发 UPSERT 路径。
+    roles:
+    - trace
+  - file: /packages/server/src/services/documentstore/index.ts
+    lines:
+      start: 63
+      end: 64
+    code: "        const documentStore = appServer.AppDataSource.getRepository(DocumentStore).create(newDocumentStore)\n\
+      \        const dbResponse = await appServer.AppDataSource.getRepository(DocumentStore).save(documentStore)"
+    description: 在调用栈末端，service 层先以 repository.create() 将上游传入的 newDocumentStore 对象实例化为受管理的 TypeORM 实体，紧接着调用
+      repository.save() 执行持久化；save() 在检测到实体携带主键 id 时自动切换为 UPDATE 语义，直接覆写数据库中对应 UUID 的已有记录，与 critical_operation
+      完全重合，是整条漏洞链路中未授权数据篡改的实际执行步骤。
+    roles:
+    - trace
+  - file: /packages/server/src/services/documentstore/index.ts
+    lines:
+      start: 64
+      end: 64
+    code: '        const dbResponse = await appServer.AppDataSource.getRepository(DocumentStore).save(documentStore)'
+    description: service 层调用 TypeORM 的 repository.save() 持久化 documentStore 实体。save() 具有 UPSERT 语义，当实体携带主键
+      id 时发出 UPDATE 而非 INSERT；若上游链路中客户端已在请求体注入 id 字段且该 UUID 已存于数据库，此处将对目标记录执行未授权覆写，是漏洞链路中跨记录篡改的最终落地操作。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /packages/server/src/services/documentstore/index.ts
+    lines:
+      start: 64
+      end: 64
+    code: '        const dbResponse = await appServer.AppDataSource.getRepository(DocumentStore).save(documentStore)'
+    description: service 层调用 TypeORM 的 repository.save() 持久化 documentStore 实体。save() 具有 UPSERT 语义，当实体携带主键
+      id 时发出 UPDATE 而非 INSERT；若上游链路中客户端已在请求体注入 id 字段且该 UUID 已存于数据库，此处将对目标记录执行未授权覆写，是漏洞链路中跨记录篡改的最终落地操作。
+  vulnerability:
+    title: Flowise DocumentStore Mass Assignment / IDOR Cross-Workspace Object Takeover - index.ts
+    category_l1: 业务逻辑
+    category_l2: BL-MASS-ASSIGNMENT(参数/属性污染)
+    ids:
+    - CVE-2026-41277
+    - GHSA-3PRP-9GF7-4RXX
+    source_link: https://github.com/advisories/GHSA-3prp-9gf7-4rxx
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00490
+  intent: Trace externally influenced data beginning at /packages/server/src/controllers/documentstore/index.ts:356
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/server/src/controllers/documentstore/index.ts
+    lines:
+      start: 356
+      end: 356
+    code: '        const body = req.body'
+  expected_trace:
+  - file: /packages/server/src/controllers/documentstore/index.ts
+    lines:
+      start: 356
+      end: 356
+    code: '        const body = req.body'
+    description: const body = req.body 是 DocumentStore 更新控制器的数据接收点，将客户端 HTTP 请求体的完整内容直接赋给局部变量 body，未进行任何
+      DTO 转换或字段白名单过滤。此处是外部可控输入进入控制器处理流程的入口；客户端注入的任意属性（包括主键 id 与 workspaceId）将原封不动地随 body 向下传播，是漏洞链路中不可信数据的源头。
+    roles:
+    - entrypoint
+  - file: /packages/server/src/controllers/documentstore/index.ts
+    lines:
+      start: 356
+      end: 358
+    code: "        const body = req.body\n        const updateDocStore = new DocumentStore()\n       \
+      \ Object.assign(updateDocStore, body)"
+    description: 从 HTTP handler 到 TypeORM 实体的第一段数据流：const body = req.body 读取完整请求体，new DocumentStore()
+      实例化空实体，随后 Object.assign(updateDocStore, body) 将请求体的全部属性无差别合并至实体对象。缺乏字段白名单使 id、workspaceId 等敏感属性直接进入
+      updateDocStore，caller（HTTP handler）将污点数据注入此实体，为后续跨工作区覆写奠定基础。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/documentstore/index.ts
+    lines:
+      start: 349
+      end: 349
+    code: '        const store = await documentStoreService.getDocumentStoreById(req.params.id, workspaceId)'
+    description: 在请求体赋值之前，控制器先通过 documentStoreService.getDocumentStoreById(req.params.id, workspaceId)
+      按路由参数与当前工作区查询数据库，将合法记录存入 store，完成从 controller 到 service 的合规查询调用，确立了本次更新的目标对象基准；然而 store 随后将与携带污点字段的
+      updateDocStore 在服务层合并，服务端的工作区约束因 mass assignment 注入而失效。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/documentstore/index.ts
+    lines:
+      start: 359
+      end: 359
+    code: '        const apiResponse = await documentStoreService.updateDocumentStore(store, updateDocStore)'
+    description: 随后控制器调用 documentStoreService.updateDocumentStore(store, updateDocStore)，将合规查询得到的 store
+      与含有用户注入字段的 updateDocStore 一并传递给服务层，完成从 controller caller 到 service callee 的跨层数据移交。污点属性随 updateDocStore
+      参数进入服务函数，是越权写入势能跨层传递至持久化逻辑的关键环节。
+    roles:
+    - trace
+  - file: /packages/server/src/services/documentstore/index.ts
+    lines:
+      start: 523
+      end: 524
+    code: "        const tmpUpdatedDocumentStore = appServer.AppDataSource.getRepository(DocumentStore).merge(documentStore,\
+      \ updatedDocumentStore)\n        const dbResponse = await appServer.AppDataSource.getRepository(DocumentStore).save(tmpUpdatedDocumentStore)"
+    description: 接着服务层执行两步连续操作：getRepository(DocumentStore).merge(documentStore, updatedDocumentStore)
+      将 updatedDocumentStore（携带用户注入的 id/workspaceId）合并至原记录，产生 tmpUpdatedDocumentStore；紧接着 save(tmpUpdatedDocumentStore)
+      将合并结果持久化至数据库。这两行是从 merge 到 persist 的最后一跳，mass assignment 与 IDOR 的越权写入在此完成落库。
+    roles:
+    - trace
+  - file: /packages/server/src/services/documentstore/index.ts
+    lines:
+      start: 524
+      end: 524
+    code: '        const dbResponse = await appServer.AppDataSource.getRepository(DocumentStore).save(tmpUpdatedDocumentStore)'
+    description: appServer.AppDataSource.getRepository(DocumentStore).save(tmpUpdatedDocumentStore) 对已合并的实体对象执行
+      TypeORM 持久化写入。当 tmpUpdatedDocumentStore 携带用户注入的 id 字段时，TypeORM 将本次调用解析为针对该主键的 UPDATE，直接覆写数据库中对应记录；若
+      workspaceId 亦被篡改，则跨租户的未授权写入在此落地，是整条漏洞链路中数据持久化的终点。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /packages/server/src/services/documentstore/index.ts
+    lines:
+      start: 524
+      end: 524
+    code: '        const dbResponse = await appServer.AppDataSource.getRepository(DocumentStore).save(tmpUpdatedDocumentStore)'
+    description: appServer.AppDataSource.getRepository(DocumentStore).save(tmpUpdatedDocumentStore) 对已合并的实体对象执行
+      TypeORM 持久化写入。当 tmpUpdatedDocumentStore 携带用户注入的 id 字段时，TypeORM 将本次调用解析为针对该主键的 UPDATE，直接覆写数据库中对应记录；若
+      workspaceId 亦被篡改，则跨租户的未授权写入在此落地，是整条漏洞链路中数据持久化的终点。
+  vulnerability:
+    title: Flowise DocumentStore Mass Assignment / IDOR Cross-Workspace Object Takeover - index.ts
+    category_l1: 业务逻辑
+    category_l2: BL-MASS-ASSIGNMENT(参数/属性污染)
+    ids:
+    - CVE-2026-41277
+    - GHSA-3PRP-9GF7-4RXX
+    source_link: https://github.com/advisories/GHSA-3prp-9gf7-4rxx
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00491
+  intent: Trace externally influenced data beginning at /packages/server/src/controllers/documentstore/index.ts:622
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/server/src/controllers/documentstore/index.ts
+    lines:
+      start: 622
+      end: 622
+    code: '        const body = req.body'
+  expected_trace:
+  - file: /packages/server/src/controllers/documentstore/index.ts
+    lines:
+      start: 622
+      end: 622
+    code: '        const body = req.body'
+    description: 控制器在 upsertDocStore 处理链的起点，将 HTTP 请求体原样赋给 body 变量，未施加任何字段白名单约束。此时客户端提交的 id 或 workspaceId
+      等内部字段与业务字段混杂在一起，全部保留于 body 对象中，为后续 DTO 映射阶段的字段污染埋下根源，是整条 IDOR 越权链路的数据入口。
+    roles:
+    - entrypoint
+  - file: /packages/server/src/controllers/documentstore/index.ts
+    lines:
+      start: 622
+      end: 624
+    code: "        const body = req.body\n        const files = (req.files as Express.Multer.File[]) ||\
+      \ []\n        const apiResponse = await documentStoreService.upsertDocStoreMiddleware("
+    description: 控制器处理函数同时取得请求体（body）与上传文件列表，随即以未经过滤的数据调用 upsertDocStoreMiddleware，将执行流从 HTTP 层移交至 documentStoreService
+      服务层。这一步是 caller 向 callee 传递受污染输入的衔接节点：body 中可能携带的任意字段（包括 id）随调用参数一并下沉，服务层因此继承了入口处积累的全部字段污染。
+    roles:
+    - trace
+  - file: /packages/server/src/services/documentstore/index.ts
+    lines:
+      start: 1775
+      end: 1782
+    code: "    if (createNewDocStore) {\n        const docStoreBody = typeof data.docStore === 'string'\
+      \ ? JSON.parse(data.docStore) : data.docStore\n        const newDocumentStore = docStoreBody ??\
+      \ { name: `Document Store ${Date.now().toString()}` }\n        const docStore = DocumentStoreDTO.toEntity(newDocumentStore)\n\
+      \        const documentStore = appDataSource.getRepository(DocumentStore).create(docStore)\n   \
+      \     const dbResponse = await appDataSource.getRepository(DocumentStore).save(documentStore)\n\
+      \        storeId = dbResponse.id\n    }"
+    description: 服务层在 createNewDocStore 分支中，将原始数据经 JSON.parse 或直接引用后传入 DocumentStoreDTO.toEntity()，该方法通过
+      Object.assign 将全部字段映射至实体对象，id 字段因此附着于 documentStore 实例。在调用栈下游，appDataSource.getRepository(DocumentStore).save()
+      检测到实体已携带主键，触发 UPDATE 语义而非 INSERT，最终以客户端指定的 UUID 覆写目标记录，完成对 entry_point 处引入的越权字段的持久化落地。
+    roles:
+    - trace
+  - file: /packages/server/src/services/documentstore/index.ts
+    lines:
+      start: 1780
+      end: 1780
+    code: '        const dbResponse = await appDataSource.getRepository(DocumentStore).save(documentStore)'
+    description: repository.save() 在此以完整实体对象（含客户端提交的 id 字段）执行持久化，TypeORM 的隐式 UPSERT 逻辑在检测到主键存在时将操作转为 UPDATE
+      而非 INSERT。由于服务层在调用 save 前未校验 id 的归属权，任何已知目标记录主键均可被覆写，是跨工作区对象劫持得以实现的最终执行点。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /packages/server/src/services/documentstore/index.ts
+    lines:
+      start: 1780
+      end: 1780
+    code: '        const dbResponse = await appDataSource.getRepository(DocumentStore).save(documentStore)'
+    description: repository.save() 在此以完整实体对象（含客户端提交的 id 字段）执行持久化，TypeORM 的隐式 UPSERT 逻辑在检测到主键存在时将操作转为 UPDATE
+      而非 INSERT。由于服务层在调用 save 前未校验 id 的归属权，任何已知目标记录主键均可被覆写，是跨工作区对象劫持得以实现的最终执行点。
+  vulnerability:
+    title: Flowise DocumentStore Mass Assignment / IDOR Cross-Workspace Object Takeover - index.ts
+    category_l1: 业务逻辑
+    category_l2: BL-MASS-ASSIGNMENT(参数/属性污染)
+    ids:
+    - CVE-2026-41277
+    - GHSA-3PRP-9GF7-4RXX
+    source_link: https://github.com/advisories/GHSA-3prp-9gf7-4rxx
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 9d6a41677759699e886750683ce7753f026b8418
+    entry_ids:
+    - entry-00489
+    - entry-00490
+    - entry-00491
+    num_entries: 3
+    origin: GitHub Advisory Database (reviewed)
+    project: FlowiseAI/Flowise
+    repo_url: https://github.com/FlowiseAI/Flowise
+    report_id: GHSA-3PRP-9GF7-4RXX
+    source_link: https://github.com/advisories/GHSA-3prp-9gf7-4rxx
+    vuln_ids:
+    - CVE-2026-41277
+    - GHSA-3PRP-9GF7-4RXX
+    vuln_title: Flowise DocumentStore Mass Assignment / IDOR Cross-Workspace Object Takeover
+  filter: verify == 1

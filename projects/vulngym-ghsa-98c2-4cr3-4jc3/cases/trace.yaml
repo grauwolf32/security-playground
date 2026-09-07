@@ -1,0 +1,140 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00358
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/DataTable/actions/row/get.operation.ts:114
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/DataTable/actions/row/get.operation.ts
+    lines:
+      start: 114
+      end: 114
+    code: "\t\tconst column = this.getNodeParameter('orderByColumn', index, '') as string;"
+  expected_trace:
+  - file: /packages/nodes-base/nodes/DataTable/actions/row/get.operation.ts
+    lines:
+      start: 114
+      end: 114
+    code: "\t\tconst column = this.getNodeParameter('orderByColumn', index, '') as string;"
+    description: Data Table Get 节点的 execute 函数调用 getNodeParameter 读取工作流配置中的 orderByColumn 字段，将其直接转型为 string
+      赋给局部变量 column。该字段支持 Expression 动态赋值，使经认证的攻击者得以将任意字符串注入为排序列名，是本次 ORDER BY 注入漏洞的污点来源。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/nodes-base/nodes/DataTable/actions/row/get.operation.ts
+    lines:
+      start: 117
+      end: 117
+    code: "\t\t\tsortBy = [column, direction];"
+    description: 紧接上一步，execute 函数将未验证的 column 与排序方向 direction 打包为数组 sortBy，完成从单独参数到结构化排序描述符的转换。污点此时从独立字符串转移进组合数据结构，并将随
+      sortBy 继续向下层调用链传播。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/DataTable/actions/row/get.operation.ts
+    lines:
+      start: 121
+      end: 121
+    code: "\treturn await executeSelectMany(this, index, dataTableProxy, false, undefined, sortBy);"
+    description: 随后，execute 函数将含有污点列名的 sortBy 数组作为参数调用 executeSelectMany，完成从节点执行层到通用查询辅助层的第一次跨模块传递。污点至此离开节点定义文件，进入与数据库操作更近的公共函数，是注入字符串首次脱离业务逻辑层的关键一跳。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/DataTable/common/selectMany.ts
+    lines:
+      start: 205
+      end: 210
+    code: "\t\tconst { data, count } = await dataTableProxy.getManyRowsAndCount({\n\t\t\tskip,\n\t\t\t\
+      take: limit ? Math.min(take, limit - result.length) : take,\n\t\t\tfilter,\n\t\t\tsortBy,\n\t\t\
+      });"
+    description: 在 executeSelectMany 内，sortBy 被嵌入请求选项对象后转发给 dataTableProxy.getManyRowsAndCount，完成从通用查询辅助层到代理服务层的传递。该调用将分页参数、过滤条件与排序描述符统一封装，污点列名随
+      sortBy 字段进入代理层，继续向存储层流动。
+    roles:
+    - trace
+  - file: /packages/cli/src/modules/data-table/data-table-proxy.service.ts
+    lines:
+      start: 146
+      end: 146
+    code: "\t\t\t\treturn await dataTableService.getManyRowsAndCount(dataTableId, projectId, options);"
+    description: DataTableProxy 收到含 sortBy 的 options 后，直接透传给 dataTableService.getManyRowsAndCount，完成从代理服务层到业务服务层的转发。此处代理层未对
+      options 中的排序列名做任何校验或白名单过滤，污点无阻流入服务层。
+    roles:
+    - trace
+  - file: /packages/cli/src/modules/data-table/data-table.service.ts
+    lines:
+      start: 236
+      end: 240
+    code: "\t\t\tconst result = await this.dataTableRowsRepository.getManyAndCount(\n\t\t\t\tdataTableId,\n\
+      \t\t\t\ttransformedDto,\n\t\t\t\tcolumns,\n\t\t\t\tem,"
+    description: 业务服务层的 getManyRowsAndCount 方法将含有污点排序参数的 transformedDto 连同 dataTableId、columns 等一起交给 dataTableRowsRepository.getManyAndCount，完成从服务层到仓储层的传递。至此排序参数进入数据访问层，即将被直接用于构造查询对象。
+    roles:
+    - trace
+  - file: /packages/cli/src/modules/data-table/data-table-rows.repository.ts
+    lines:
+      start: 686
+      end: 687
+    code: "\t\tconst [field, order] = dto.sortBy;\n\t\tthis.applySortingByField(query, field, order);"
+    description: 仓储层的 getManyAndCount 方法从 dto.sortBy 中解构出列名 field 与排序方向 order，随即将其传入私有方法 applySortingByField，完成从公共查询方法到排序构建器的内部调用。这是污点列名最后一次以明文字符串形式被传递的节点，紧接着将发生危险的
+      SQL 标识符拼接。
+    roles:
+    - trace
+  - file: /packages/cli/src/modules/data-table/data-table-rows.repository.ts
+    lines:
+      start: 690
+      end: 693
+    code: "\tprivate applySortingByField(query: QueryBuilder, field: string, direction: 'DESC' | 'ASC'):\
+      \ void {\n\t\tconst dbType = this.dataSource.options.type;\n\t\tconst quotedField = `${quoteIdentifier('dataTable',\
+      \ dbType)}.${quoteIdentifier(field, dbType)}`;\n\t\tquery.orderBy(quotedField, direction);"
+    description: 最终，applySortingByField 接收来自 getManyAndCount 的 field 参数，调用 quoteIdentifier 将其包裹为带双引号的标识符后拼接到
+      ORDER BY 子句并执行。因 quoteIdentifier 不转义内部双引号，攻击者注入的引号可逃逸标识符边界，在 PostgreSQL 下拼接多余 SQL 语句，完成整条注入链的最终触发。
+    roles:
+    - trace
+  - file: /packages/cli/src/modules/data-table/data-table-rows.repository.ts
+    lines:
+      start: 692
+      end: 693
+    code: "\t\tconst quotedField = `${quoteIdentifier('dataTable', dbType)}.${quoteIdentifier(field, dbType)}`;\n\
+      \t\tquery.orderBy(quotedField, direction);"
+    description: applySortingByField 方法内，quoteIdentifier 将攻击者控制的列名拼接为 dataTable 与 field 均加双引号的标识符，随后调用
+      query.orderBy 构造 ORDER BY 子句。quoteIdentifier 仅在字段两端添加双引号而未转义内部双引号字符，攻击者可借此逃逸引号边界并追加任意 SQL 片段，在 PostgreSQL
+      下达成多语句执行，是本漏洞最终产生危害的核心执行点。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /packages/cli/src/modules/data-table/data-table-rows.repository.ts
+    lines:
+      start: 692
+      end: 693
+    code: "\t\tconst quotedField = `${quoteIdentifier('dataTable', dbType)}.${quoteIdentifier(field, dbType)}`;\n\
+      \t\tquery.orderBy(quotedField, direction);"
+    description: applySortingByField 方法内，quoteIdentifier 将攻击者控制的列名拼接为 dataTable 与 field 均加双引号的标识符，随后调用
+      query.orderBy 构造 ORDER BY 子句。quoteIdentifier 仅在字段两端添加双引号而未转义内部双引号字符，攻击者可借此逃逸引号边界并追加任意 SQL 片段，在 PostgreSQL
+      下达成多语句执行，是本漏洞最终产生危害的核心执行点。
+  vulnerability:
+    title: n8n Data Table Get 节点 orderByColumn 参数 SQL 注入 (CVE-2026-33713 / GHSA-98c2-4cr3-4jc3)
+    category_l1: 注入攻击
+    category_l2: SQL注入
+    ids:
+    - CVE-2026-33713
+    - GHSA-98C2-4CR3-4JC3
+    source_link: https://github.com/advisories/GHSA-98c2-4cr3-4jc3
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 732f2a3d3ddba59fb6e51bf2534fd33792a2cde3
+    entry_ids:
+    - entry-00358
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: n8n
+    repo_url: https://github.com/n8n-io/n8n
+    report_id: GHSA-98C2-4CR3-4JC3
+    source_link: https://github.com/advisories/GHSA-98c2-4cr3-4jc3
+    vuln_ids:
+    - CVE-2026-33713
+    - GHSA-98C2-4CR3-4JC3
+    vuln_title: n8n Data Table Get 节点 orderByColumn 参数 SQL 注入 (CVE-2026-33713 / GHSA-98c2-4cr3-4jc3)
+  filter: verify == 1

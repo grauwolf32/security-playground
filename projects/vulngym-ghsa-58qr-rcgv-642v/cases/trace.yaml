@@ -1,0 +1,170 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00349
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts:155
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 155
+      end: 155
+    code: let query = this.getNodeParameter('query', 0) as string;
+  expected_trace:
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 155
+      end: 155
+    code: let query = this.getNodeParameter('query', 0) as string;
+    description: 在execute函数内部，getNodeParameter方法从工作流节点配置中读取名为query的用户输入参数并赋值给局部变量，该参数内容完全由用户在n8n编辑器中自由填写，是恶意SQL注入载荷进入运行时数据流的起始锚点
+    roles:
+    - entrypoint
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/router.ts
+    lines:
+      start: 7
+      end: 16
+    code: "export async function router(this: IExecuteFunctions) {\n\tconst inputsData = getNodeInputsData.call(this);\n\
+      \tlet operationMode = this.getNodeParameter('mode', 0) as string;\n\n\tif (operationMode === 'combine')\
+      \ {\n\t\tconst combineBy = this.getNodeParameter('combineBy', 0) as string;\n\t\toperationMode =\
+      \ combineBy;\n\t}\n\n\treturn await mode[operationMode as MergeType].execute.call(this, inputsData);"
+    description: Merge节点的router函数接收工作流执行请求，根据mode参数判定为combine模式后进一步读取combineBy子模式，当其值为sql时将执行流派发至combineBySql的execute函数，此处是用户可控SQL查询进入危险执行路径的调度入口
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 146
+      end: 153
+    code: "export async function execute(\n\tthis: IExecuteFunctions,\n\tinputsData: INodeExecutionData[][],\n\
+      ): Promise<INodeExecutionData[][]> {\n\tconst node = this.getNode();\n\tconst returnData: INodeExecutionData[]\
+      \ = [];\n\tconst pairedItem: IPairedItemData[] = [];\n\tconst options = this.getNodeParameter('options',\
+      \ 0, {}) as OperationOptions;"
+    description: 随后combineBySql模块的execute函数被调用，该函数负责初始化执行上下文、获取当前节点引用并准备从节点参数中提取用户输入，为后续读取恶意SQL查询字符串奠定了运行环境基础
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 2
+      end: 2
+    code: import alasql from 'alasql';
+    description: 该文件顶部静态引入了alasql第三方库作为内嵌SQL引擎，AlaSQL存在已知的沙箱逃逸缺陷，其SQL解析器允许通过特定语法访问JavaScript的Function构造器，从而突破查询执行的隔离边界实现任意代码运行
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 185
+      end: 185
+    code: "\tconst db: typeof Database = new (alasql as any).Database(node.id);"
+    description: 在调用栈下游，此处以当前节点ID为命名空间创建AlaSQL的Database实例用于承载后续SQL查询执行，该实例未对可执行的SQL语法范围施加任何限制或安全策略，保留了AlaSQL引擎完整的功能表面包括沙箱逃逸路径
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 236
+      end: 236
+    code: "\t\tconst result: IDataObject[] = db.exec(query);"
+    description: 该用户输入的query变量最终流入db.exec调用，AlaSQL引擎在解析执行该SQL字符串时不存在有效的沙箱隔离，恶意构造的SQL语句可通过内置函数链触达Function构造器从而在Node.js进程上下文中执行任意系统命令
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 236
+      end: 236
+    code: "\t\tconst result: IDataObject[] = db.exec(query);"
+    description: 用户提供的query字符串被直接传入AlaSQL数据库实例的exec方法执行，由于未对查询内容进行语法白名单过滤或沙箱加固，恶意载荷可利用AlaSQL已知的Function构造器访问路径实现服务端任意代码执行，构成完整的远程代码执行漏洞
+  vulnerability:
+    title: n8n Merge 节点 AlaSQL 沙箱逃逸导致 RCE (CVE-2026-33660) - combineBySql.ts
+    category_l1: 代码注入
+    category_l2: 沙箱逃逸
+    ids:
+    - CVE-2026-33660
+    - GHSA-58QR-RCGV-642V
+    source_link: https://github.com/advisories/GHSA-58qr-rcgv-642v
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00350
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts:155
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 155
+      end: 155
+    code: let query = this.getNodeParameter('query', 0) as string;
+  expected_trace:
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 155
+      end: 155
+    code: let query = this.getNodeParameter('query', 0) as string;
+    description: getNodeParameter方法从Merge节点的工作流配置面板中读取用户自定义编写的SQL查询字符串，该参数值未经任何语法白名单或关键字过滤校验即作为SELECT执行路径的初始污点数据输入源
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 165
+      end: 171
+    code: "\tif (isSelectQuery) {\n\t\ttry {\n\t\t\treturn await executeSelectWithMappedPairedItems(\n\
+      \t\t\t\tnode,\n\t\t\t\tinputsData,\n\t\t\t\tquery,\n\t\t\t\treturnSuccessItemIfEmpty,"
+    description: 随后代码判定查询语句匹配SELECT模式，进入isSelectQuery条件为真的分支并将未经净化的query字符串直接传入executeSelectWithMappedPairedItems异步函数，该函数封装了SELECT语句从建库到执行的完整处理流程
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 103
+      end: 103
+    code: "\tconst db: typeof Database = new (alasql as any).Database(node.id);"
+    description: 在调用栈下游的executeSelectWithMappedPairedItems函数体内，代码以当前节点唯一标识符创建一个新的AlaSQL内存数据库实例，该数据库对象将作为后续SQL语句执行的运行时沙箱环境
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 124
+      end: 124
+    code: "\t\tconst result: IDataObject[] = db.exec(modifySelectQuery(query, inputsData.length));"
+    description: 该查询字符串流入db.exec调用，其中modifySelectQuery函数仅对表名引用执行正则替换映射而未过滤任何危险SQL构造，最终恶意载荷在AlaSQL引擎中执行并可通过内置JavaScript函数逃逸沙箱边界实现远程代码执行
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 124
+      end: 124
+    code: "\t\tconst result: IDataObject[] = db.exec(modifySelectQuery(query, inputsData.length));"
+    description: db.exec方法接收经modifySelectQuery处理后的查询语句并提交给AlaSQL引擎执行，由于该预处理函数仅做输入表名到内部表名的映射而不执行安全过滤，攻击性SQL载荷可利用AlaSQL的JavaScript互操作能力逃逸沙箱获得Node.js进程级别的任意代码执行权限
+  vulnerability:
+    title: n8n Merge 节点 AlaSQL 沙箱逃逸导致 RCE (CVE-2026-33660) - combineBySql.ts
+    category_l1: 代码注入
+    category_l2: 沙箱逃逸
+    ids:
+    - CVE-2026-33660
+    - GHSA-58QR-RCGV-642V
+    source_link: https://github.com/advisories/GHSA-58qr-rcgv-642v
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: ef9e32b27a784d88c034cfe6fb1f25cca2e9bbd3
+    entry_ids:
+    - entry-00349
+    - entry-00350
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: n8n
+    repo_url: https://github.com/n8n-io/n8n
+    report_id: GHSA-58QR-RCGV-642V
+    source_link: https://github.com/advisories/GHSA-58qr-rcgv-642v
+    vuln_ids:
+    - CVE-2026-33660
+    - GHSA-58QR-RCGV-642V
+    vuln_title: n8n Merge 节点 AlaSQL 沙箱逃逸导致 RCE (CVE-2026-33660)
+  filter: verify == 1

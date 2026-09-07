@@ -1,0 +1,35 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-7grx-3xcx-2xv5
+name: VulnGym GHSA-7GRX-3XCX-2XV5
+description: Human-verified VulnGym trace case for langflow at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/langflow-ai/langflow
+  revision: 922a49acac1449bebcc50b2e4ac253e7a1235c92
+  sparse_paths:
+  - src/backend/base/langflow/api/v1/files.py
+metadata:
+  language: python
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-7GRX-3XCX-2XV5
+  vulnerability_ids:
+  - CVE-2026-33484
+  - GHSA-7GRX-3XCX-2XV5
+  upstream_project: langflow
+  repo_url: https://github.com/langflow-ai/langflow
+  commit_sha: 922a49acac1449bebcc50b2e4ac253e7a1235c92
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 922a49acac1449bebcc50b2e4ac253e7a1235c92
+  source_path: data/entries.jsonl
+  report_id: GHSA-7GRX-3XCX-2XV5
+  entry_ids:
+  - entry-00324
+  license: CC-BY-4.0

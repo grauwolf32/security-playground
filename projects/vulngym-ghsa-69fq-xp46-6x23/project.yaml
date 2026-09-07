@@ -1,0 +1,40 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-69fq-xp46-6x23
+name: VulnGym GHSA-69FQ-XP46-6X23
+description: Human-verified VulnGym trace case for aquasecurity/trivy at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/aquasecurity/trivy
+  revision: 1885610c6a34811c8296416ae69f568002ef11ec
+  sparse_paths:
+  - .github/workflows/canary.yaml
+  - .github/workflows/release.yaml
+  - .github/workflows/reusable-release.yaml
+  - goreleaser.yml
+metadata:
+  language: yaml
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-69FQ-XP46-6X23
+  vulnerability_ids:
+  - CVE-2026-33634
+  - GHSA-69FQ-XP46-6X23
+  upstream_project: aquasecurity/trivy
+  repo_url: https://github.com/aquasecurity/trivy
+  commit_sha: 1885610c6a34811c8296416ae69f568002ef11ec
+  verified_entries: 3
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 1885610c6a34811c8296416ae69f568002ef11ec
+  source_path: data/entries.jsonl
+  report_id: GHSA-69FQ-XP46-6X23
+  entry_ids:
+  - entry-00332
+  - entry-00333
+  - entry-00334
+  license: CC-BY-4.0

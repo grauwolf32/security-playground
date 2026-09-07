@@ -1,0 +1,188 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00210
+  intent: Trace externally influenced data beginning at /src/gateway/server-methods/exec-approval.ts:30
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/gateway/server-methods/exec-approval.ts
+    lines:
+      start: 30
+      end: 30
+    code: '"exec.approval.request": async ({ params, respond, context, client }) => {'
+  expected_trace:
+  - file: /src/gateway/server-methods/exec-approval.ts
+    lines:
+      start: 30
+      end: 30
+    code: '"exec.approval.request": async ({ params, respond, context, client }) => {'
+    description: '"exec.approval.request" 异步处理器是 system.run 命令审批链路的 gateway 入口，接收客户端传入的 params 对象（包含 commandArgv、cwd、agentId
+      等字段）并解构 respond 和 context。在漏洞链路中，此函数是攻击面的第一道门，来自调用方的原始 cwd 字符串在此处进入处理流程，后续将被直接传入审批绑定构建函数，缺少对路径上游父级符号链接可写性的预检，为竞态条件的形成打开了入口。'
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/server-methods/exec-approval.ts
+    lines:
+      start: 91
+      end: 91
+    code: '          ? buildSystemRunApprovalBindingV1({'
+    description: 随后，控制流在处理器内部到达 buildSystemRunApprovalBindingV1 调用处，将原始 p.cwd 字符串与 commandArgv、agentId、sessionKey、env
+      一并传入，生成审批哈希绑定。这是从 entry_point 处理器主体流向绑定构建函数的关键跃迁点，cwd 以未规范化的原始形态被捕获进入审批记录，缺少对路径上游父级目录符号链接可写性的检测，是绑定不完整性的形成源头。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/exec-approval.ts
+    lines:
+      start: 112
+      end: 112
+    code: '        cwd: p.cwd ?? null,'
+    description: '在调用栈同层的 request 对象组装阶段，cwd: p.cwd ?? null 将调用方原始 cwd 字符串直接赋值到审批请求对象中，随即由 manager.create
+      将其持久化存储。这一赋值从处理器主体流向请求存储层，存入的是未规范化的原始路径值；执行阶段将以彼时文件系统状态重新解析该字符串，两次解析之间若上游符号链接被重绑定，路径语义发生漂移，这是 TOCTOU
+      窗口的结构性前提。'
+    roles:
+    - trace
+  - file: /src/gateway/node-invoke-system-run-approval.ts
+    lines:
+      start: 120
+      end: 120
+    code: '  const next: Record<string, unknown> = pickSystemRunParams(obj);'
+    description: 在调用栈下游的 sanitizeSystemRunParamsForForwarding 函数中，pickSystemRunParams(obj) 从用户传入的原始参数对象中提取含
+      cwd 的 system.run 参数集合，构建向 node-host 转发的参数基础。此步骤从 gateway 侧绑定校验逻辑流向参数净化函数，字符串层面的绑定比对已在上游通过，cwd 的当前文件系统状态未在此重新验证，参数随即进入跨进程转发路径，路径字符串的实时有效性检查缺口向下游传导。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 166
+      end: 166
+    code: '    if (cwdLstat.isSymbolicLink()) {'
+    description: 在 node-host 侧的 hardenApprovedExecutionPaths 函数内，cwdLstat.isSymbolicLink() 从参数校验逻辑流向符号链接检测分支，仅对
+      cwd 末端路径节点做 lstat 检测，末端不是符号链接则通过。此行是漏洞的核心缺陷所在：路径上游父级目录中若存在可被当前进程写入的符号链接，同样可在审批通过后被重定向至任意位置，而此处的单点末端检测无法感知该情形，父级可写性检测的缺失使执行路径的完整安全验证链断裂。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 522
+      end: 522
+    code: '  const hardenedPaths = hardenApprovedExecutionPaths({'
+    description: 随后在执行阶段，hardenApprovedExecutionPaths 被以执行时重新解析的 parsed.cwd 为入参调用，这是执行侧对审批路径做最终安全校验的入口节点，从执行参数解析层流向路径硬化函数。TOCTOU
+      竞态窗口在此集中体现：审批记录中存储的是审批时刻的原始字符串，而此处传入的是当前文件系统实时解析结果；若上游父级符号链接已在竞态窗口内被重绑定，两者语义已发散，函数内部因缺乏父级检测而无法识别这一状态变化，校验放行。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 669
+      end: 669
+    code: const result = await opts.runCommand(execArgv, phase.cwd, phase.env, phase.timeoutMs);
+    description: 最终，opts.runCommand 以经路径硬化的 execArgv 和 phase.cwd、phase.env、phase.timeoutMs 为参数发起子进程，是整条调用链的末端节点，与
+      critical_operation 坐标重合。由于上游 hardenApprovedExecutionPaths 对父级符号链接的检测缺失，phase.cwd 此时可能已指向竞态窗口内被重定向的目录，命令实际执行位置偏离审批绑定所锁定的路径，以
+      node-host 进程权限在攻击者控制的文件系统位置完成执行，漏洞链路在此闭合。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 669
+      end: 669
+    code: const result = await opts.runCommand(execArgv, phase.cwd, phase.env, phase.timeoutMs);
+    description: opts.runCommand 以 execArgv、phase.cwd、phase.env 和 phase.timeoutMs 为参数实际启动子进程，是整条执行链路的终端节点。由于上游
+      hardenApprovedExecutionPaths 仅检测 cwd 末端节点是否为符号链接，未验证路径上游父级目录的可写性，phase.cwd 在此可能已解析为竞态窗口内被重定向的目录，命令以偏离审批绑定所锁定位置的工作目录执行，漏洞链路在此完成最终触发。
+  vulnerability:
+    title: openclaw TOCTOU 符号链接竞态条件绕过审批控制 (CVE-2026-27545) - invoke-system-run.ts
+    category_l1: 业务逻辑
+    category_l2: BL-RACE-LOGIC(业务层竞争条件)
+    ids:
+    - CVE-2026-27545
+    - GHSA-F7WW-2725-QVW2
+    source_link: https://github.com/advisories/GHSA-f7ww-2725-qvw2
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00211
+  intent: Trace externally influenced data beginning at /src/gateway/server-methods/exec-approval.ts:127
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/gateway/server-methods/exec-approval.ts
+    lines:
+      start: 127
+      end: 127
+    code: '      const record = manager.create(request, timeoutMs, explicitId);'
+  expected_trace:
+  - file: /src/gateway/server-methods/exec-approval.ts
+    lines:
+      start: 127
+      end: 127
+    code: '      const record = manager.create(request, timeoutMs, explicitId);'
+    description: manager.create 将携带原始 cwd 字符串的 request 对象登记为已批准的执行记录，正式开启审批生命周期。此刻 cwd 字段尚未经过符号链接解析或路径规范化，仅以字符串形式固化进审批快照，为后续
+      TOCTOU 竞态窗口埋下隐患——在审批完成后、执行前若改写 cwd 所指的父级可写符号链接，同一字符串将指向不同的文件系统位置。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/infra/system-run-approval-binding.ts
+    lines:
+      start: 56
+      end: 56
+    code: 'export function buildSystemRunApprovalBindingV1(params: {'
+    description: buildSystemRunApprovalBindingV1 接收来自上游的 argv、cwd、agentId、sessionKey、env 参数，调用 buildSystemRunApprovalEnvBinding
+      等辅助函数构造 SystemRunApprovalBindingV1 哈希绑定结构。关键在于 cwd 仅以原始字符串形式纳入绑定计算，未核查父级符号链接的可写性；随后该绑定成为 TOCTOU
+      检查阶段所依赖的基准快照，被传递至下游的审批匹配验证环节。
+    roles:
+    - trace
+  - file: /src/gateway/node-invoke-system-run-approval.ts
+    lines:
+      start: 209
+      end: 209
+    code: '  const approvalMatch = evaluateSystemRunApprovalMatch({'
+    description: evaluateSystemRunApprovalMatch 在执行前对比当前请求参数与审批快照，使用 normalizeString(p.cwd) 对工作目录做字符串级归一化后执行匹配校验。由于验证逻辑仅比较字符串形式而非解析后的规范路径，若
+      cwd 路径中的可写父级符号链接已在审批后被重绑定，该函数仍会判定匹配通过；随后执行权移交至调用栈下游的 resolveSystemRunExecArgv，审批校验实质上已被绕过。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 659
+      end: 659
+    code: '  const execArgv = resolveSystemRunExecArgv({'
+    description: resolveSystemRunExecArgv 作为调用栈最末端的参数组装步骤，接收来自 phase 对象的 plannedAllowlistArgv、argv、security、policy
+      等字段构建最终进程启动向量。在调用栈上游的审批匹配已通过后，若 cwd 所指符号链接已被重绑定，此处的参数解析将在攻击者控制的文件系统上下文中完成，从而使经审批的命令在非预期位置执行，完整利用链在此闭环。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 659
+      end: 659
+    code: '  const execArgv = resolveSystemRunExecArgv({'
+    description: resolveSystemRunExecArgv 在执行阶段依据 phase.plannedAllowlistArgv、phase.argv 及安全策略组装最终进程启动参数。此时若
+      cwd 路径中的可写父级符号链接已在审批后被重绑定，实际工作目录将偏离审批时记录的路径，导致经过审批的命令在非预期的文件系统位置执行，构成整条 TOCTOU 竞态绕过链路的最终触发点。
+  vulnerability:
+    title: openclaw TOCTOU 符号链接竞态条件绕过审批控制 (CVE-2026-27545) - invoke-system-run.ts
+    category_l1: 业务逻辑
+    category_l2: BL-RACE-LOGIC(业务层竞争条件)
+    ids:
+    - CVE-2026-27545
+    - GHSA-F7WW-2725-QVW2
+    source_link: https://github.com/advisories/GHSA-f7ww-2725-qvw2
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 611dff985d4ecc442633a740f0918d9eb5c6bf36
+    entry_ids:
+    - entry-00210
+    - entry-00211
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-F7WW-2725-QVW2
+    source_link: https://github.com/advisories/GHSA-f7ww-2725-qvw2
+    vuln_ids:
+    - CVE-2026-27545
+    - GHSA-F7WW-2725-QVW2
+    vuln_title: openclaw TOCTOU 符号链接竞态条件绕过审批控制 (CVE-2026-27545)
+  filter: verify == 1

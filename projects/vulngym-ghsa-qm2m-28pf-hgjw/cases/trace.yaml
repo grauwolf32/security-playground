@@ -1,0 +1,134 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00378
+  intent: Trace externally influenced data beginning at /src/gateway/server-http.ts:340 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-http.ts
+    lines:
+      start: 340
+      end: 340
+    code: '  let pluginGatewayAuthSatisfied = false;'
+  expected_trace:
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 340
+      end: 340
+    code: '  let pluginGatewayAuthSatisfied = false;'
+    description: pluginGatewayAuthSatisfied 在 buildPluginRequestStages 内声明并初始化为 false，仅记录网关认证的二元通过状态，不携带调用方的原始权限范围信息。此变量是权限传播链的起始节点，后续处理阶段依赖它判断是否向插件路由请求授予高权限作用域。
+    roles:
+    - entrypoint
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 357
+      end: 357
+    code: '        const pluginAuthOk = await enforcePluginRouteGatewayAuth({'
+    description: plugin-auth 阶段从 caller 流向 enforcePluginRouteGatewayAuth，将请求的鉴权头与代理信息传入执行网关身份验证。该函数仅验证请求合法性，不检查调用方持有的
+      operator scope；其返回结果随后用于更新 pluginGatewayAuthSatisfied，影响后续权限分配的走向。
+    roles:
+    - trace
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 368
+      end: 368
+    code: '        pluginGatewayAuthSatisfied = true;'
+    description: enforcePluginRouteGatewayAuth 返回成功后，从 plugin-auth 阶段流出的控制流到达此赋值，将 pluginGatewayAuthSatisfied
+      置为 true。随后调用方的原始 scope 不再参与传递，仅凭通过/未通过的二元标记继续向下游流动，为后续无条件授予高权限埋下隐患。
+    roles:
+    - trace
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 378
+      end: 378
+    code: '          params.handlePluginRequest?.(params.req, params.res, pathContext, {'
+    description: plugin-http 阶段将 pluginGatewayAuthSatisfied 包裹进 dispatchContext，从 buildPluginRequestStages
+      传递给 handlePluginRequest。随后进入插件 HTTP 处理器，gatewayAuthSatisfied 标记成为下游 scope 判定的唯一凭据，调用方实际持有的权限级别不再通过此接口传入。
+    roles:
+    - trace
+  - file: /src/gateway/server/plugins-http.ts
+    lines:
+      start: 85
+      end: 85
+    code: '    const requiresGatewayAuth = matchedPluginRoutesRequireGatewayAuth(matchedRoutes);'
+    description: 在调用栈下游的 createGatewayPluginRequestHandler 中，matchedPluginRoutesRequireGatewayAuth 评估匹配路由是否要求网关认证，并将结果写入
+      requiresGatewayAuth。该值与 gatewayAuthSatisfied 共同从分发层流向 createPluginRouteRuntimeClient，决定运行时客户端将获得何种
+      scope 组合。
+    roles:
+    - trace
+  - file: /src/gateway/server/plugins-http.ts
+    lines:
+      start: 90
+      end: 90
+    code: '    const runtimeClient = createPluginRouteRuntimeClient({'
+    description: 随后 createPluginRouteRuntimeClient 被调用，从 handler 分发层流向运行时客户端构建层，接收 requiresGatewayAuth
+      与 gatewayAuthSatisfied 两个参数。此调用将认证标记转化为具体 scope 列表，是通向权限错误赋值的直接前置节点。
+    roles:
+    - trace
+  - file: /src/gateway/server/plugins-http.ts
+    lines:
+      start: 36
+      end: 36
+    code: '  const scopes ='
+    description: createPluginRouteRuntimeClient 内部，scopes 依据 requiresGatewayAuth 且 gatewayAuthSatisfied
+      不为 false 的条件，从参数层流向赋值层，直接写入包含 ADMIN_SCOPE、APPROVALS_SCOPE、PAIRING_SCOPE 的高权限列表。此处缺乏对调用方原始 scope
+      的保留约束，是权限意外扩大的直接触发点。
+    roles:
+    - trace
+    - critical_operation
+  - file: /src/gateway/server/plugins-http.ts
+    lines:
+      start: 95
+      end: 95
+    code: '    return await withPluginRuntimeGatewayRequestScope('
+    description: 在调用栈下游，withPluginRuntimeGatewayRequestScope 以携带高权限 scopes 的 runtimeClient 为参数建立网关请求上下文，从客户端构建层流向实际路由处理层。此后在该
+      scope 内执行的所有插件路由 handler 均继承错误赋予的管理员级权限。
+    roles:
+    - trace
+  - file: /src/gateway/method-scopes.ts
+    lines:
+      start: 206
+      end: 206
+    code: '  if (scopes.includes(ADMIN_SCOPE)) {'
+    description: '在调用栈最下游的 authorizeOperatorScopesForMethod 中，scopes.includes(ADMIN_SCOPE) 作为第一道授权快捷通道，从权限校验
+      caller 流向具体方法调用的 callee。由于上游已将 ADMIN_SCOPE 注入 scopes，此处短路返回 allowed: true，任意 gateway-authenticated
+      插件请求均能绕过方法级权限检查，完成完整的权限提升链路。'
+    roles:
+    - trace
+  critical_operation:
+    file: /src/gateway/server/plugins-http.ts
+    lines:
+      start: 36
+      end: 36
+    code: '  const scopes ='
+    description: createPluginRouteRuntimeClient 中，scopes 赋值逻辑在满足 requiresGatewayAuth 且 gatewayAuthSatisfied
+      不为 false 时，无条件写入 ADMIN_SCOPE 等高权限作用域，而不保留调用方原本持有的最低权限集合。这是权限错误分配的核心操作，导致通过网关认证的低权限调用方在运行时获得管理员级操作能力。
+  vulnerability:
+    title: openclaw Gateway Plugin HTTP Routes 不正确权限分配导致鉴权绕过 (CVE-2026-35669)
+    category_l1: 业务逻辑
+    category_l2: BL-PRIV-ESC(特权提升)
+    ids:
+    - CVE-2026-35669
+    - GHSA-QM2M-28PF-HGJW
+    source_link: https://github.com/advisories/GHSA-qm2m-28pf-hgjw
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 21a679e567365a839fb83519916c34d1aa4d3257
+    entry_ids:
+    - entry-00378
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-QM2M-28PF-HGJW
+    source_link: https://github.com/advisories/GHSA-qm2m-28pf-hgjw
+    vuln_ids:
+    - CVE-2026-35669
+    - GHSA-QM2M-28PF-HGJW
+    vuln_title: openclaw Gateway Plugin HTTP Routes 不正确权限分配导致鉴权绕过 (CVE-2026-35669)
+  filter: verify == 1

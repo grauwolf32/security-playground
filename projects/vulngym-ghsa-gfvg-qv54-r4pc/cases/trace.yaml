@@ -1,0 +1,293 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00104
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/Files/ReadWriteFile/actions/read.operation.ts:84
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/Files/ReadWriteFile/actions/read.operation.ts
+    lines:
+      start: 84
+      end: 84
+    code: "\t\t\tfileSelector = String(this.getNodeParameter('fileSelector', itemIndex));"
+  expected_trace:
+  - file: /packages/nodes-base/nodes/Files/ReadWriteFile/actions/read.operation.ts
+    lines:
+      start: 84
+      end: 84
+    code: "\t\t\tfileSelector = String(this.getNodeParameter('fileSelector', itemIndex));"
+    description: 工作流参数 fileSelector 从节点入参读入并强制转换为字符串，是外部路径数据进入执行链的源头；攻击者通过控制该参数值，可将指向敏感文件的路径注入后续文件访问流程，为
+      TOCTOU 攻击提供初始输入。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/nodes-base/nodes/Files/ReadWriteFile/actions/read.operation.ts
+    lines:
+      start: 103
+      end: 107
+    code: "\t\t\tfor (const filePath of files) {\n\t\t\t\tconst stream = await this.helpers.createReadStream(\n\
+      \t\t\t\t\tawait this.helpers.resolvePath(filePath),\n\t\t\t\t);\n\t\t\t\tconst binaryData = await\
+      \ this.helpers.prepareBinaryData(stream, filePath);"
+    description: 从 caller（Read 节点主逻辑）流向 callee（文件系统 helper）的调度段：for 循环依次取 glob 展开后的每个 filePath，先经 resolvePath
+      规范化路径，再调用 this.helpers.createReadStream；此处是路径从用户输入演进为具体文件路径的中转点，也是触发后续 time-of-check / time-of-use
+      分裂的调用者。
+    roles:
+    - trace
+  - file: /packages/core/src/execution-engine/node-execution-context/utils/file-system-helper-functions.ts
+    lines:
+      start: 91
+      end: 98
+    code: "\tasync createReadStream(resolvedFilePath) {\n\t\tif (isFilePathBlocked(resolvedFilePath))\
+      \ {\n\t\t\tconst allowedPaths = getAllowedPaths();\n\t\t\tconst message = allowedPaths.length ?\
+      \ ` Allowed paths: ${allowedPaths.join(', ')}` : '';\n\t\t\tthrow new NodeOperationError(node, `Access\
+      \ to the file is not allowed.${message}`, {\n\t\t\t\tlevel: 'warning',\n\t\t\t});\n\t\t}"
+    description: helper 的 createReadStream 方法入口，也是 time-of-check 段的第一步：对 resolvedFilePath 调用 isFilePathBlocked，依据配置的禁用路径列表判断是否拦截；检查通过后未记录文件的
+      dev/ino 标识，随即进入后续存在性探测，留下 TOCTOU 窗口的前半段。
+    roles:
+    - trace
+  - file: /packages/core/src/execution-engine/node-execution-context/utils/file-system-helper-functions.ts
+    lines:
+      start: 100
+      end: 109
+    code: "\t\ttry {\n\t\t\tawait fsAccess(resolvedFilePath);\n\t\t} catch (error) {\n\t\t\t// eslint-disable-next-line\
+      \ @typescript-eslint/no-unsafe-member-access\n\t\t\tthrow error.code === 'ENOENT'\n\t\t\t\t? //\
+      \ eslint-disable-next-line @typescript-eslint/no-unsafe-argument\n\t\t\t\t\tnew NodeOperationError(node,\
+      \ error, {\n\t\t\t\t\t\tmessage: `The file \"${String(resolvedFilePath)}\" could not be accessed.`,\n\
+      \t\t\t\t\t\tlevel: 'warning',\n\t\t\t\t\t})"
+    description: 仍处于 time-of-check 阶段的第二步：fsAccess 对 resolvedFilePath 发起存在性与可读权限探测；此调用仅返回路径是否可访问，既未获取
+      inode/dev 信息，也未锁定文件身份，TOCTOU 窗口持续开放，攻击者可在本步结束后、time-of-use 到来前完成符号链接替换。
+    roles:
+    - trace
+  - file: /packages/core/src/execution-engine/node-execution-context/utils/file-system-helper-functions.ts
+    lines:
+      start: 113
+      end: 117
+    code: "\t\t// Use O_NOFOLLOW to prevent createReadStream from following symlinks. We require that\
+      \ the path\n\t\t// already be resolved beforehand.\n\t\tconst stream = createReadStream(resolvedFilePath,\
+      \ {\n\t\t\tflags: (constants.O_RDONLY | constants.O_NOFOLLOW) as unknown as string,\n\t\t});"
+    description: time-of-use 段终点，与 critical_operation 重合：以 O_RDONLY|O_NOFOLLOW 组合标志调用底层 createReadStream
+      实际打开文件；O_NOFOLLOW 仅阻止最后一个路径分量为符号链接，若攻击者已在前两步（isFilePathBlocked + fsAccess）之后完成链接替换，则绕过该限制，完成任意文件读取。
+    roles:
+    - trace
+  - file: /packages/core/src/execution-engine/node-execution-context/utils/file-system-helper-functions.ts
+    lines:
+      start: 115
+      end: 115
+    code: "\t\tconst stream = createReadStream(resolvedFilePath, {"
+    description: 以 O_RDONLY|O_NOFOLLOW 标志打开 resolvedFilePath 对应的文件流，是 time-of-use 操作；由于此前的 isFilePathBlocked
+      检查与本次打开之间缺乏 dev/ino 身份锁定，攻击者在该窗口内完成符号链接替换后，此处将读取到被替换的敏感文件，构成 TOCTOU 漏洞的最终触发点。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /packages/core/src/execution-engine/node-execution-context/utils/file-system-helper-functions.ts
+    lines:
+      start: 115
+      end: 115
+    code: "\t\tconst stream = createReadStream(resolvedFilePath, {"
+    description: 以 O_RDONLY|O_NOFOLLOW 标志打开 resolvedFilePath 对应的文件流，是 time-of-use 操作；由于此前的 isFilePathBlocked
+      检查与本次打开之间缺乏 dev/ino 身份锁定，攻击者在该窗口内完成符号链接替换后，此处将读取到被替换的敏感文件，构成 TOCTOU 漏洞的最终触发点。
+  vulnerability:
+    title: n8n 文件系统节点 TOCTOU 导致任意文件读写 (CVE-2026-25052) - file-system-helper-functions.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-25052
+    - GHSA-GFVG-QV54-R4PC
+    source_link: https://github.com/advisories/GHSA-gfvg-qv54-r4pc
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00105
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/Files/ReadWriteFile/actions/write.operation.ts:70
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/Files/ReadWriteFile/actions/write.operation.ts
+    lines:
+      start: 70
+      end: 70
+    code: "\t\t\tfileName = this.getNodeParameter('fileName', itemIndex) as string;"
+  expected_trace:
+  - file: /packages/nodes-base/nodes/Files/ReadWriteFile/actions/write.operation.ts
+    lines:
+      start: 70
+      end: 70
+    code: "\t\t\tfileName = this.getNodeParameter('fileName', itemIndex) as string;"
+    description: execute() 通过 getNodeParameter('fileName', itemIndex) 从工作流参数中读取用户可控的文件路径，作为整个写入流程的污点起点。此处未对路径进行任何规范化或校验，攻击者提供的任意字符串直接流入后续处理链。
+    roles:
+    - entrypoint
+  - file: /packages/nodes-base/nodes/Files/ReadWriteFile/actions/write.operation.ts
+    lines:
+      start: 69
+      end: 75
+    code: "\t\t\tconst dataPropertyName = this.getNodeParameter('dataPropertyName', itemIndex);\n\t\t\t\
+      fileName = this.getNodeParameter('fileName', itemIndex) as string;\n\t\t\tconst options = this.getNodeParameter('options',\
+      \ itemIndex, {});\n\t\t\tconst flag: number = options.append\n\t\t\t\t? constants.O_APPEND\n\t\t\
+      \t\t: constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC;"
+    description: execute() 的参数收集阶段：同时读取 dataPropertyName、fileName 和 options，并依据 options.append 计算文件打开模式
+      flag。其中 getNodeParameter('fileName', itemIndex) 即为污点入口，未经校验的路径字符串随后流向 resolvePath 与 writeContentToFile
+      调用链。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Files/ReadWriteFile/actions/write.operation.ts
+    lines:
+      start: 96
+      end: 100
+    code: "\t\t\tawait this.helpers.writeContentToFile(\n\t\t\t\tawait this.helpers.resolvePath(fileName),\n\
+      \t\t\t\tfileContent,\n\t\t\t\tflag,\n\t\t\t);"
+    description: 在调用栈下游，execute() 将 fileName 传入 resolvePath 进行路径规范化，随后以解析结果 resolvedFilePath、文件内容 fileContent
+      及 flag 调用核心层方法 writeContentToFile，完成从节点层向辅助层的污点传递，并为后续 time-of-check/time-of-use 序列提供输入。
+    roles:
+    - trace
+  - file: /packages/core/src/execution-engine/node-execution-context/utils/file-system-helper-functions.ts
+    lines:
+      start: 140
+      end: 149
+    code: "\tasync writeContentToFile(resolvedFilePath, content, flag) {\n\t\tif (isFilePathBlocked(resolvedFilePath))\
+      \ {\n\t\t\tthrow new NodeOperationError(\n\t\t\t\tnode,\n\t\t\t\t`The file \"${String(resolvedFilePath)}\"\
+      \ is not writable.`,\n\t\t\t\t{\n\t\t\t\t\tlevel: 'warning',\n\t\t\t\t},\n\t\t\t);\n\t\t}"
+    description: writeContentToFile 函数入口处调用 isFilePathBlocked(resolvedFilePath) 对路径字符串执行访问控制检查（time-of-check），若路径命中禁用列表则抛出警告异常。此处仅做字符串比对，未获取文件描述符，也未记录目标
+      inode，检查结果与后续写入之间存在可被符号链接攻击利用的竞争窗口。
+    roles:
+    - trace
+  - file: /packages/core/src/execution-engine/node-execution-context/utils/file-system-helper-functions.ts
+    lines:
+      start: 150
+      end: 153
+    code: "\t\treturn await fsWriteFile(resolvedFilePath, content, {\n\t\t\tencoding: 'binary',\n\t\t\t\
+      flag: (flag ?? 0) | constants.O_NOFOLLOW,\n\t\t});"
+    description: 在调用栈最终层，fsWriteFile 以 binary 编码、附加 O_NOFOLLOW 标志执行实际写入（time-of-use）。由于写入前未校验 resolvedFilePath
+      所指文件与 time-of-check 阶段所验证对象具有相同 dev/ino，攻击者在时间窗口内用符号链接替换目标路径，即可绕过 isFilePathBlocked 防护，完成越权写入。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/core/src/execution-engine/node-execution-context/utils/file-system-helper-functions.ts
+    lines:
+      start: 150
+      end: 153
+    code: "\t\treturn await fsWriteFile(resolvedFilePath, content, {\n\t\t\tencoding: 'binary',\n\t\t\t\
+      flag: (flag ?? 0) | constants.O_NOFOLLOW,\n\t\t});"
+    description: fsWriteFile 以 binary 编码并附加 O_NOFOLLOW 标志对 resolvedFilePath 执行最终写入，是 TOCTOU 链路中 time-of-use
+      的触发点。O_NOFOLLOW 仅阻止最终路径分量为符号链接，但在 isFilePathBlocked 完成检查后、本次写入前，攻击者已可完成路径替换，绕过访问控制向任意文件写入内容。
+  vulnerability:
+    title: n8n 文件系统节点 TOCTOU 导致任意文件读写 (CVE-2026-25052) - file-system-helper-functions.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-25052
+    - GHSA-GFVG-QV54-R4PC
+    source_link: https://github.com/advisories/GHSA-gfvg-qv54-r4pc
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00106
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/Git/Git.node.ts:291
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/Git/Git.node.ts
+    lines:
+      start: 291
+      end: 291
+    code: "\t\t\t\tconst repositoryPath = this.getNodeParameter('repositoryPath', itemIndex, '') as string;"
+  expected_trace:
+  - file: /packages/nodes-base/nodes/Git/Git.node.ts
+    lines:
+      start: 291
+      end: 291
+    code: "\t\t\t\tconst repositoryPath = this.getNodeParameter('repositoryPath', itemIndex, '') as string;"
+    description: getNodeParameter 以 'repositoryPath' 为键从节点配置中读取工作流使用者提交的仓库路径字符串，将原始值赋给 repositoryPath。此处是外部可控数据进入漏洞链路的源头：路径在此时既未规范化也未经访问控制校验，以污点形式向下游流动，是后续
+      TOCTOU 检查-使用序列的数据入口。
+    roles:
+    - entrypoint
+  - file: /packages/nodes-base/nodes/Git/Git.node.ts
+    lines:
+      start: 291
+      end: 299
+    code: "\t\t\t\tconst repositoryPath = this.getNodeParameter('repositoryPath', itemIndex, '') as string;\n\
+      \t\t\t\tconst resolvedRepositoryPath = await this.helpers.resolvePath(repositoryPath);\n\t\t\t\t\
+      const isFilePathBlocked = this.helpers.isFilePathBlocked(resolvedRepositoryPath);\n\t\t\t\tif (isFilePathBlocked)\
+      \ {\n\t\t\t\t\tthrow new NodeOperationError(\n\t\t\t\t\t\tthis.getNode(),\n\t\t\t\t\t\t'Access to\
+      \ the repository path is not allowed',\n\t\t\t\t\t);\n\t\t\t\t}"
+    description: repositoryPath 经 resolvePath 解析为 resolvedRepositoryPath，随后 isFilePathBlocked 执行全链路唯一一次阻断列表校验，命中则抛出
+      NodeOperationError 终止流程。此段是从 entry_point 流向路径校验点的调用栈第一跳，充当 TOCTOU 的检查时刻；校验通过后代码对该路径建立单次信任假设而不再重验，为攻击者在时间窗内偷换路径提供了结构性前提。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Git/Git.node.ts
+    lines:
+      start: 303
+      end: 310
+    code: "\t\t\t\tif (operation === 'clone') {\n\t\t\t\t\t// Create repository folder if it does not\
+      \ exist\n\t\t\t\t\ttry {\n\t\t\t\t\t\tawait access(resolvedRepositoryPath);\n\t\t\t\t\t} catch (error)\
+      \ {\n\t\t\t\t\t\tawait mkdir(resolvedRepositoryPath);\n\t\t\t\t\t}\n\t\t\t\t}"
+    description: operation 判断为 clone 后，执行流从路径校验段进入目录预备段：access(resolvedRepositoryPath) 探测路径可访问性，若不存在则
+      mkdir 创建该目录。随后这段异步 I/O 在 trace[0] 校验之后、critical_operation 消费路径之前插入了额外的系统调用轮次，拓宽了符号链接或挂载点替换可利用的竞争时间窗，进一步扩大了
+      TOCTOU 漏洞链路的攻击面。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Git/Git.node.ts
+    lines:
+      start: 326
+      end: 335
+    code: "\t\t\t\tconst gitOptions: Partial<SimpleGitOptions> = {\n\t\t\t\t\tbaseDir: resolvedRepositoryPath,\n\
+      \t\t\t\t\tconfig: gitConfig,\n\t\t\t\t};\n\n\t\t\t\tconst git: SimpleGit = simpleGit(gitOptions)\n\
+      \t\t\t\t\t// Tell git not to ask for any information via the terminal like for\n\t\t\t\t\t// example\
+      \ the username. As nobody will be able to answer it would\n\t\t\t\t\t// n8n keep on waiting forever.\n\
+      \t\t\t\t\t.env('GIT_TERMINAL_PROMPT', '0');"
+    description: resolvedRepositoryPath 在调用栈下游被写入 gitOptions.baseDir，随后 simpleGit(gitOptions) 完成 SimpleGit
+      实例化并追加环境变量以禁止终端交互提示。这是与 critical_operation 直接衔接的最终执行段：自 trace[0] 的校验时刻起路径从未被重新核验身份，此刻被 simple-git
+      无条件消费为工作目录，完成整条 TOCTOU 漏洞链路的利用闭环。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Git/Git.node.ts
+    lines:
+      start: 326
+      end: 331
+    code: "\t\t\t\tconst gitOptions: Partial<SimpleGitOptions> = {\n\t\t\t\t\tbaseDir: resolvedRepositoryPath,\n\
+      \t\t\t\t\tconfig: gitConfig,\n\t\t\t\t};\n\n\t\t\t\tconst git: SimpleGit = simpleGit(gitOptions)"
+    description: gitOptions 以 resolvedRepositoryPath 为 baseDir 组装配置结构体，随即传入 simpleGit 完成 SimpleGit 实例化。这是漏洞链路的使用时刻：经
+      trace[0] 单次校验后一路传递至此的 resolvedRepositoryPath，在此被无条件消费为工作目录，代码从未对文件系统对象的 dev/ino 身份作二次核验；若攻击者已在校验与此刻之间偷换路径目标，危害即在此处落地。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /packages/nodes-base/nodes/Git/Git.node.ts
+    lines:
+      start: 326
+      end: 331
+    code: "\t\t\t\tconst gitOptions: Partial<SimpleGitOptions> = {\n\t\t\t\t\tbaseDir: resolvedRepositoryPath,\n\
+      \t\t\t\t\tconfig: gitConfig,\n\t\t\t\t};\n\n\t\t\t\tconst git: SimpleGit = simpleGit(gitOptions)"
+    description: gitOptions 以 resolvedRepositoryPath 为 baseDir 组装配置结构体，随即传入 simpleGit 完成 SimpleGit 实例化。这是漏洞链路的使用时刻：经
+      trace[0] 单次校验后一路传递至此的 resolvedRepositoryPath，在此被无条件消费为工作目录，代码从未对文件系统对象的 dev/ino 身份作二次核验；若攻击者已在校验与此刻之间偷换路径目标，危害即在此处落地。
+  vulnerability:
+    title: n8n 文件系统节点 TOCTOU 导致任意文件读写 (CVE-2026-25052) - Git.node.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-25052
+    - GHSA-GFVG-QV54-R4PC
+    source_link: https://github.com/advisories/GHSA-gfvg-qv54-r4pc
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 911d3771ce23dda2eb00a9d2c446e37f8223a9e9
+    entry_ids:
+    - entry-00104
+    - entry-00105
+    - entry-00106
+    num_entries: 3
+    origin: GitHub Advisory Database (reviewed)
+    project: n8n
+    repo_url: https://github.com/n8n-io/n8n
+    report_id: GHSA-GFVG-QV54-R4PC
+    source_link: https://github.com/advisories/GHSA-gfvg-qv54-r4pc
+    vuln_ids:
+    - CVE-2026-25052
+    - GHSA-GFVG-QV54-R4PC
+    vuln_title: n8n 文件系统节点 TOCTOU 导致任意文件读写 (CVE-2026-25052)
+  filter: verify == 1

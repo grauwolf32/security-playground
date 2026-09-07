@@ -1,0 +1,311 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00216
+  intent: Trace externally influenced data beginning at /src/pairing/pairing-store.ts:386 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/pairing/pairing-store.ts
+    lines:
+      start: 386
+      end: 386
+    code: export async function readChannelAllowFromStore(
+  expected_trace:
+  - file: /src/pairing/pairing-store.ts
+    lines:
+      start: 386
+      end: 386
+    code: export async function readChannelAllowFromStore(
+    description: readChannelAllowFromStore 从持久化 pairing-store 中读取已通过 DM 渠道完成配对的发送者 ID 列表，以字符串数组形式返回给调用方。该函数的设计意图是仅供
+      DM 授权上下文使用，但在漏洞链路中它充当跨上下文身份泄漏的源头：其返回值 storeAllowFrom 随后被错误地引入群组授权构建流程，是 DM 配对身份突破群组边界的起始环节。
+    roles:
+    - entrypoint
+  - file: /src/line/bot-handlers.ts
+    lines:
+      start: 110
+      end: 110
+    code: async function shouldProcessLineEvent(
+    description: shouldProcessLineEvent 是 LINE webhook 消息事件进入授权判断逻辑的入口函数，接收 MessageEvent 或 PostbackEvent，返回是否继续处理的布尔值。在漏洞链路中，整条从
+      DM 身份读取到群组白名单误判的错误授权流程在此函数内部发起，后续各步骤均在其调用栈中依次展开，这一步是整条链路的起点。
+    roles:
+    - trace
+  - file: /src/line/bot-handlers.ts
+    lines:
+      start: 119
+      end: 119
+    code: '  const storeAllowFrom = await readChannelAllowFromStore("line").catch(() => []);'
+    description: 随后，shouldProcessLineEvent 从 caller 向 readChannelAllowFromStore 发起调用，读取 LINE 渠道的 DM pairing-store，将已配对发送者
+      ID 赋值给 storeAllowFrom。该变量作为 DM 身份凭据的载体，在调用栈下游被同时传入 DM 和群组两条授权构建路径，是身份数据跨越上下文边界的关键传递节点。
+    roles:
+    - trace
+  - file: /src/line/bot-handlers.ts
+    lines:
+      start: 120
+      end: 120
+    code: '  const effectiveDmAllow = normalizeAllowFromWithStore({'
+    description: 随后，storeAllowFrom 被传入 DM 上下文的白名单构建，生成 effectiveDmAllow，此为预期的正常行为。在漏洞链路中该步骤本身无误，但它与群组授权构建共用同一
+      storeAllowFrom 变量，结构上暴露了 DM 身份数据被复用至其他上下文的潜在风险，为后续群组白名单被污染埋下了条件。
+    roles:
+    - trace
+  - file: /src/line/bot-handlers.ts
+    lines:
+      start: 130
+      end: 130
+    code: '  const groupAllowFrom = firstDefined('
+    description: 在调用栈下游，groupAllowFrom 经 firstDefined 从覆盖值、账号配置或回退值中依优先级取得群组白名单来源，仅包含显式配置的静态发送者 ID。在漏洞链路中此步骤本身正确隔离了静态配置，但随后构建
+      effectiveGroupAllow 时 storeAllowFrom 被追加传入，使该步骤的边界隔离意图在下一环节被打破。
+    roles:
+    - trace
+  - file: /src/line/bot-handlers.ts
+    lines:
+      start: 135
+      end: 135
+    code: '  const effectiveGroupAllow = normalizeAllowFromWithStore({'
+    description: 随后，normalizeAllowFromWithStore 以 groupAllowFrom 和 storeAllowFrom 为参数构建群组有效白名单 effectiveGroupAllow，将
+      DM pairing-store 中的发送者 ID 错误地合并进群组授权集合。这一调用是漏洞在整条调用链中的直接触发位置，与 entry_point 所提供的 DM 身份数据在此完成上下文边界的实质性突破。
+    roles:
+    - trace
+    - critical_operation
+  - file: /src/line/bot-access.ts
+    lines:
+      start: 30
+      end: 30
+    code: 'export const normalizeAllowFromWithStore = (params: {'
+    description: 在调用栈下游，normalizeAllowFromWithStore 接收 allowFrom、storeAllowFrom 和 dmPolicy 参数，将其转发给 mergeAllowFromSources
+      完成合并，再经 normalizeAllowFrom 标准化后返回 NormalizedAllowFrom 对象。该函数本身不感知调用来源是 DM 还是群组上下文，在漏洞链路中充当将两类身份数据无差别融合的中间传递层。
+    roles:
+    - trace
+  - file: /src/channels/allow-from.ts
+    lines:
+      start: 1
+      end: 1
+    code: 'export function mergeAllowFromSources(params: {'
+    description: 在调用栈最底层，mergeAllowFromSources 将 allowFrom 与 storeAllowFrom 拼接为统一字符串数组返回；仅当 dmPolicy 为
+      allowlist 时才跳过 storeAllowFrom，其余情况无条件合并。该函数不区分调用上下文是 DM 还是群组，在漏洞链路中是使 DM pairing-store 身份凭据扩散至群组授权集合的根本所在。
+    roles:
+    - trace
+  - file: /src/line/bot-handlers.ts
+    lines:
+      start: 182
+      end: 182
+    code: '      if (!isSenderAllowed({ allow: effectiveGroupAllow, senderId })) {'
+    description: 最终，isSenderAllowed 以 effectiveGroupAllow 和 senderId 为参数执行群组发送者检查：由于 effectiveGroupAllow
+      已被注入 DM pairing-store 中的发送者 ID，对完成过 DM 配对的用户该检查返回 true，跳过拦截分支。这是漏洞链路的终点，群组白名单限制在此被实际绕过，越权访问的后果在此得以实现。
+    roles:
+    - trace
+  critical_operation:
+    file: /src/line/bot-handlers.ts
+    lines:
+      start: 135
+      end: 135
+    code: '  const effectiveGroupAllow = normalizeAllowFromWithStore({'
+    description: effectiveGroupAllow 的构建调用 normalizeAllowFromWithStore，将 storeAllowFrom（DM pairing-store
+      返回的已配对发送者列表）与 groupAllowFrom 同时传入，导致两个本应隔离的授权上下文在此合并。这是漏洞链路的核心触发点：群组有效白名单被注入了来自 DM 配对记录的身份，使后续 isSenderAllowed
+      对 DM 配对用户在群组场景下也会放行。
+  vulnerability:
+    title: openclaw DM pairing-store identity bypass group allowlist authorization - bot-handlers.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-32027
+    - GHSA-JV6R-27WW-4GW4
+    source_link: https://github.com/advisories/GHSA-jv6r-27ww-4gw4
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00217
+  intent: Trace externally influenced data beginning at /src/pairing/pairing-store.ts:386 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/pairing/pairing-store.ts
+    lines:
+      start: 386
+      end: 386
+    code: export async function readChannelAllowFromStore(
+  expected_trace:
+  - file: /src/pairing/pairing-store.ts
+    lines:
+      start: 386
+      end: 386
+    code: export async function readChannelAllowFromStore(
+    description: readChannelAllowFromStore 异步读取指定渠道的 pairing-store，返回通过 DM 配对流程录入的发送者 ID 列表。在漏洞链路中，它是
+      DM 授权身份的数据源节点，其返回值经 normalizeAllowList 规范化为 storeAllowFrom；由于调用方在构建群组白名单时未对 DM 来源身份做隔离，该函数的输出最终被错误地注入群组授权检查集合，是跨上下文混用的起点。
+    roles:
+    - entrypoint
+  - file: /extensions/mattermost/src/mattermost/monitor.ts
+    lines:
+      start: 360
+      end: 360
+    code: '  const handlePost = async ('
+    description: handlePost 是 Mattermost WebSocket 消息推送的异步处理入口，接收 post 对象与事件载荷。作为调用栈的顶层 caller，它依次向下游触发
+      dmPolicy 读取、pairing-store 查询及 effectiveGroupAllowFrom 构建等逻辑，是整条漏洞链路从外部消息到授权检查的起始帧。
+    roles:
+    - trace
+  - file: /extensions/mattermost/src/mattermost/monitor.ts
+    lines:
+      start: 402
+      end: 402
+    code: '    const dmPolicy = account.config.dmPolicy ?? "pairing";'
+    description: handlePost 内读取 account.config.dmPolicy（默认值 "pairing"）及静态配置的 configAllowFrom 与 configGroupAllowFrom，为后续
+      allowlist 合并提供配置基础。dmPolicy 的值决定随后是否从 pairing-store 取得动态条目：策略非 "allowlist" 时触发 store 查询，其结果将同时流入
+      DM 和群组两条授权路径，为跨上下文混用埋下隐患。
+    roles:
+    - trace
+  - file: /extensions/mattermost/src/mattermost/monitor.ts
+    lines:
+      start: 405
+      end: 405
+    code: '    const storeAllowFrom = normalizeAllowList('
+    description: normalizeAllowList 在 dmPolicy 非 "allowlist" 时异步调用 readAllowFromStore("mattermost")，将
+      DM pairing-store 中的配对发送者 ID 规范化为 storeAllowFrom。在调用栈下游，这组本属于 DM 上下文的身份集合将被不加区分地传入群组白名单合并逻辑，构成跨上下文授权边界混用的直接前提条件。
+    roles:
+    - trace
+  - file: /extensions/mattermost/src/mattermost/monitor.ts
+    lines:
+      start: 410
+      end: 410
+    code: '    const effectiveAllowFrom = Array.from(new Set([...configAllowFrom, ...storeAllowFrom]));'
+    description: effectiveAllowFrom 将 configAllowFrom 与 storeAllowFrom 合并，构成 DM 渠道消息鉴权的有效发送者集合；此处 pairing-store
+      条目的引入符合 DM 上下文的设计预期。随后紧接着的 effectiveGroupAllowFrom 构建再次 spread 同一份 storeAllowFrom，DM 身份由此泄漏进群组授权路径，两处合并共享数据源却未作上下文区分是漏洞的直接成因。
+    roles:
+    - trace
+  - file: /extensions/mattermost/src/mattermost/monitor.ts
+    lines:
+      start: 411
+      end: 411
+    code: '    const effectiveGroupAllowFrom = Array.from('
+    description: effectiveGroupAllowFrom 在 effectiveAllowFrom 构建完成后立即被组装，通过 Array.from(new Set([...]))
+      将群组配置白名单与同一份 storeAllowFrom 再次合并；此步骤是 DM 与群组授权路径的分叉点，也是核心漏洞所在，随后下游的群组策略检查将直接消费这一被 DM 身份污染的集合。
+    roles:
+    - trace
+    - critical_operation
+  - file: /extensions/mattermost/src/mattermost/monitor.ts
+    lines:
+      start: 492
+      end: 492
+    code: '      if (groupPolicy === "allowlist") {'
+    description: if (groupPolicy === "allowlist") 分支对 effectiveGroupAllowFrom 进行非空校验，并通过 groupAllowedForCommands
+      判断发送者是否在群组白名单中。由于上游 effectiveGroupAllowFrom 已混入 DM pairing-store 条目，经 DM 配对的发送者在此处将得到错误的授权通过，漏洞链路在此步骤完成最终的群组白名单绕过。
+    roles:
+    - trace
+  critical_operation:
+    file: /extensions/mattermost/src/mattermost/monitor.ts
+    lines:
+      start: 411
+      end: 411
+    code: '    const effectiveGroupAllowFrom = Array.from('
+    description: effectiveGroupAllowFrom 通过 Array.from(new Set([...])) 将群组显式配置白名单与 storeAllowFrom 合并为群组消息的最终授权集合。此合并操作将
+      DM pairing-store 的动态条目直接 spread 进群组白名单，造成 DM 授权身份跨越上下文边界污染群组鉴权路径，是漏洞链路的核心错误节点，直接致使后续 groupAllowedForCommands
+      检查对已 DM 配对用户失效。
+  vulnerability:
+    title: openclaw DM pairing-store identity bypass group allowlist authorization - monitor.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-32027
+    - GHSA-JV6R-27WW-4GW4
+    source_link: https://github.com/advisories/GHSA-jv6r-27ww-4gw4
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00218
+  intent: Trace externally influenced data beginning at /src/pairing/pairing-store.ts:386 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/pairing/pairing-store.ts
+    lines:
+      start: 386
+      end: 386
+    code: export async function readChannelAllowFromStore(
+  expected_trace:
+  - file: /src/pairing/pairing-store.ts
+    lines:
+      start: 386
+      end: 386
+    code: export async function readChannelAllowFromStore(
+    description: readChannelAllowFromStore 从持久化存储中读取指定 pairing channel 的 allow-from 条目列表，依据 accountId
+      是否为空分别走默认路径或非默认账户路径，并由 shouldIncludeLegacyAllowFromEntries 控制历史条目过滤；其返回值将作为 storeAllowFrom 参数被传入上层合并逻辑，是
+      DM 侧动态白名单条目的数据起点。
+    roles:
+    - entrypoint
+  - file: /src/telegram/bot-access.ts
+    lines:
+      start: 56
+      end: 56
+    code: 'export const normalizeAllowFromWithStore = (params: {'
+    description: normalizeAllowFromWithStore 处于调用栈中间层，从 bot-message-context 的调用点接收 allowFrom、storeAllowFrom、dmPolicy
+      三个参数，随后将其整体转发给 mergeAllowFromSources 执行来源合并，再对结果调用 normalizeAllowFrom 完成规范化；该函数将两阶段操作封装为单步出口，是 readChannelAllowFromStore
+      数据向 effectiveDmAllow 流动的关键中转节点。
+    roles:
+    - trace
+  - file: /src/telegram/bot-access.ts
+    lines:
+      start: 1
+      end: 1
+    code: import { firstDefined, isSenderIdAllowed, mergeAllowFromSources } from "../channels/allow-from.js";
+    description: bot-access.ts 模块头部从 ../channels/allow-from.js 导入 mergeAllowFromSources，在调用栈下游确立了 bot-access
+      对 allow-from 模块的静态依赖；该 import 声明表明 normalizeAllowFromWithStore 所依赖的来源合并能力由跨模块函数提供，是两个模块之间数据流路径的编译期绑定点。
+    roles:
+    - trace
+  - file: /src/channels/allow-from.ts
+    lines:
+      start: 1
+      end: 1
+    code: 'export function mergeAllowFromSources(params: {'
+    description: mergeAllowFromSources 位于调用链末端，接收 normalizeAllowFromWithStore 转发来的三个参数后，当 dmPolicy 不等于
+      allowlist 时将 storeAllowFrom 条目直接拼入 allowFrom 数组，最终返回字符串化的合并列表；该函数不区分调用方所处的消息上下文，使 DM 侧 pairing-store
+      动态条目得以进入统一返回值，构成授权判断差异的根源。
+    roles:
+    - trace
+  - file: /src/telegram/bot-message-context.ts
+    lines:
+      start: 198
+      end: 198
+    code: '  const effectiveDmAllow = normalizeAllowFromWithStore({ allowFrom, storeAllowFrom, dmPolicy
+      });'
+    description: effectiveDmAllow 由 normalizeAllowFromWithStore 一次性计算得出，该调用将 allowFrom、storeAllowFrom
+      与 dmPolicy 同时传入，使 DM pairing-store 条目与静态配置在同一规范化步骤内合并；此处作为群组消息上下文中 DM 侧允许列表的最终赋值点，合并结果随后流入 evaluateTelegramGroupBaseAccess
+      的访问判断。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/telegram/bot-message-context.ts
+    lines:
+      start: 198
+      end: 198
+    code: '  const effectiveDmAllow = normalizeAllowFromWithStore({ allowFrom, storeAllowFrom, dmPolicy
+      });'
+    description: effectiveDmAllow 由 normalizeAllowFromWithStore 一次性计算得出，该调用将 allowFrom、storeAllowFrom
+      与 dmPolicy 同时传入，使 DM pairing-store 条目与静态配置在同一规范化步骤内合并；此处作为群组消息上下文中 DM 侧允许列表的最终赋值点，合并结果随后流入 evaluateTelegramGroupBaseAccess
+      的访问判断。
+  vulnerability:
+    title: openclaw DM pairing-store identity bypass group allowlist authorization - bot-message-context.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-32027
+    - GHSA-JV6R-27WW-4GW4
+    source_link: https://github.com/advisories/GHSA-jv6r-27ww-4gw4
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: d08dafb08fee1e36ef929d6ccfdc322fdf52cee6
+    entry_ids:
+    - entry-00216
+    - entry-00217
+    - entry-00218
+    num_entries: 3
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-JV6R-27WW-4GW4
+    source_link: https://github.com/advisories/GHSA-jv6r-27ww-4gw4
+    vuln_ids:
+    - CVE-2026-32027
+    - GHSA-JV6R-27WW-4GW4
+    vuln_title: openclaw DM pairing-store identity bypass group allowlist authorization
+  filter: verify == 1

@@ -1,0 +1,198 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00465
+  intent: Trace externally influenced data beginning at /packages/server/src/enterprise/controllers/account.controller.ts:10
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/server/src/enterprise/controllers/account.controller.ts
+    lines:
+      start: 10
+      end: 10
+    code: '            const data = await accountService.register(req.body)'
+  expected_trace:
+  - file: /packages/server/src/enterprise/controllers/account.controller.ts
+    lines:
+      start: 10
+      end: 10
+    code: '            const data = await accountService.register(req.body)'
+    description: AccountController 的 register 方法将 HTTP 请求体 req.body 未经字段白名单校验直接传入 accountService.register()，外部传入的任意
+      JSON 属性在此处完整流入服务层，是整条批量赋值漏洞链路的污点注入起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/server/src/routes/index.ts
+    lines:
+      start: 136
+      end: 136
+    code: router.use('/account', accountRouter)
+    description: 主路由模块将 /account 路由组挂载到全局路由器，该挂载点未配置任何认证中间件，外部 HTTP 请求可以不经身份验证直接到达后续路由处理器。这一步确立了注册端点对外的可达路径，是漏洞链路的外部访问入口。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/routes/account.route.ts
+    lines:
+      start: 9
+      end: 9
+    code: router.post('/register', accountController.register)
+    description: 账号路由模块将 POST /register 路径绑定至 accountController.register 处理函数，路由声明中未插入任何权限校验或字段过滤中间件。随后外部请求将携带完整请求体流向控制器层，这是调用链从路由层进入控制器层的衔接节点。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/services/account.service.ts
+    lines:
+      start: 280
+      end: 280
+    code: '    public async register(data: AccountDTO) {'
+    description: AccountService.register 以 AccountDTO 类型接收来自控制器的请求数据，但运行时不对多余属性执行剥离，客户端注入的字段随参数 data 原样进入服务层。随后该方法将调用内部注册流程继续处理，是污点数据从控制器层流入核心业务服务层的函数入口节点。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/services/account.service.ts
+    lines:
+      start: 250
+      end: 250
+    code: '            data = await this.createRegisterAccount(data, queryRunner)'
+    description: 在调用栈下游，saveRegisterAccount 流程调用 createRegisterAccount 并将 data 对象连同数据库事务运行器一起传入，此时 data
+      仍携带来自客户端的服务端托管字段。createRegisterAccount 在内部进行部分字段赋值但不会覆写全部可注入属性，污点随 data 继续向更深层的用户创建逻辑传递。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/services/account.service.ts
+    lines:
+      start: 130
+      end: 130
+    code: '                data.user = await this.userService.createNewUser(data.user, queryRunner)'
+    description: createRegisterAccount 从 data.user 中取出用户子对象，将其作为 Partial<User> 传入 userService.createNewUser()，再将返回值赋回
+      data.user。这是调用链从账号服务层跨越到用户服务层的关键节点，data.user 中可能包含的 createdBy、id 等外部注入属性随此调用流入用户持久化逻辑，距落库终点仅剩一步。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/services/user.service.ts
+    lines:
+      start: 82
+      end: 82
+    code: '    public async createNewUser(data: Partial<User>, queryRunner: QueryRunner) {'
+    description: UserService.createNewUser 以宽松的 Partial<User> 类型接收来自上游 accountService 的用户数据对象，该参数类型不排除任何
+      User 实体属性，包括服务端应自主管理的托管字段。在调用栈下游，该方法将对 data 进行 ORM 实体映射，是污点数据进入用户持久化服务的最后一段传递入口。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/services/user.service.ts
+    lines:
+      start: 101
+      end: 101
+    code: '        const userObj = queryRunner.manager.create(User, data)'
+    description: 在调用链的终端，queryRunner.manager.create(User, data) 将含污点的 data 对象中所有属性直接映射到 User ORM 实体实例，TypeORM
+      不会过滤未在上游显式清除的服务端托管字段，最终通过 queryRunner 完成落库。此步骤与 critical_operation 锚点同位，是漏洞链路中批量赋值的实际触发点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/server/src/enterprise/services/user.service.ts
+    lines:
+      start: 101
+      end: 101
+    code: '        const userObj = queryRunner.manager.create(User, data)'
+    description: queryRunner.manager.create(User, data) 将上游透传而来的含污点数据对象直接映射到 User ORM 实体，TypeORM 会将 data
+      中所有匹配实体字段的属性（包括 id、createdBy、status 等本应由服务端独立管理的字段）写入数据库行，这是整条污点传播链的落库终点，批量赋值漏洞在此最终触发。
+  vulnerability:
+    title: Flowise 注册端点 Mass Assignment 导致跨租户越权与权限提升（GHSA-48m6-ch88-55mj） - user.service.ts
+    category_l1: 业务逻辑
+    category_l2: BL-MASS-ASSIGNMENT(参数/属性污染)
+    ids:
+    - GHSA-48M6-CH88-55MJ
+    source_link: https://github.com/advisories/GHSA-48m6-ch88-55mj
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00466
+  intent: Trace externally influenced data beginning at /packages/server/src/enterprise/controllers/account.controller.ts:10
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/server/src/enterprise/controllers/account.controller.ts
+    lines:
+      start: 10
+      end: 10
+    code: '            const data = await accountService.register(req.body)'
+  expected_trace:
+  - file: /packages/server/src/enterprise/controllers/account.controller.ts
+    lines:
+      start: 10
+      end: 10
+    code: '            const data = await accountService.register(req.body)'
+    description: accountService.register(req.body) 将 HTTP 请求体不经任何白名单过滤直接传入服务层，使外部可控的 organizationId、roleId、createdBy
+      等字段随整个 req.body 进入后续注册流程，构成批量赋值漏洞的污点注入起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/server/src/enterprise/routes/account.route.ts
+    lines:
+      start: 9
+      end: 9
+    code: router.post('/register', accountController.register)
+    description: router.post('/register', accountController.register) 将 POST /register 路径直接绑定到控制器处理函数，整个路由定义中未挂载任何身份验证或输入校验中间件，使未认证请求得以进入后续处理链，这是漏洞链路的流量入口。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/services/account.service.ts
+    lines:
+      start: 227
+      end: 227
+    code: '        data.organizationUser.organizationId = data.organization.id'
+    description: data.organizationUser.organizationId = data.organization.id 将 organizationId 字段设为 data.organization
+      对象的 id 属性，表面上是服务端覆写；随后在 CLOUD 注册路径中，data.organization.id 本身可携带外部注入的值，导致该赋值未能有效切断污点传播，为下游跨租户关联操作提供了受污染的键值。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/services/account.service.ts
+    lines:
+      start: 229
+      end: 229
+    code: '        data.organizationUser.createdBy = data.user.createdBy'
+    description: data.organizationUser.createdBy = data.user.createdBy 在调用栈内部将 createdBy 字段直接引用自 data.user.createdBy；由于
+      data.user 未经白名单过滤，createdBy 可携带请求体中任意注入的用户 UUID，随后随 data.organizationUser 整体流向落库调用，在漏洞链路中完成污点的再次传播与组装，使审计溯源字段遭到伪造。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/services/account.service.ts
+    lines:
+      start: 230
+      end: 230
+    code: '        data.organizationUser = this.organizationUserService.createNewOrganizationUser(data.organizationUser,
+      queryRunner)'
+    description: createNewOrganizationUser 在调用栈末端接收组装完毕的 data.organizationUser，该对象此时已含有从请求体传播而来的 organizationId
+      与 createdBy 等污点字段；随后通过 queryRunner 将其持久化写入数据库，完成跨租户越权关联或权限提升的最终落库动作，是漏洞链路的最终 sink 点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/server/src/enterprise/services/account.service.ts
+    lines:
+      start: 230
+      end: 230
+    code: '        data.organizationUser = this.organizationUserService.createNewOrganizationUser(data.organizationUser,
+      queryRunner)'
+    description: createNewOrganizationUser 接收已携带污点字段的 data.organizationUser 对象并将其持久化到数据库，是整条漏洞链路中数据落库的最终操作；污点字段（包括可能被外部覆写的
+      organizationId 与 createdBy）在此步骤正式写入存储层，完成跨租户关联或审计字段伪造。
+  vulnerability:
+    title: Flowise 注册端点 Mass Assignment 导致跨租户越权与权限提升（GHSA-48m6-ch88-55mj） - account.service.ts
+    category_l1: 业务逻辑
+    category_l2: BL-MASS-ASSIGNMENT(参数/属性污染)
+    ids:
+    - GHSA-48M6-CH88-55MJ
+    source_link: https://github.com/advisories/GHSA-48m6-ch88-55mj
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 4b1b8ba376db92ba2974b70c9faee05444157dd9
+    entry_ids:
+    - entry-00465
+    - entry-00466
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: FlowiseAI/Flowise
+    repo_url: https://github.com/FlowiseAI/Flowise
+    report_id: GHSA-48M6-CH88-55MJ
+    source_link: https://github.com/advisories/GHSA-48m6-ch88-55mj
+    vuln_ids:
+    - GHSA-48M6-CH88-55MJ
+    vuln_title: Flowise 注册端点 Mass Assignment 导致跨租户越权与权限提升（GHSA-48m6-ch88-55mj）
+  filter: verify == 1

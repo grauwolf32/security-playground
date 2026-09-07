@@ -1,0 +1,247 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00090
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/Code/Code.node.ts:120
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/Code/Code.node.ts
+    lines:
+      start: 120
+      end: 120
+    code: "\tasync execute(this: IExecuteFunctions) {"
+  expected_trace:
+  - file: /packages/nodes-base/nodes/Code/Code.node.ts
+    lines:
+      start: 120
+      end: 120
+    code: "\tasync execute(this: IExecuteFunctions) {"
+    description: execute 方法是 Code 节点的顶层调度入口，持有携带文件系统辅助函数的 IExecuteFunctions 上下文。当 N8N_RUNNERS_ENABLED
+      未启用时，该方法跳过安全的 Task Runner 路径而进入 legacy 分支，将未经过滤的 helpers 向下传递，是整条漏洞调用链的传播起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/nodes-base/nodes/Code/Code.node.ts
+    lines:
+      start: 129
+      end: 131
+    code: "\t\tconst runnersConfig = Container.get(TaskRunnersConfig);\n\t\tconst isJsRunner = runnersConfig.enabled;\n\
+      \t\tconst isPyRunner = runnersConfig.isNativePythonRunnerEnabled;"
+    description: 随后 execute 读取 TaskRunnersConfig 并将结果赋给 isJsRunner、isPyRunner 布尔标志。在默认配置下 isJsRunner 为
+      false，使执行流无法进入安全的 JsTaskRunnerSandbox，转而进入暴露 helpers 的 legacy 执行分支，是路径分叉的关键决策点。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Code/Code.node.ts
+    lines:
+      start: 142
+      end: 149
+    code: "\t\tif (isJsLang && isJsRunner) {\n\t\t\tconst code = this.getNodeParameter(codeParameterName,\
+      \ 0) as string;\n\t\t\tconst sandbox = new JsTaskRunnerSandbox(code, nodeMode, workflowMode, this);\n\
+      \t\t\tconst numInputItems = this.getInputData().length;\n\n\t\t\treturn nodeMode === 'runOnceForAllItems'\n\
+      \t\t\t\t? [await sandbox.runCodeAllItems()]\n\t\t\t\t: [await sandbox.runCodeForEachItem(numInputItems)];"
+    description: if (isJsLang && isJsRunner) 构成通往安全执行路径的判断门：isJsRunner 为 true 时在此通过 JsTaskRunnerSandbox
+      安全隔离后返回。在 isJsRunner 为 false 的 legacy 场景下该分支被整体跳过，执行流向下传至 getSandbox 工厂，安全门洞开，漏洞调用链在此延续。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Code/Code.node.ts
+    lines:
+      start: 174
+      end: 183
+    code: "\t\tconst getSandbox = (index = 0) => {\n\t\t\tconst code = this.getNodeParameter(codeParameterName,\
+      \ index) as string;\n\n\t\t\tconst context = getSandboxContext.call(this, index);\n\t\t\tif (nodeMode\
+      \ === 'runOnceForAllItems') {\n\t\t\t\tcontext.items = context.$input.all();\n\t\t\t} else {\n\t\
+      \t\t\tcontext.item = context.$input.item;\n\t\t\t}\n"
+    description: 在调用栈下游，getSandbox 工厂函数调用 getSandboxContext.call(this, index) 获取含有 helpers 的执行上下文，并附加
+      items 或 item 字段后，将整个 context 对象传递给 JavaScriptSandbox 构造函数，是文件系统辅助函数从外层上下文流入 vm2 沙箱的传递桥梁。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Code/Sandbox.ts
+    lines:
+      start: 24
+      end: 33
+    code: "export function getSandboxContext(\n\tthis: IExecuteFunctions | ISupplyDataFunctions,\n\tindex:\
+      \ number,\n): SandboxContext {\n\tconst helpers = {\n\t\t...this.helpers,\n\t\thttpRequestWithAuthentication:\
+      \ this.helpers.httpRequestWithAuthentication.bind(this),\n\t\trequestWithAuthenticationPaginated:\
+      \ this.helpers.requestWithAuthenticationPaginated.bind(this),\n\t};\n\treturn {"
+    description: getSandboxContext 通过展开运算符 ...this.helpers 将 IExecuteFunctions 持有的所有辅助函数无差别注入 SandboxContext.helpers
+      字段，FileSystemHelperFunctions（createReadStream、writeContentToFile 等）也随之被带入。这一缺少白名单过滤的展开操作是漏洞的根因所在，随后函数将含文件系统函数的
+      context 返回给调用方。
+    roles:
+    - trace
+  - file: /packages/core/src/execution-engine/node-execution-context/utils/file-system-helper-functions.ts
+    lines:
+      start: 75
+      end: 84
+    code: "function isFilePathBlocked(resolvedFilePath: ResolvedFilePath): boolean {\n\tconst allowedPaths\
+      \ = getAllowedPaths();\n\tconst blockFileAccessToN8nFiles = process.env[BLOCK_FILE_ACCESS_TO_N8N_FILES]\
+      \ !== 'false';\n\n\tconst restrictedPaths = blockFileAccessToN8nFiles ? getN8nRestrictedPaths()\
+      \ : [];\n\tif (\n\t\trestrictedPaths.some((restrictedPath) => isContainedWithin(restrictedPath,\
+      \ resolvedFilePath))\n\t) {\n\t\treturn true;\n\t}"
+    description: isFilePathBlocked 在文件流创建前检查路径是否命中受限列表，默认配置下仅封堵 .n8n 目录，/etc、~/.ssh 等敏感路径均可通过。作为文件访问的唯一防护门，该函数覆盖范围严重不足，无法阻止用户脚本经由
+      createReadStream 或 writeContentToFile 访问宿主机上的任意敏感路径。
+    roles:
+    - trace
+  - file: /packages/core/src/execution-engine/node-execution-context/utils/file-system-helper-functions.ts
+    lines:
+      start: 97
+      end: 106
+    code: "export const getFileSystemHelperFunctions = (node: INode): FileSystemHelperFunctions => ({\n\
+      \tasync createReadStream(resolvedFilePath) {\n\t\t// Get the device and inode number of the path\
+      \ we're checking.\n\t\tconst pathIdentity = await fsStat(resolvedFilePath);\n\t\t// Check that the\
+      \ path is allowed.\n\t\tif (isFilePathBlocked(resolvedFilePath)) {\n\t\t\tconst allowedPaths = getAllowedPaths();\n\
+      \t\t\tconst message = allowedPaths.length ? ` Allowed paths: ${allowedPaths.join(', ')}` : '';\n\
+      \t\t\tthrow new NodeOperationError(node, `Access to the file is not allowed.${message}`, {\n\t\t\
+      \t\tlevel: 'warning',"
+    description: getFileSystemHelperFunctions 返回包含 createReadStream 和 writeContentToFile 的 FileSystemHelperFunctions
+      对象；这两个函数执行前仅经 isFilePathBlocked 做有限路径检查，随后直接操作宿主机文件系统。当该对象经 getSandboxContext 流入 vm2 沙箱后，用户脚本可以进程权限实施任意文件读写，漏洞在此具体实体化。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Code/JavaScriptSandbox.ts
+    lines:
+      start: 45
+      end: 50
+    code: "\t\tthis.vm = new NodeVM({\n\t\t\tconsole: 'redirect',\n\t\t\tsandbox: context,\n\t\t\trequire:\
+      \ options?.resolver ?? vmResolver,\n\t\t\twasm: false,\n\t\t});"
+    description: '调用链在此汇聚：JavaScriptSandbox 构造函数以 sandbox: context 启动 NodeVM，将携带 createReadStream 等文件系统操作函数的上下文注入
+      vm2 沙箱，是 trace 的末端节点。用户脚本从此可直接调用 this.helpers.createReadStream 或 writeContentToFile 读写宿主机任意路径，legacy
+      执行路径的漏洞在此闭合。'
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/nodes-base/nodes/Code/JavaScriptSandbox.ts
+    lines:
+      start: 45
+      end: 50
+    code: "\t\tthis.vm = new NodeVM({\n\t\t\tconsole: 'redirect',\n\t\t\tsandbox: context,\n\t\t\trequire:\
+      \ options?.resolver ?? vmResolver,\n\t\t\twasm: false,\n\t\t});"
+    description: 'JavaScriptSandbox 构造函数以 sandbox: context 选项实例化 NodeVM，把含 createReadStream、writeContentToFile
+      等宿主机文件系统操作函数的上下文对象直接注入 vm2 沙箱。这是整条漏洞链的终汇：用户脚本从此以 n8n 进程权限调用任意文件读写函数，沙箱隔离在此被绕过。'
+  vulnerability:
+    title: n8n Code 节点 Legacy JS 模式内部 helpers 暴露致任意文件读写 (CVE-2025-68697) - JavaScriptSandbox.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - CVE-2025-68697
+    - GHSA-J4P8-H8MH-RH8Q
+    source_link: https://github.com/advisories/GHSA-j4p8-h8mh-rh8q
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00091
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/Code/Code.node.ts:204
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/Code/Code.node.ts
+    lines:
+      start: 204
+      end: 204
+    code: "\t\tif (nodeMode === 'runOnceForAllItems') {"
+  expected_trace:
+  - file: /packages/nodes-base/nodes/Code/Code.node.ts
+    lines:
+      start: 204
+      end: 204
+    code: "\t\tif (nodeMode === 'runOnceForAllItems') {"
+    description: Code.node.ts 的 execute() 方法在此处判断 nodeMode 是否等于 'runOnceForAllItems'，命中时进入 legacy 单批执行路径。该条件分支是整条漏洞链的起始入口：通过此判断后，后续沙箱上下文的构建流程随即启动，而未经过滤的
+      helpers 正是在这一路径的沙箱上下文中被整体暴露，最终使宿主机文件系统操控成为可能。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/nodes-base/nodes/Code/Code.node.ts
+    lines:
+      start: 186
+      end: 195
+    code: "\t\t\tsandbox.on(\n\t\t\t\t'output',\n\t\t\t\tworkflowMode === 'manual'\n\t\t\t\t\t? this.sendMessageToUI.bind(this)\n\
+      \t\t\t\t\t: CODE_ENABLE_STDOUT === 'true'\n\t\t\t\t\t\t? (...args) =>\n\t\t\t\t\t\t\t\tconsole.log(`[Workflow\
+      \ \"${this.getWorkflow().id}\"][Node \"${node.name}\"]`, ...args)\n\t\t\t\t\t\t: () => {},\n\t\t\
+      \t);\n\t\t\treturn sandbox;"
+    description: 随后，沙箱初始化即将完成时，sandbox.on('output', ...) 注册输出事件监听器，并以 return sandbox 将配置完毕的沙箱实例移交给 caller（Code
+      节点执行逻辑）。此处是 caller 向下游调度层传递 sandbox 控制权的边界；返回的对象已携带含 writeContentToFile 等危险方法的完整 SandboxContext，为后续用户代码访问文件系统辅助函数提供了通道。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Code/Sandbox.ts
+    lines:
+      start: 18
+      end: 22
+    code: "export interface SandboxContext extends IWorkflowDataProxyData {\n\t$getNodeParameter: IExecuteFunctions['getNodeParameter'];\n\
+      \t$getWorkflowStaticData: IExecuteFunctions['getWorkflowStaticData'];\n\thelpers: IExecuteFunctions['helpers'];\n\
+      }"
+    description: '在调用栈下游，Sandbox.ts 中的 SandboxContext 接口定义沙箱上下文的类型结构，其中 helpers: IExecuteFunctions[''helpers'']
+      字段直接引用执行上下文中完整的 helpers 类型，涵盖 writeContentToFile、createReadStream 等文件系统操作方法。此接口层是缺失白名单过滤的具体体现：类型层面允许全量
+      helpers 被注入，使运行时危险方法的暴露具有类型合法性，与 entry_point 处的分支路径共同构成漏洞的结构性条件。'
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Code/JavaScriptSandbox.ts
+    lines:
+      start: 55
+      end: 63
+    code: "\tasync runCode<T = unknown>(): Promise<T> {\n\t\tconst script = `module.exports = async function()\
+      \ {${this.jsCode}\\n}()`;\n\t\ttry {\n\t\t\tconst executionResult = (await this.vm.run(script, __dirname))\
+      \ as T;\n\t\t\treturn executionResult;\n\t\t} catch (error) {\n\t\t\tthrow new ExecutionError(error);\n\
+      \t\t}\n\t}"
+    description: JavaScriptSandbox.runCode() 是从 caller（Code 节点执行逻辑）流向用户代码实际运行的关键一段：方法将 this.jsCode 包裹为立即执行的异步函数字符串后，通过
+      this.vm.run(script, __dirname) 在 vm2 沙箱中执行。沙箱上下文中的 helpers 已携带未过滤的 FileSystemHelperFunctions，用户代码在此获得执行机会并可直接调用
+      helpers.writeContentToFile，是漏洞从暴露转变为可利用的转折点。
+    roles:
+    - trace
+  - file: /packages/core/src/execution-engine/node-execution-context/utils/file-system-helper-functions.ts
+    lines:
+      start: 165
+      end: 174
+    code: "\tasync writeContentToFile(resolvedFilePath, content, flag) {\n\t\t// Get the device and inode\
+      \ number of the path we're checking, if it exists.\n\t\t// This establishes the file's identity\
+      \ before we open it.\n\t\tlet pathIdentity;\n\t\tlet fileExists = true;\n\t\ttry {\n\t\t\tpathIdentity\
+      \ = await fsStat(resolvedFilePath);\n\t\t} catch (error) {\n\t\t\t// NOTE: for some reason instanceof\
+      \ Error does not work here in tests,\n\t\t\t// so we just look for the code to catch ENOENT."
+    description: 调用栈终点，writeContentToFile 由用户代码经 helpers 句柄直接触发，接收可控的 resolvedFilePath 参数。方法首先通过 fsStat
+      读取目标路径的设备与 inode 标识以在打开文件前确立其身份，若路径不存在则捕获 ENOENT 并标记 fileExists 为 false，整个写入流程以 n8n 进程权限运行。这是 trace
+      的终点，也是沿调用链从 entry_point 传递下来的文件写入能力在漏洞链路中的最终落点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/core/src/execution-engine/node-execution-context/utils/file-system-helper-functions.ts
+    lines:
+      start: 165
+      end: 174
+    code: "\tasync writeContentToFile(resolvedFilePath, content, flag) {\n\t\t// Get the device and inode\
+      \ number of the path we're checking, if it exists.\n\t\t// This establishes the file's identity\
+      \ before we open it.\n\t\tlet pathIdentity;\n\t\tlet fileExists = true;\n\t\ttry {\n\t\t\tpathIdentity\
+      \ = await fsStat(resolvedFilePath);\n\t\t} catch (error) {\n\t\t\t// NOTE: for some reason instanceof\
+      \ Error does not work here in tests,\n\t\t\t// so we just look for the code to catch ENOENT."
+    description: writeContentToFile 是 FileSystemHelperFunctions 中负责写入宿主机文件的异步方法，接收 resolvedFilePath 与
+      content 参数，先通过 fsStat 获取目标路径的设备号与 inode 以建立文件身份，随后执行实际写操作。在漏洞链路中，该方法因 SandboxContext.helpers 缺失过滤而直接暴露给沙箱内的用户代码，是权限穿越链路的最终执行点，以
+      n8n 进程权限完成对任意可达路径的文件写入。
+  vulnerability:
+    title: n8n Code 节点 Legacy JS 模式内部 helpers 暴露致任意文件读写 (CVE-2025-68697) - file-system-helper-functions.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - CVE-2025-68697
+    - GHSA-J4P8-H8MH-RH8Q
+    source_link: https://github.com/advisories/GHSA-j4p8-h8mh-rh8q
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: e7d95055d1ab260ae91f8ba358310211476bd677
+    entry_ids:
+    - entry-00090
+    - entry-00091
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: n8n
+    repo_url: https://github.com/n8n-io/n8n
+    report_id: GHSA-J4P8-H8MH-RH8Q
+    source_link: https://github.com/advisories/GHSA-j4p8-h8mh-rh8q
+    vuln_ids:
+    - CVE-2025-68697
+    - GHSA-J4P8-H8MH-RH8Q
+    vuln_title: n8n Code 节点 Legacy JS 模式内部 helpers 暴露致任意文件读写 (CVE-2025-68697)
+  filter: verify == 1

@@ -1,0 +1,271 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00387
+  intent: Trace externally influenced data beginning at /src/gateway/server-methods/chat.ts:1225 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 1225
+      end: 1225
+    code: '  "chat.send": async ({ params, respond, context, client }) => {'
+  expected_trace:
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 1225
+      end: 1225
+    code: '  "chat.send": async ({ params, respond, context, client }) => {'
+    description: chat.send 异步处理函数是 gateway 层接收外部 WebSocket 请求的统一入口，携带 /allowlist 命令字符串的消息在此被接入分发流水线。该
+      handler 对调用方 scope 不做任何过滤或权限甄别，operator.write 客户端与 operator.admin 客户端在此处经由完全相同的代码路径，是越权命令执行链路的起始节点。
+    roles:
+    - entrypoint
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 1417
+      end: 1417
+    code: '        Body: messageForAgent,'
+    description: chat.send 在组装内部 MsgContext 时将格式化后的消息体赋给 Body 字段，完成从原始 WebSocket 帧到内部消息对象的结构转换。随后该 MsgContext
+      将连同 gateway 侧即将注入的授权字段一起被传递至自动回复代理管道，是从 gateway handler 流向命令解析层的第一个数据中继节点。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 1432
+      end: 1432
+    code: '        CommandAuthorized: true,'
+    description: chat.send 在构建 MsgContext 时将 CommandAuthorized 字段硬编码为 true，对所有经由 gateway 路径发出的消息无条件生效，与调用方持有的
+      scope 无关。这一注入直接决定了下游 resolveCommandAuthorization 中 commandAuthorized 变量的值，是使 operator.write 客户端得以通过命令授权检查的关键前提条件。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 1437
+      end: 1437
+    code: '        GatewayClientScopes: client?.connect?.scopes,'
+    description: chat.send 将客户端连接时登记的原始 scopes 数组原样填入 MsgContext 的 GatewayClientScopes 字段，未做任何权限收窄或转换。随后下游
+      resolveCommandAuthorization 将读取该字段判断调用方是否持有 operator.admin，scope 的如实透传使后续的 admin 身份判断成为整个越权路径的关键分叉点。
+    roles:
+    - trace
+  - file: /src/auto-reply/command-auth.ts
+    lines:
+      start: 574
+      end: 574
+    code: '  const senderIsOwnerByScope ='
+    description: resolveCommandAuthorization 中，senderIsOwnerByScope 通过判断 GatewayClientScopes 是否含 operator.admin
+      来确认调用方的 owner 资格，仅持有 operator.write 的客户端在此求值为 false。然而该结果随后经由 OR 运算与 ownerAllowAll 合并，使 false 值无法独立阻断授权流程，在调用栈下游留下了可被绕过的逻辑缺口。
+    roles:
+    - trace
+  - file: /src/auto-reply/command-auth.ts
+    lines:
+      start: 579
+      end: 579
+    code: '  const senderIsOwner = senderIsOwnerByIdentity || senderIsOwnerByScope || ownerAllowAll;'
+    description: senderIsOwner 经三路 OR 短路求值合并 senderIsOwnerByIdentity、senderIsOwnerByScope 与 ownerAllowAll：在未配置
+      ownerAllowFrom 的默认状态下 ownerAllowAll 恒为 true，整个表达式必然为 true，无论 senderIsOwnerByScope 是否为 false。operator.write
+      客户端由此被赋予与 owner 等价的标记，在调用栈下游使 isOwnerForCommands 置为 true。
+    roles:
+    - trace
+  - file: /src/auto-reply/command-auth.ts
+    lines:
+      start: 604
+      end: 604
+    code: '    isAuthorizedSender = commandAuthorized && isOwnerForCommands;'
+    description: isAuthorizedSender 由 commandAuthorized 与 isOwnerForCommands 做 AND 运算得出：前者经 chat.ts 无条件注入为
+      true，后者在默认配置中经 ownerAllowAll 路径同样为 true，两者相与后对 operator.write 客户端同样产生 true。该标记随即被写入命令上下文，成为下游 rejectUnauthorizedCommand
+      放行请求的唯一判据。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/command-gates.ts
+    lines:
+      start: 20
+      end: 20
+    code: '  if (params.command.isAuthorizedSender) {'
+    description: rejectUnauthorizedCommand 函数仅以 isAuthorizedSender 为唯一判据：该字段为 true 时直接返回 null 表示授权通过，拦截逻辑不执行。由于
+      operator.write 客户端经上游注入链已获得 isAuthorizedSender=true，此处的条件分支被触发并跳过拦截，是从鉴权计算层流向命令执行层的放行出口节点。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/commands-allowlist.ts
+    lines:
+      start: 251
+      end: 251
+    code: '  const unauthorized = rejectUnauthorizedCommand(params, "/allowlist");'
+    description: handleAllowlistCommand 对 /allowlist 设置的唯一授权检查点：调用 rejectUnauthorizedCommand 并将返回值赋给 unauthorized。因上游
+      isAuthorizedSender=true，该函数返回 null，unauthorized 判定为假，代码不中断地继续执行，此后再无任何针对调用方 scope 的检查，是整条越权链路上最后一道被突破的防线。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/commands-allowlist.ts
+    lines:
+      start: 386
+      end: 386
+    code: '  const disabled = requireCommandFlagEnabled(params.cfg, {'
+    description: 随后 requireCommandFlagEnabled 仅检验 commands.config 特性开关是否处于启用状态，与调用方身份及 scope 完全无关。该检查通过后代码进入
+      add/remove 操作分支，此时已不存在任何 operator.admin scope 校验，特性可用性检查与调用方权限校验的职责在此完全割裂，为越权操作提供了通畅的执行路径。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/commands-allowlist.ts
+    lines:
+      start: 422
+      end: 422
+    code: '    const editResult = await plugin.allowlist.applyConfigEdit({'
+    description: 在调用栈末端，applyConfigEdit 使用 operator.write 客户端提供的 scope、action 及 entry 参数直接执行 channel 级
+      allowFrom 配置变更，此处不再对调用方权限进行任何复核。该调用完成后变更数据即被传递至 writeConfigFile 完成持久化，与 critical_operation 直接衔接，标志着越权配置修改在系统状态层面正式落地。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/commands-allowlist.ts
+    lines:
+      start: 471
+      end: 471
+    code: '      await writeConfigFile(validated.config);'
+    description: writeConfigFile 将经过结构校验但未经 operator.admin scope 审查的 channel allowFrom 配置数据持久化写入磁盘。在从
+      chat.send 入口到此处的整条调用链中，始终未对调用方是否持有 admin scope 作任何 sink 端校验，使 operator.write 客户端提交的白名单变更得以永久生效，是漏洞链路的最终落地节点。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/auto-reply/reply/commands-allowlist.ts
+    lines:
+      start: 471
+      end: 471
+    code: '      await writeConfigFile(validated.config);'
+    description: writeConfigFile 将经过结构校验但未经 operator.admin scope 审查的 channel allowFrom 配置数据持久化写入磁盘。在从
+      chat.send 入口到此处的整条调用链中，始终未对调用方是否持有 admin scope 作任何 sink 端校验，使 operator.write 客户端提交的白名单变更得以永久生效，是漏洞链路的最终落地节点。
+  vulnerability:
+    title: OpenClaw /allowlist command lacks sink-side admin scope validation, allowing operator.write
+      clients to escalate privileges - commands-allowlist.ts
+    category_l1: 业务逻辑
+    category_l2: BL-PRIV-ESC(特权提升)
+    ids:
+    - CVE-2026-35621
+    - GHSA-94PW-C6M8-P9P9
+    source_link: https://github.com/advisories/GHSA-94pw-c6m8-p9p9
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00388
+  intent: Trace externally influenced data beginning at /src/gateway/server-methods/chat.ts:1225 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 1225
+      end: 1225
+    code: '  "chat.send": async ({ params, respond, context, client }) => {'
+  expected_trace:
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 1225
+      end: 1225
+    code: '  "chat.send": async ({ params, respond, context, client }) => {'
+    description: chat.send 是 gateway 层注册的 WebSocket RPC 处理器，负责接收外部客户端发来的消息并通过 client 参数携带连接时协商的 scope
+      凭证。作为整条漏洞链路的起点，该方法在接收到包含 /allowlist 变更指令的消息后，将构建携带客户端 scope 的上下文并转入命令分发逻辑，持有低权限 scope 的客户端由此进入后续授权检查流程。
+    roles:
+    - entrypoint
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 1432
+      end: 1432
+    code: '        CommandAuthorized: true,'
+    description: chat.send 处理器在构建命令上下文时，将 CommandAuthorized 字段无条件硬编码为 true 并注入 MsgContext，无论发起请求的客户端实际持有何种
+      scope。这一静态赋值是后续 isAuthorizedSender 推导的先决输入，也是低权限客户端得以跳过 sink 端管理员校验的第一个关键环节，从 gateway 侧流向命令授权模块。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 1437
+      end: 1437
+    code: '        GatewayClientScopes: client?.connect?.scopes,'
+    description: 紧随 CommandAuthorized 注入之后，GatewayClientScopes 从 client.connect.scopes 取值并写入同一上下文，将连接方实际持有的
+      scope 集合（如仅含 operator.write）透传至下游所有命令处理模块。该字段本应在 sink 端被用于判断调用方是否具备管理员级 scope，但后续的 allowlist 处理器并未对其执行相应校验。
+    roles:
+    - trace
+  - file: /src/auto-reply/command-auth.ts
+    lines:
+      start: 604
+      end: 604
+    code: '    isAuthorizedSender = commandAuthorized && isOwnerForCommands;'
+    description: 命令授权模块在 fallback 路径中将 isAuthorizedSender 设为 commandAuthorized 与 isOwnerForCommands 的逻辑与结果。由于
+      commandAuthorized 已被 gateway 侧无条件置为 true，而在默认未配置 allowFrom 约束的实例中 isOwnerForCommands 同样成立，两者相与后
+      isAuthorizedSender 为 true，使得仅持有 operator.write scope 的客户端顺利通过此处入口级授权判断，继续流向 allowlist 处理器。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/commands-allowlist.ts
+    lines:
+      start: 251
+      end: 251
+    code: '  const unauthorized = rejectUnauthorizedCommand(params, "/allowlist");'
+    description: rejectUnauthorizedCommand 对 /allowlist 命令执行授权拦截，其判断依据仅为上一步确立的 isAuthorizedSender 布尔值，未引入对
+      GatewayClientScopes 包含 operator.admin 的额外验证。由于 isAuthorizedSender 已为 true，该检查通过并返回 undefined，执行流随即进入实际的
+      allowlist 变更逻辑，这是 sink 端缺失管理员 scope 校验的直接体现。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/commands-allowlist.ts
+    lines:
+      start: 395
+      end: 395
+    code: '  const shouldUpdateConfig = parsed.target !== "store";'
+    description: shouldUpdateConfig 依据 parsed.target 是否为 store 来决定是否更新配置文件；当 target 指定为 store 时该标志为 false，从而跳过
+      writeConfigFile 路径。与此同时，shouldTouchStore 在 target 非 config 且插件具备 pairing 能力时为 true，将执行路径导向 updatePairingStoreAllowlist，进而触发后续的
+      store 侧持久化操作。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/commands-allowlist.ts
+    lines:
+      start: 174
+      end: 174
+    code: 'async function updatePairingStoreAllowlist(params: {'
+    description: updatePairingStoreAllowlist 接收 action、channelId、accountId 及 entry 等参数，负责协调 pairing store
+      的 allowlist 写入流程。该函数在被调用前未经任何额外 scope 校验前置拦截，是从命令解析层流向实际 store 持久化操作的过渡节点，为最终的 addChannelAllowFromStoreEntry
+      调用完成参数封装并发起异步写入。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/commands-allowlist.ts
+    lines:
+      start: 186
+      end: 186
+    code: '    await addChannelAllowFromStoreEntry(storeEntry);'
+    description: addChannelAllowFromStoreEntry 在此处完成对 pairing store 的实际写入，将 storeEntry 中的条目落地为 allowFrom
+      授权策略。此步骤是整条调用链的终止节点，是从 chat.send 入口经由无条件授权注入、fallback 授权判断通过、缺失 sink 端 scope 校验到 store 写入函数调用的完整路径之最终落点，策略篡改在此处真正生效。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/auto-reply/reply/commands-allowlist.ts
+    lines:
+      start: 186
+      end: 186
+    code: '    await addChannelAllowFromStoreEntry(storeEntry);'
+    description: addChannelAllowFromStoreEntry 被调用，将 storeEntry 中指定的授权条目持久化写入 pairing store 的 allowFrom
+      字段，完成对频道接入策略的实质性修改。该调用位于整条权限提升链路的终点——在此之前的所有检查均未验证调用方是否持有 operator.admin scope，致使仅凭写权限凭证便可完成本应受管理员权限保护的
+      store 侧策略变更。
+  vulnerability:
+    title: OpenClaw /allowlist command lacks sink-side admin scope validation, allowing operator.write
+      clients to escalate privileges - commands-allowlist.ts
+    category_l1: 业务逻辑
+    category_l2: BL-PRIV-ESC(特权提升)
+    ids:
+    - CVE-2026-35621
+    - GHSA-94PW-C6M8-P9P9
+    source_link: https://github.com/advisories/GHSA-94pw-c6m8-p9p9
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 561acd16751c4062bb1c09c559cf63d1df9d3560
+    entry_ids:
+    - entry-00387
+    - entry-00388
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-94PW-C6M8-P9P9
+    source_link: https://github.com/advisories/GHSA-94pw-c6m8-p9p9
+    vuln_ids:
+    - CVE-2026-35621
+    - GHSA-94PW-C6M8-P9P9
+    vuln_title: OpenClaw /allowlist command lacks sink-side admin scope validation, allowing operator.write
+      clients to escalate privileges
+  filter: verify == 1

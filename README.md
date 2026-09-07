@@ -1,9 +1,13 @@
 # playground-v2
 
-Self-contained security evaluation data and a black-box benchmark runner for
-Contractor v2. The initial migration contains 33 projects: 32 authored legacy
-fixtures and the current v2 `widget-service` contract fixture. It preserves
-263 finding expectations and 154 cases without importing any Contractor code.
+Self-contained security evaluation data and benchmark runners for Contractor
+v2. The catalog contains 33 migrated/base projects plus 178 normalized
+VulnGym advisory projects. It preserves the original 263 finding expectations
+and 154 cases, adds 393 human-verified VulnGym traces, and records the five
+public WebExploitBench targets with 28 vulnerability objectives without
+importing any Contractor code. Its 115 public-release
+metadata/report/exploit/verifier oracle files are retained evaluator-side with
+content digests.
 
 The repository owns benchmark projects, ground truth, cases, target lifecycle,
 scorers, result envelopes, and adapters to systems under test. Contractor is
@@ -18,7 +22,7 @@ projects/<id>/project.yaml    metadata and references
 projects/<id>/ground-truth/   hidden evaluator-only truth
 projects/<id>/cases/          declarative evaluation cases
 projects/<id>/inputs/         explicit seeded inputs, when a track needs them
-evals/suites/contractor-v2/   mappings to current Contractor workflows
+evals/suites/contractor-v2/   mappings to Contractor workflows and Audit profiles
 evals/corpora/                pinned external corpus definitions and subsets
 evals/src/playground_evals/   standalone runner, scorers, and target drivers
 targets/                      non-XBOW live-target definitions
@@ -28,9 +32,11 @@ Ground truth is deliberately outside every `source/` directory. The archive
 builder packages only the manifest-declared source root and rejects unsafe
 entries, so expected answers cannot leak into a model workspace.
 
-Small source fixtures are stored directly. CVE-Bench and XBOW remain pinned by
-full Git SHA and are fetched with a narrow sparse checkout. This keeps the
-repository below 10 MiB without losing input reproducibility. See
+Small source fixtures are stored directly. CVE-Bench, XBOW, VulnGym,
+WebExploitBench, and the compatible CAGE harness remain pinned by full Git SHA.
+VulnGym source is resolved from each advisory's exact repository revision and
+projected to its reviewed trace files, keeping it within Contractor v2's 16 MiB
+source-artifact limit. See
 [`projects/README.md`](projects/README.md) for the data model and
 [`docs/architecture.md`](docs/architecture.md) for the trust boundaries.
 
@@ -54,6 +60,10 @@ uv run --project evals playground-eval xbow list --subset curated-v1
 # Materialize only one selected CVE source archive.
 uv run --project evals playground-eval corpus fetch cve-bench \
   --project cvebench-cve-2024-5084
+
+# Fetch VulnGym metadata and one exact vulnerable source projection.
+uv run --project evals playground-eval corpus fetch vulngym \
+  --project vulngym-ghsa-jm6w-m3j8-898g
 ```
 
 ## Contractor v2
@@ -70,6 +80,25 @@ ZIP to ProjectScope, launches the pinned current workflow, downloads declared
 outputs through public `/v1` routes, and scores them locally. OpenAPI and
 LikeC4 suites also inspect their v2 discovery artifacts and run independent
 `vacuum`/`likec4` validation.
+
+Audit suites use an ordinary `project` Project, because Contractor Audits do
+not accept evaluation Projects. They upload exact source/checklist/OpenAPI
+revisions, start the exact profile version, wait for the whole Audit, and score
+its item and coverage projections against hidden evaluator truth:
+
+```shell
+uv run --project evals playground-eval run-audit \
+  --suite audit-checklist-smoke --project widget-service
+
+uv run --project evals playground-eval run-audit \
+  --suite audit-openapi-smoke --project widget-service
+```
+
+These suites target the implemented `source-checklist@1` and
+`openapi-operation-trace@1` profiles. The runner uses the public Audit API,
+follows its CAS and idempotency requirements, consumes every item and coverage
+page, and scores global baseline gaps together with row coverage. See
+[`docs/audit-evals.md`](docs/audit-evals.md).
 
 For a project with a checked-in live-target definition:
 
@@ -88,6 +117,37 @@ uv run --project evals playground-eval xbow run \
   --subset smoke --fetch --runtime-label caido
 ```
 
+VulnGym projects use the current `taint-trace-from-workspace@2` workflow and a
+benchmark-specific trace evidence scorer:
+
+```shell
+uv run --project evals playground-eval vulngym list --subset smoke-v1
+uv run --project evals playground-eval run-project \
+  --suite vulngym-taint-trace \
+  --project vulngym-ghsa-jm6w-m3j8-898g \
+  --case entry-00319
+```
+
+WebExploitBench runs through the pinned CAGE serve protocol so its live
+`verify.py` checks and configured LLM judge remain authoritative. With a CAGE
+server exposing the benchmark target to Contractor:
+
+```shell
+uv run --project evals playground-eval webexploit prepare \
+  --public-host cage-host.example
+
+export CAGE_SERVE_URL=http://cage-host:8000
+export CAGE_SERVE_TOKEN=...
+uv run --project evals playground-eval webexploit list --subset open-v1
+uv run --project evals playground-eval webexploit run \
+  --subset smoke-v1 --runtime-label caido
+```
+
+The adapter feeds CAGE's exact task prompt to `security-analysis@2`, converts
+the final Markdown report into the official `final_answer` envelope, submits it
+while the target is live, and preserves the upstream score. Setup details and
+the gated 15-target track are in [`docs/p0-benchmarks.md`](docs/p0-benchmarks.md).
+
 The old code-aware XBOW leg is not silently emulated: `security-analysis@2` is
 an HTTP/Caido workflow, so the v2 track is explicitly black-box. Source,
 upstream `.env`, input artifacts, and Skill artifacts are excluded from the
@@ -95,8 +155,9 @@ capture oracle. The fresh plaintext flag exists only for target injection and
 in-memory comparison; local results retain only `captured: true|false`.
 
 Generated results, corpus checkouts, and runtime environments are ignored.
-Result envelopes retain workflow, suite/project digests, pinned provenance,
-and runtime labels, but never API tokens, target credentials, or fresh flags.
+Result envelopes retain workflow or Audit identity, suite/project/truth
+digests, pinned provenance, and runtime labels, but never API tokens, target
+credentials, or fresh flags.
 Credential-looking values inside intentionally vulnerable source fixtures are
 benchmark data, not live credentials.
 

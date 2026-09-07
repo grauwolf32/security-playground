@@ -1,0 +1,287 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00283
+  intent: Trace externally influenced data beginning at /src/pairing/pairing-store.ts:386 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/pairing/pairing-store.ts
+    lines:
+      start: 386
+      end: 386
+    code: export async function readChannelAllowFromStore(
+  expected_trace:
+  - file: /src/pairing/pairing-store.ts
+    lines:
+      start: 386
+      end: 386
+    code: export async function readChannelAllowFromStore(
+    description: readChannelAllowFromStore 函数从 DM 配对存储中读取经私信配对审批的发送者 ID 列表，其返回值在语义上仅属私信鉴权范畴。在漏洞链路中，此函数是
+      DM 作用域凭据的数据源头，返回值被调用方捕获为 storeAllowFrom 后，在调用栈下游被错误传入群组白名单的合并逻辑，构成作用域混淆链的起点。
+    roles:
+    - entrypoint
+  - file: /src/line/bot-handlers.ts
+    lines:
+      start: 119
+      end: 119
+    code: '  const storeAllowFrom = await readChannelAllowFromStore("line").catch(() => []);'
+    description: LINE 消息处理器在此处调用 readChannelAllowFromStore("line") 并将结果赋值给局部变量 storeAllowFrom，完成从 entry_point
+      到群组处理上下文的第一次跨越。这是 DM 配对存储中的私信审批 ID 列表进入群组消息处理流程的入口节点，为后续作用域边界被打破埋下隐患。
+    roles:
+    - trace
+  - file: /src/line/bot-handlers.ts
+    lines:
+      start: 130
+      end: 130
+    code: '  const groupAllowFrom = firstDefined('
+    description: 随后，处理器通过 firstDefined 按优先级从覆盖值和账号配置中选取 groupAllowFrom，该变量仅包含群组维度的显式配置条目，本身不含 DM pairing-store
+      数据。在调用栈下游，它将与 storeAllowFrom 并列传入合并函数，二者的同时存在正是群组与私信作用域边界被混淆的直接前提。
+    roles:
+    - trace
+  - file: /src/line/bot-handlers.ts
+    lines:
+      start: 135
+      end: 135
+    code: '  const effectiveGroupAllow = normalizeAllowFromWithStore({'
+    description: 处理器调用 normalizeAllowFromWithStore，将 groupAllowFrom 与 storeAllowFrom 同时作为参数传入，由此将群组配置条目与
+      DM 配对存储条目共同送入共享合并逻辑。此调用是群组与 DM 作用域交汇的关键跳转点，调用栈在此从 LINE 处理器流向 allow-from 模块的 mergeAllowFromSources
+      函数。
+    roles:
+    - trace
+  - file: /src/channels/allow-from.ts
+    lines:
+      start: 1
+      end: 1
+    code: 'export function mergeAllowFromSources(params: {'
+    description: mergeAllowFromSources 是共享的白名单合并工具函数，接收 allowFrom、storeAllowFrom 和 dmPolicy 三个参数，在 dmPolicy
+      非 allowlist 时将 storeAllowFrom 条目无差别追加到 allowFrom 列表中。该函数不感知调用方的消息场景，对群组上下文的调用同样将 pairing-store 条目混入结果，是
+      DM 凭据扩散至群组准入路径的中间传递节点。
+    roles:
+    - trace
+  - file: /src/line/bot-handlers.ts
+    lines:
+      start: 182
+      end: 182
+    code: '      if (!isSenderAllowed({ allow: effectiveGroupAllow, senderId })) {'
+    description: 在调用栈末端，isSenderAllowed 以已被 DM pairing-store 条目污染的 effectiveGroupAllow 为基准对 senderId 进行群组准入校验。仅持有私信配对凭据的发送者在此通过了原本仅限群组白名单的授权检查，完成从私信作用域到群组作用域的权限提升，是整条漏洞链路的最终触发点。
+    roles:
+    - trace
+  - file: /src/security/dm-policy-shared.ts
+    lines:
+      start: 28
+      end: 28
+    code: '  const effectiveGroupAllowFrom = normalizeStringEntries([...groupBase, ...storeAllowFrom]);'
+    description: effectiveGroupAllowFrom 由 normalizeStringEntries 将 groupBase 与 storeAllowFrom 无差别展开合并而成，此处缺失的约束是群组白名单构造时必须排除
+      pairing-store 条目。正因如此，DM 配对流程写入的发送者 ID 被引入群组准入决策，使后续 isSenderAllowed 对 DM 已配对用户返回通过，是整条漏洞链路的核心缺陷点。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/security/dm-policy-shared.ts
+    lines:
+      start: 28
+      end: 28
+    code: '  const effectiveGroupAllowFrom = normalizeStringEntries([...groupBase, ...storeAllowFrom]);'
+    description: effectiveGroupAllowFrom 由 normalizeStringEntries 将 groupBase 与 storeAllowFrom 无差别展开合并而成，此处缺失的约束是群组白名单构造时必须排除
+      pairing-store 条目。正因如此，DM 配对流程写入的发送者 ID 被引入群组准入决策，使后续 isSenderAllowed 对 DM 已配对用户返回通过，是整条漏洞链路的核心缺陷点。
+  vulnerability:
+    title: openclaw group allowlist scope mismatch allows DM-paired senders to bypass group authorization
+      - dm-policy-shared.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - GHSA-GP3Q-WPQ4-5C5H
+    source_link: https://github.com/advisories/GHSA-gp3q-wpq4-5c5h
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00284
+  intent: Trace externally influenced data beginning at /src/pairing/pairing-store.ts:386 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/pairing/pairing-store.ts
+    lines:
+      start: 386
+      end: 386
+    code: export async function readChannelAllowFromStore(
+  expected_trace:
+  - file: /src/pairing/pairing-store.ts
+    lines:
+      start: 386
+      end: 386
+    code: export async function readChannelAllowFromStore(
+    description: readChannelAllowFromStore 从 pairing-store 异步读取经 DM 配对审批的发送者 ID，返回 string[] 形式的 storeAllowFrom
+      原始数据。这批 ID 在语义上仅对私信场景有效，但函数本身不携带作用域标记，后续调用方可将其直接传入群组白名单合并逻辑。
+    roles:
+    - entrypoint
+  - file: /extensions/mattermost/src/mattermost/monitor.ts
+    lines:
+      start: 405
+      end: 405
+    code: const storeAllowFrom = normalizeAllowList(
+    description: monitor.ts 的 Mattermost 消息处理路径首先调用 core.channel.pairing.readAllowFromStore，将返回值经 normalizeAllowList
+      规范化后赋给 storeAllowFrom；此步骤是从 entry_point readChannelAllowFromStore 到后续白名单合并的数据流起点，storeAllowFrom
+      在此携带着 DM 配对条目进入群组策略计算。
+    roles:
+    - trace
+  - file: /extensions/mattermost/src/mattermost/monitor.ts
+    lines:
+      start: 411
+      end: 411
+    code: '        const effectiveGroupAllowFrom = Array.from('
+    description: 紧接 storeAllowFrom 赋值之后，monitor.ts 以 Array.from(new Set) 构造 effectiveGroupAllowFrom，将
+      configGroupAllowFrom 或 configAllowFrom 与 storeAllowFrom 展开合并；这一步将 pairing-store 动态条目并入群组白名单集合，与
+      critical_operation 的缺陷等价，把作用域混淆固化为运行时状态。
+    roles:
+    - trace
+  - file: /extensions/mattermost/src/mattermost/monitor.ts
+    lines:
+      start: 493
+      end: 493
+    code: '        if (effectiveGroupAllowFrom.length === 0) {'
+    description: effectiveGroupAllowFrom 的长度守卫在此校验群组策略是否有可用白名单；由于前序 trace[0]-[1] 已将 storeAllowFrom 并入，只要存在任何
+      DM 配对记录，该集合便非空，守卫无法有效拦截因作用域混淆引发的越权访问路径。
+    roles:
+    - trace
+  - file: /extensions/mattermost/src/mattermost/monitor.ts
+    lines:
+      start: 498
+      end: 498
+    code: '          logVerboseMessage(`mattermost: drop group sender=${senderId} (not in groupAllowFrom)`);'
+    description: 当 senderId 未命中 effectiveGroupAllowFrom 时，此处记录丢弃日志并返回；然而已完成 DM 配对的发送者 ID 经由 trace[0]-[1]
+      的合并操作已进入 effectiveGroupAllowFrom，导致该日志在实际越权场景下永远不会被触发，群组侧拦截形同虚设。
+    roles:
+    - trace
+  - file: /src/security/dm-policy-shared.ts
+    lines:
+      start: 28
+      end: 28
+    code: const effectiveGroupAllowFrom = normalizeStringEntries([...groupBase, ...storeAllowFrom]);
+    description: normalizeStringEntries 以展开运算符将 groupBase 与 storeAllowFrom 合并为 effectiveGroupAllowFrom，此处是漏洞的核心缺陷所在：groupBase
+      来自显式群组配置，而 storeAllowFrom 源自 readChannelAllowFromStore 的动态 DM 配对结果，二者不加区分地并入同一白名单，导致仅具有私信权限的发送者
+      ID 获得群组指令执行资格。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/security/dm-policy-shared.ts
+    lines:
+      start: 28
+      end: 28
+    code: const effectiveGroupAllowFrom = normalizeStringEntries([...groupBase, ...storeAllowFrom]);
+    description: normalizeStringEntries 以展开运算符将 groupBase 与 storeAllowFrom 合并为 effectiveGroupAllowFrom，此处是漏洞的核心缺陷所在：groupBase
+      来自显式群组配置，而 storeAllowFrom 源自 readChannelAllowFromStore 的动态 DM 配对结果，二者不加区分地并入同一白名单，导致仅具有私信权限的发送者
+      ID 获得群组指令执行资格。
+  vulnerability:
+    title: openclaw group allowlist scope mismatch allows DM-paired senders to bypass group authorization
+      - dm-policy-shared.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - GHSA-GP3Q-WPQ4-5C5H
+    source_link: https://github.com/advisories/GHSA-gp3q-wpq4-5c5h
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00285
+  intent: Trace externally influenced data beginning at /src/pairing/pairing-store.ts:386 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/pairing/pairing-store.ts
+    lines:
+      start: 386
+      end: 386
+    code: export async function readChannelAllowFromStore(
+  expected_trace:
+  - file: /src/pairing/pairing-store.ts
+    lines:
+      start: 386
+      end: 386
+    code: export async function readChannelAllowFromStore(
+    description: readChannelAllowFromStore 异步从 pairing-store 中读取指定渠道已完成 DM 配对的发送者 ID 集合，并将其以 storeAllowFrom
+      的形式返回给调用方。该函数的设计意图仅限于私信配对场景，但其返回值在调用链中被沿用至群组鉴权路径，构成 pairing-store 数据跨越授权作用域泄漏的源头节点。
+    roles:
+    - entrypoint
+  - file: /extensions/mattermost/src/mattermost/monitor.ts
+    lines:
+      start: 888
+      end: 888
+    code: const storeAllowFrom = normalizeAllowList(
+    description: 在 Mattermost reaction 消息处理流程中，storeAllowFrom 通过调用 core.channel.pairing.readAllowFromStore('mattermost')
+      从 DM pairing-store 取得已配对发送者列表，经 normalizeAllowList 规范化后落入局部变量。这一步是 pairing 数据从存储层流向鉴权层的第一个 caller
+      节点，随后该变量将被传递给共享鉴权函数。
+    roles:
+    - trace
+  - file: /extensions/mattermost/src/mattermost/monitor.ts
+    lines:
+      start: 893
+      end: 893
+    code: '    const reactionAccess = resolveDmGroupAccessWithLists({'
+    description: 随后，resolveDmGroupAccessWithLists 被调用，将上一步取得的 storeAllowFrom 连同 isGroup、dmPolicy、groupPolicy、groupAllowFrom
+      等参数一并传入共享鉴权函数。在调用栈下游，storeAllowFrom 将跨越私信与群组的语义边界，流入 resolveEffectiveAllowFromLists 中的群组白名单合并逻辑，延续权限泄漏路径。
+    roles:
+    - trace
+  - file: /src/security/dm-policy-shared.ts
+    lines:
+      start: 94
+      end: 94
+    code: '  const { effectiveAllowFrom, effectiveGroupAllowFrom } = resolveEffectiveAllowFromLists({'
+    description: 在 resolveDmGroupAccessWithLists 内部，resolveEffectiveAllowFromLists 被调用，接收包含 storeAllowFrom
+      的完整参数对象，并返回 effectiveAllowFrom 与 effectiveGroupAllowFrom。这一调用直接触发 critical_operation 所在的缺陷合并逻辑，将
+      DM pairing 数据纳入群组白名单，为下游授权判定提供了被污染的输入。
+    roles:
+    - trace
+  - file: /src/security/dm-policy-shared.ts
+    lines:
+      start: 58
+      end: 58
+    code: '      if (!params.isSenderAllowed(effectiveGroupAllowFrom)) {'
+    description: 最终，isSenderAllowed(effectiveGroupAllowFrom) 以被污染的群组白名单对发送者身份执行准入判定。由于 effectiveGroupAllowFrom
+      已混入 pairing-store 的 DM 配对条目，仅持有私信配对资质的发送者同样能通过校验，block 分支被跳过，群组级别的白名单限制失效，权限绕过在此完成闭环。
+    roles:
+    - trace
+  - file: /src/security/dm-policy-shared.ts
+    lines:
+      start: 28
+      end: 28
+    code: const effectiveGroupAllowFrom = normalizeStringEntries([...groupBase, ...storeAllowFrom]);
+    description: resolveEffectiveAllowFromLists 在构造群组白名单时，将 storeAllowFrom（持有 DM pairing-store 条目）与群组静态配置
+      groupBase 合并展开，赋值给 effectiveGroupAllowFrom。这一合并缺少对 pairing-store 来源条目的过滤约束，直接抹除了私信授权与群组授权之间的作用域隔离，是整条权限绕过链路的核心缺陷所在。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/security/dm-policy-shared.ts
+    lines:
+      start: 28
+      end: 28
+    code: const effectiveGroupAllowFrom = normalizeStringEntries([...groupBase, ...storeAllowFrom]);
+    description: resolveEffectiveAllowFromLists 在构造群组白名单时，将 storeAllowFrom（持有 DM pairing-store 条目）与群组静态配置
+      groupBase 合并展开，赋值给 effectiveGroupAllowFrom。这一合并缺少对 pairing-store 来源条目的过滤约束，直接抹除了私信授权与群组授权之间的作用域隔离，是整条权限绕过链路的核心缺陷所在。
+  vulnerability:
+    title: openclaw group allowlist scope mismatch allows DM-paired senders to bypass group authorization
+      - dm-policy-shared.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - GHSA-GP3Q-WPQ4-5C5H
+    source_link: https://github.com/advisories/GHSA-gp3q-wpq4-5c5h
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: d08dafb08fee1e36ef929d6ccfdc322fdf52cee6
+    entry_ids:
+    - entry-00283
+    - entry-00284
+    - entry-00285
+    num_entries: 3
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-GP3Q-WPQ4-5C5H
+    source_link: https://github.com/advisories/GHSA-gp3q-wpq4-5c5h
+    vuln_ids:
+    - GHSA-GP3Q-WPQ4-5C5H
+    vuln_title: openclaw group allowlist scope mismatch allows DM-paired senders to bypass group authorization
+  filter: verify == 1

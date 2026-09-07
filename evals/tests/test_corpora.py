@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from playground_evals.corpora import CorpusManager, _extract_archive
+from playground_evals.catalog import Project
+from playground_evals.corpora import CorpusManager, _extract_archive, materialize_project_source
 from playground_evals.errors import ValidationError
 from playground_evals.paths import RepositoryPaths
 
@@ -79,3 +80,68 @@ def test_corpus_fetch_checks_out_only_requested_pinned_path(tmp_path: Path) -> N
     checkout = manager.fetch("fixture", ["benchmarks/wanted/file.txt"])
     assert (checkout / "benchmarks" / "wanted" / "file.txt").is_file()
     assert not (checkout / "benchmarks" / "other" / "file.txt").exists()
+    (checkout / "benchmarks" / "wanted" / "file.txt").write_text(
+        "tampered", encoding="utf-8"
+    )
+    with pytest.raises(ValidationError, match="modified tracked files"):
+        manager.require_checkout("fixture")
+
+
+def test_git_project_source_is_pinned_sparse_and_metadata_free(tmp_path: Path) -> None:
+    origin = tmp_path / "origin"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(origin)], check=True)
+    (origin / "src").mkdir(parents=True)
+    (origin / "README.md").write_text("fixture\n", encoding="utf-8")
+    (origin / "src" / "wanted.py").write_text("sink(value)\n", encoding="utf-8")
+    (origin / "src" / "other.py").write_text("not selected\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(origin), "add", "."], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(origin),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            "fixture",
+        ],
+        check=True,
+    )
+    revision = subprocess.run(
+        ["git", "-C", str(origin), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    repository = tmp_path / "playground"
+    lock = repository / "evals" / "corpora" / "corpora.lock.yaml"
+    lock.parent.mkdir(parents=True)
+    lock.write_text(
+        "schema_version: playground.corpora-lock/v1\n"
+        "corpora:\n"
+        "  fixture:\n"
+        f"    url: {origin.as_uri()}\n"
+        f"    revision: {revision}\n"
+        "    sparse_root: src\n",
+        encoding="utf-8",
+    )
+    project = Project(
+        repository / "projects" / "fixture" / "project.yaml",
+        {
+            "id": "fixture",
+            "source": {
+                "kind": "git-repository",
+                "url": origin.as_uri(),
+                "revision": revision,
+                "sparse_paths": ["src/wanted.py"],
+            },
+        },
+    )
+    source = materialize_project_source(project, CorpusManager(RepositoryPaths(repository)))
+    assert (source / "src" / "wanted.py").is_file()
+    assert (source / "README.md").is_file()
+    assert not (source / "src" / "other.py").exists()
+    assert not (source / ".git").exists()

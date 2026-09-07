@@ -1,0 +1,36 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-9p93-7j67-5pc2
+name: VulnGym GHSA-9P93-7J67-5PC2
+description: Human-verified VulnGym trace case for openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: f29c1206cde7121f3632d6bc3386ab9e92263bde
+  sparse_paths:
+  - src/gateway/method-scopes.ts
+  - src/gateway/server-http.ts
+  - src/gateway/session-kill-http.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-9P93-7J67-5PC2
+  vulnerability_ids:
+  - GHSA-9P93-7J67-5PC2
+  upstream_project: openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: f29c1206cde7121f3632d6bc3386ab9e92263bde
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: f29c1206cde7121f3632d6bc3386ab9e92263bde
+  source_path: data/entries.jsonl
+  report_id: GHSA-9P93-7J67-5PC2
+  entry_ids:
+  - entry-00375
+  license: CC-BY-4.0

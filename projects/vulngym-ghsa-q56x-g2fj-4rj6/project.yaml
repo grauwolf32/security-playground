@@ -1,0 +1,35 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-q56x-g2fj-4rj6
+name: VulnGym GHSA-Q56X-G2FJ-4RJ6
+description: Human-verified VulnGym trace case for onnx at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/onnx/onnx
+  revision: bca0315ff3e56bb5847509ca32fadb8d87f680e1
+  sparse_paths:
+  - onnx/external_data_helper.py
+metadata:
+  language: python
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-Q56X-G2FJ-4RJ6
+  vulnerability_ids:
+  - GHSA-Q56X-G2FJ-4RJ6
+  upstream_project: onnx
+  repo_url: https://github.com/onnx/onnx
+  commit_sha: bca0315ff3e56bb5847509ca32fadb8d87f680e1
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: bca0315ff3e56bb5847509ca32fadb8d87f680e1
+  source_path: data/entries.jsonl
+  report_id: GHSA-Q56X-G2FJ-4RJ6
+  entry_ids:
+  - entry-00462
+  - entry-00463
+  license: CC-BY-4.0

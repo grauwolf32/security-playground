@@ -1,0 +1,167 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00308
+  intent: Trace externally influenced data beginning at /src/gateway/server/ws-connection/message-handler.ts:568
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 568
+      end: 568
+    code: '          sharedAuthOk,'
+  expected_trace:
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 568
+      end: 568
+    code: '          sharedAuthOk,'
+    description: resolveConnectAuthState 异步调用的解构赋值中，sharedAuthOk 变量在此被赋值：当客户端以共享密钥（token 或 password）成功通过认证时该值为
+      true。这是本漏洞的入口——该布尔值随后被传入 clearUnboundScopes 的守卫条件，成为绕过 scope 清除的直接依据，使客户端自声明的高权限 scope 得以在后续会话中保留。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 646
+      end: 646
+    code: '          if (scopes.length > 0 && !controlUiAuthPolicy.allowBypass && !sharedAuthOk) {'
+    description: 随后在 clearUnboundScopes 函数体内，此条件是唯一决定是否执行 scopes = [] 清零的分支。!sharedAuthOk 为 false 时整条条件短路，代码跳过
+      scopes 清空，客户端握手时携带的 operator.admin 等自声明高权限 scope 被完整保留，随即流入后续的 RPC 授权检查，构成本漏洞链路的终点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 646
+      end: 646
+    code: '          if (scopes.length > 0 && !controlUiAuthPolicy.allowBypass && !sharedAuthOk) {'
+    description: clearUnboundScopes 函数内的守卫条件由三项组成：scopes 非空、未设置 controlUiAuthPolicy.allowBypass、且 sharedAuthOk
+      为 false。因第三项，任何以共享密钥认证成功的连接都使整个条件短路，跳过 scopes 数组清空，令客户端在握手参数中预置的高权限 scope 直接进入后续授权检查——这是 scope 越权的最终触发点，根因是对
+      sharedAuthOk 连接未施加无条件清除。
+  vulnerability:
+    title: OpenClaw Gateway 未授权提权——设备无关共享令牌连接作用域未校验
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-22172
+    - GHSA-RQPP-RJJ8-7WV8
+    source_link: https://github.com/advisories/GHSA-rqpp-rjj8-7wv8
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00309
+  intent: Trace externally influenced data beginning at /src/gateway/server/ws-connection/message-handler.ts:510
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 510
+      end: 510
+    code: '        let scopes = Array.isArray(connectParams.scopes) ? connectParams.scopes : [];'
+  expected_trace:
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 510
+      end: 510
+    code: '        let scopes = Array.isArray(connectParams.scopes) ? connectParams.scopes : [];'
+    description: WebSocket connect 处理程序通过三目运算取出 connectParams.scopes 并赋给本地变量 scopes，完全信任客户端传入的作用域列表而不做服务端校验。这是整条越权链的污点入口：恶意客户端只需在握手请求中声明
+      operator.admin 等高权限 scope，该值即进入服务端状态。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 571
+      end: 571
+    code: '        } = await resolveConnectAuthState({'
+    description: 随后，resolveConnectAuthState 被异步调用，其返回值通过解构赋值写入多个认证状态字段，其中 sharedAuthOk 标志着共享密钥是否核验通过。该布尔值在调用栈下游将直接影响
+      clearUnboundScopes 的守卫条件，是决定越权是否生效的关键分叉点。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 645
+      end: 645
+    code: '        const clearUnboundScopes = () => {'
+    description: 在调用栈中游，clearUnboundScopes 函数的函数体在此被定义，封装了唯一一处将 scopes 清零的逻辑。然而其守卫条件中包含 !sharedAuthOk，使得共享密钥认证成功路径下该清除永远被跳过，是漏洞的核心缺陷所在。
+    roles:
+    - trace
+    - critical_operation
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 651
+      end: 651
+    code: '        const handleMissingDeviceIdentity = (): boolean => {'
+    description: handleMissingDeviceIdentity 函数在此被定义，其作用是处理缺少设备身份凭据的连接——内部会调用 clearUnboundScopes 以剥除未绑定的
+      scope。由于 clearUnboundScopes 已被 sharedAuthOk 旁路，该函数在共享密钥场景下实际无法完成清除，充当了旁路传递的中间节点。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 702
+      end: 702
+    code: '        if (!handleMissingDeviceIdentity()) {'
+    description: 主流程在此调用 handleMissingDeviceIdentity 并以返回值判断是否继续后续分支。这是服务端建立完整会话前最后一次执行 scope 清除的机会；然而
+      sharedAuthOk 已致使 clearUnboundScopes 空转，高权限 scopes 在此处仍被保留，随即流入下游的 RPC 授权与配对决策。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 801
+      end: 801
+    code: '          shouldSkipBackendSelfPairing({'
+    description: shouldSkipBackendSelfPairing 在此被调用，以当前 scopes 及连接属性决定是否跳过后端自配对流程。此时 scopes 中已含有未经清除的高权限条目，该函数及后续配对逻辑均以被污染的
+      scope 数据为据，越权影响在此沿调用链继续向下蔓延。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 1112
+      end: 1112
+    code: '        setClient(nextClient);'
+    description: setClient(nextClient) 将完成配置的客户端对象写入会话，标志 WebSocket 握手正式结束。此时 nextClient 携带的 scopes 仍含未被清除的高权限条目，越权
+      scope 随客户端注册而固化为持久化的会话权限，攻击者借此获得对网关的管理员级操作能力。
+    roles:
+    - trace
+  critical_operation:
+    file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 645
+      end: 645
+    code: '        const clearUnboundScopes = () => {'
+    description: clearUnboundScopes 函数在此处被定义，其内部以三重条件（scopes 非空、非控制面授权豁免、且 sharedAuthOk 为假）来决定是否将 scopes
+      清零。当连接以共享密钥认证成功时 sharedAuthOk 为真，条件不成立，客户端自声明的高权限 scope 因此原样留存——这是漏洞的核心触发节点。
+  vulnerability:
+    title: OpenClaw Gateway 未授权提权——设备无关共享令牌连接作用域未校验
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-22172
+    - GHSA-RQPP-RJJ8-7WV8
+    source_link: https://github.com/advisories/GHSA-rqpp-rjj8-7wv8
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 55f47e5ce658bf3bdcb3eac3a2a5b4ed4aa9f5ce
+    entry_ids:
+    - entry-00308
+    - entry-00309
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-RQPP-RJJ8-7WV8
+    source_link: https://github.com/advisories/GHSA-rqpp-rjj8-7wv8
+    vuln_ids:
+    - CVE-2026-22172
+    - GHSA-RQPP-RJJ8-7WV8
+    vuln_title: OpenClaw Gateway 未授权提权——设备无关共享令牌连接作用域未校验
+  filter: verify == 1

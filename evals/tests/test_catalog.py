@@ -10,7 +10,12 @@ from playground_evals.yamlio import load_yaml
 def test_catalog_is_valid_and_migration_is_complete(catalog: Catalog) -> None:
     assert catalog.validate() == []
     projects = catalog.projects()
-    assert len(projects) == 33
+    vulngym_projects = [
+        project for project in projects if project.data["metadata"].get("benchmark") == "vulngym"
+    ]
+    migrated_projects = [project for project in projects if project not in vulngym_projects]
+    assert len(migrated_projects) == 33
+    assert len(vulngym_projects) == 178
     assert {project.id for project in projects} >= {
         "widget-service",
         "vulnyapi",
@@ -25,7 +30,7 @@ def test_catalog_is_valid_and_migration_is_complete(catalog: Catalog) -> None:
     case_kinds: dict[str, int] = {}
     legacy_openapi_count = 0
     seed_count = 0
-    for project in projects:
+    for project in migrated_projects:
         if "findings" in project.data.get("ground_truth", {}):
             findings = load_yaml(project.referenced("ground_truth", "findings"))["findings"]
             location_finding_count += sum(bool(item.get("locations")) for item in findings)
@@ -55,6 +60,19 @@ def test_catalog_is_valid_and_migration_is_complete(catalog: Catalog) -> None:
     }
     assert legacy_openapi_count == 4
     assert seed_count == 21
+
+    vulngym_cases = [
+        case
+        for project in vulngym_projects
+        for case in load_yaml(project.referenced("cases", "trace"))["cases"]
+    ]
+    assert len(vulngym_cases) == 393
+    assert len({case["id"] for case in vulngym_cases}) == 393
+    assert all("description" not in case["entrypoint"] for case in vulngym_cases)
+    assert all(case["expected_trace"] for case in vulngym_cases)
+    assert all(case["critical_operation"] for case in vulngym_cases)
+    assert all(project.source["kind"] == "git-repository" for project in vulngym_projects)
+    assert all(project.source["sparse_paths"] for project in vulngym_projects)
 
 
 def test_cve_sources_are_pinned_not_vendored(catalog: Catalog) -> None:

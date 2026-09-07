@@ -1,0 +1,12 @@
+schema_version: playground.audit-ground-truth/v1
+mode: operation-tracing
+expected_global_gaps: [unsupported-webhook:inventoryChanged]
+items:
+  - label: POST /widgets
+    ordinal: 0
+    accepted_statuses: [traced-complete]
+    required_completed: [operation-resolution]
+  - label: GET /widgets/{widget_id}
+    ordinal: 1
+    accepted_statuses: [traced-complete]
+    required_completed: [operation-resolution]

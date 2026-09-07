@@ -1,0 +1,46 @@
+openapi: 3.1.0
+info:
+  title: Widget Service
+  version: 1.0.0
+paths:
+  /widgets:
+    post:
+      operationId: createWidget
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WidgetCreate'}
+      responses:
+        "201": {description: Widget created}
+  /widgets/{widget_id}:
+    get:
+      operationId: getWidget
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: widget_id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "200": {description: Widget returned}
+        "404": {description: Widget not found}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer}
+  schemas:
+    WidgetCreate:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+webhooks:
+  inventoryChanged:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        "204": {description: Event accepted}

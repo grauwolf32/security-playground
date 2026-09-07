@@ -1,0 +1,39 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-3prp-9gf7-4rxx
+name: VulnGym GHSA-3PRP-9GF7-4RXX
+description: Human-verified VulnGym trace case for FlowiseAI/Flowise at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/FlowiseAI/Flowise
+  revision: 9d6a41677759699e886750683ce7753f026b8418
+  sparse_paths:
+  - packages/server/src/Interface.DocumentStore.ts
+  - packages/server/src/controllers/documentstore/index.ts
+  - packages/server/src/services/documentstore/index.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-3PRP-9GF7-4RXX
+  vulnerability_ids:
+  - CVE-2026-41277
+  - GHSA-3PRP-9GF7-4RXX
+  upstream_project: FlowiseAI/Flowise
+  repo_url: https://github.com/FlowiseAI/Flowise
+  commit_sha: 9d6a41677759699e886750683ce7753f026b8418
+  verified_entries: 3
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 9d6a41677759699e886750683ce7753f026b8418
+  source_path: data/entries.jsonl
+  report_id: GHSA-3PRP-9GF7-4RXX
+  entry_ids:
+  - entry-00489
+  - entry-00490
+  - entry-00491
+  license: CC-BY-4.0

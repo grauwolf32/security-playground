@@ -1,0 +1,144 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00087
+  intent: Trace externally influenced data beginning at /packages/cli/src/webhooks/webhook-helpers.ts:356
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/cli/src/webhooks/webhook-helpers.ts
+    lines:
+      start: 356
+      end: 356
+    code: export async function executeWebhook(
+  expected_trace:
+  - file: /packages/cli/src/webhooks/webhook-helpers.ts
+    lines:
+      start: 356
+      end: 356
+    code: export async function executeWebhook(
+    description: executeWebhook 是 webhook-helpers.ts 中处理工作流 webhook 触发的顶层入口函数，负责接收外部 HTTP 请求、初始化执行上下文，并依次调用
+      parseRequestBody 和节点执行逻辑。在漏洞链路中，此函数是恶意 JSON 请求进入系统的第一道边界，且未对请求 Content-Type 施加强制性约束，使得后续处理流程可能接收到非
+      multipart 格式的伪造文件数据。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/cli/src/webhooks/webhook-helpers.ts
+    lines:
+      start: 440
+      end: 440
+    code: "\t\tawait parseRequestBody(req, workflowStartNode, workflow, executionMode, additionalKeys);"
+    description: parseRequestBody(req, ...) 在 executeWebhook 内部（第 440 行）被调用，标志着从 executeWebhook 主体流向 parseRequestBody
+      函数的跨函数边界。随后在 parseRequestBody 中，根据 req.contentType 分支决定解析策略；当请求 Content-Type 为 application/json
+      时，原始 JSON body 直接写入 req.body，绕过 multipart 解析阶段，为伪造的 files 字段原样传入下游奠定基础。
+    roles:
+    - trace
+  - file: /packages/cli/src/webhooks/webhook-helpers.ts
+    lines:
+      start: 860
+      end: 860
+    code: "\tconst { contentType } = req;"
+    description: contentType 在 parseRequestBody 内部被从 req 中解构读取，用于决定后续采用 multipart 还是 JSON 解析分支。此步骤处于从
+      executeWebhook 调用流向 parseRequestBody 内部逻辑的路径上，是整个链路中唯一可依据 Content-Type 拒绝非法请求的判断点；在漏洞场景下，此处的分支逻辑错误地允许
+      JSON 请求中的 files 字段绕过磁盘路径生成机制。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 616
+      end: 616
+    code: "\tconst returnItem = await prepareFormReturnItem(context, formFields, mode, useWorkflowTimezone);"
+    description: prepareFormReturnItem 被 Form 节点处理函数（第 616 行）调用，负责将请求体中的表单字段和文件信息转换为 n8n 工作流返回数据项。在调用栈下游，此步骤标志着控制流从
+      CLI 的 webhook-helpers 层流入 nodes-base 的 Form 工具函数层；随后函数内部将通过 context.getBodyData() 读取请求体，此时请求体中可能包含攻击者注入的
+      files 对象。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 355
+      end: 355
+    code: "\tconst bodyData = (context.getBodyData().data as IDataObject) ?? {};"
+    description: bodyData 通过 context.getBodyData().data 从请求上下文中提取表单 body 数据，并以 IDataObject 类型断言接收。此步骤位于
+      prepareFormReturnItem 函数体内，是从调用方传入的执行上下文流向函数内部数据读取逻辑的关键节点；在漏洞场景下，当请求为 application/json 时，bodyData
+      中的 files 字段直接来自攻击者构造的 JSON，随后向下游 files 迭代逻辑传递，不存在来源校验。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 365
+      end: 365
+    code: "\tfor (const key of Object.keys(files)) {"
+    description: Object.keys(files) 遍历 files 对象的所有键，逐一为每个键构建 processFiles 数组并准备后续 copyBinaryFile 调用。在调用栈中，此循环位于
+      prepareFormReturnItem 内部，从前一步解析得到的 bodyData 向下流向文件处理逻辑；在漏洞链路中，此处是攻击者注入的 files 字段被正式迭代的起点，其中每个键对应的
+      filepath 均可为任意服务器路径。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 391
+      end: 391
+    code: "\t\tfor (const file of processFiles) {"
+    description: processFiles 内循环对单个文件字段下的每个文件项进行逐一处理，负责提取 file.filepath 并驱动后续文件读取操作。此步骤是从 files 键级迭代深入到单个文件对象处理的嵌套调用路径；随后在循环体内，每个
+      file.filepath 将被传递给 copyBinaryFile，当 filepath 为攻击者伪造的服务器路径时，将在下游触发对该路径的实际磁盘读取。
+    roles:
+    - trace
+  - file: /packages/core/src/binary-data/binary-data.service.ts
+    lines:
+      start: 79
+      end: 79
+    code: "\t\t\tbinaryData.data = await readFile(filePath, { encoding: BINARY_ENCODING });"
+    description: 'readFile(filePath, { encoding: BINARY_ENCODING }) 在 binary-data.service.ts 内被执行，以 base64
+      编码读取 filePath 所指磁盘文件并将内容写入 binaryData.data。此步骤是从 copyBinaryFile 调用流向底层文件系统 I/O 的最深层节点；在调用栈下游，filePath
+      来自上游未经来源校验的攻击者输入，此处执行即意味着对任意可读服务器文件的实际读取。'
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 398
+      end: 398
+    code: "\t\t\treturnItem.binary![binaryPropertyName] = await context.nodeHelpers.copyBinaryFile("
+    description: returnItem.binary![binaryPropertyName] 在 processFiles 循环体中被赋值，调用 context.nodeHelpers.copyBinaryFile
+      并将目标文件内容挂载到返回项的 binary 属性。作为 trace 的终止节点，此步骤承接来自内层 processFiles 循环的 file 对象，将 filePath 向下传入 binary-data.service
+      的 readFile；与 critical_operation 一致，这是服务器任意文件内容被编码并流向工作流响应的汇聚点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 398
+      end: 398
+    code: "\t\t\treturnItem.binary![binaryPropertyName] = await context.nodeHelpers.copyBinaryFile("
+    description: returnItem.binary![binaryPropertyName] 通过 context.nodeHelpers.copyBinaryFile 调用将指定路径的文件内容以
+      base64 编码写入工作流返回项的 binary 字段。copyBinaryFile 内部最终执行 readFile(filePath)，而 filePath 在漏洞链路末端来自未经校验的攻击者输入；此处是整条漏洞链路的终点，任意可读文件内容在此被编码并附加到工作流响应中返回给请求方。
+  vulnerability:
+    title: n8n Form Trigger `prepareFormReturnItem` Content-Type Confusion Allows Unauthenticated Arbitrary
+      File Read
+    category_l1: 路径遍历 / 任意文件读取
+    category_l2: Content-Type 混淆导致的路径穿越
+    ids:
+    - CVE-2026-21858
+    - GHSA-V4PR-FM98-W9PG
+    source_link: https://github.com/advisories/GHSA-v4pr-fm98-w9pg
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: e45a4b1073d85d04d6455a4f18482838a7840124
+    entry_ids:
+    - entry-00087
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: n8n
+    repo_url: https://github.com/n8n-io/n8n
+    report_id: GHSA-V4PR-FM98-W9PG
+    source_link: https://github.com/advisories/GHSA-v4pr-fm98-w9pg
+    vuln_ids:
+    - CVE-2026-21858
+    - GHSA-V4PR-FM98-W9PG
+    vuln_title: n8n Form Trigger `prepareFormReturnItem` Content-Type Confusion Allows Unauthenticated
+      Arbitrary File Read
+  filter: verify == 1

@@ -1,0 +1,109 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00231
+  intent: Trace externally influenced data beginning at /src/config/env-vars.ts:12 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/config/env-vars.ts
+    lines:
+      start: 12
+      end: 12
+    code: '    for (const [key, value] of Object.entries(envConfig.vars)) {'
+  expected_trace:
+  - file: /src/config/env-vars.ts
+    lines:
+      start: 12
+      end: 12
+    code: '    for (const [key, value] of Object.entries(envConfig.vars)) {'
+    description: collectConfigEnvVars 函数在遍历 envConfig.vars 时，逐一取出配置文件中用户可自由设置的键值对。此处没有对 value 做任何字符校验，含有
+      cmd.exe 元字符的字符串将被原样纳入 entries 对象，从而成为整条命令注入链路的污点起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/commands/daemon-install-helpers.ts
+    lines:
+      start: 69
+      end: 72
+    code: "  const environment: Record<string, string | undefined> = {\n    ...collectConfigEnvVars(params.config),\n\
+      \  };\n  Object.assign(environment, serviceEnvironment);"
+    description: 随后，buildGatewayInstallPlan 调用 collectConfigEnvVars(params.config) 并以展开运算符将返回的条目合并到新构造的
+      environment 对象，再通过 Object.assign 叠加 serviceEnvironment。此步骤是从 caller（buildGatewayInstallPlan）流向 callee（collectConfigEnvVars）后回收结果的环节，含有潜在恶意字符的键值对在此被聚合进统一映射，准备传入安装服务。
+    roles:
+    - trace
+  - file: /src/commands/daemon-install-helpers.ts
+    lines:
+      start: 74
+      end: 74
+    code: '  return { programArguments, workingDirectory, environment };'
+    description: 在调用栈同层，此 return 语句将 buildGatewayInstallPlan 已组装好的 environment 对象包含在返回结构中，交还给上层 caller。这是污点数据越过模块边界的关键节点：携带未经转义字符的
+      environment 在此被封装并暴露，后续步骤将其作为参数传入守护进程安装入口，延续向下传播的路径。
+    roles:
+    - trace
+  - file: /src/cli/daemon-cli/install.ts
+    lines:
+      start: 168
+      end: 173
+    code: "      await service.install({\n        env: process.env,\n        stdout,\n        programArguments,\n\
+      \        workingDirectory,\n        environment,"
+    description: 随后，CLI 安装命令经由 service.install() 将含有污点值的 environment 字段连同程序参数一起向下传递。此处是从 CLI 层 caller（install
+      命令）流向服务层 callee（service.install）的衔接点，environment 对象在未经任何净化的情况下跨越了 CLI 与守护进程安装模块的边界，污点数据得以进一步下沉至脚本生成逻辑。
+    roles:
+    - trace
+  - file: /src/daemon/schtasks.ts
+    lines:
+      start: 189
+      end: 194
+    code: "  const script = buildTaskScript({\n    description: taskDescription,\n    programArguments,\n\
+      \    workingDirectory,\n    environment,\n  });"
+    description: 在调用栈下游，installScheduledTask 将 environment 传入 buildTaskScript，启动批处理脚本的实际构造过程。此步骤是从 caller（installScheduledTask）流向
+      callee（buildTaskScript）的转折点，携带恶意元字符的环境变量值在此被正式交付给脚本构造函数，即将被逐行写入计划任务脚本文件，漏洞利用链路进入最终阶段。
+    roles:
+    - trace
+  - file: /src/daemon/schtasks.ts
+    lines:
+      start: 160
+      end: 160
+    code: '      lines.push(`set ${key}=${value}`);'
+    description: 作为调用链的终点，buildTaskScript 内部循环在此将每个环境变量以裸露格式直接拼接进 Windows 批处理脚本行，与 critical_operation
+      所标注的危害点重合。此步骤是从上层 caller（installScheduledTask）流入 buildTaskScript 循环体内的最终写入操作，未经转义的元字符在此被固化为可执行批处理指令，命令注入在这一步最终完成。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/daemon/schtasks.ts
+    lines:
+      start: 160
+      end: 160
+    code: '      lines.push(`set ${key}=${value}`);'
+    description: buildTaskScript 在生成 Windows 计划任务批处理脚本时，以模板字符串将键名与值直接拼接为 set KEY=VALUE 形式并追加到脚本行列表。value
+      中残留的 cmd.exe 元字符未经任何转义或引号保护，批处理脚本因此被写入恶意指令；当计划任务触发执行时，cmd.exe 将解析并运行注入的额外命令。这是整条漏洞链路的最终危害点。
+  vulnerability:
+    title: openclaw Windows 计划任务脚本生成命令注入 (CVE-2026-22176)
+    category_l1: 命令注入
+    category_l2: 脚本生成注入
+    ids:
+    - CVE-2026-22176
+    - GHSA-PJ5X-38RW-6FPH
+    source_link: https://github.com/advisories/GHSA-pj5x-38rw-6fph
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: c45f3c5b004c8d63dc0e282e2176f8c9355d24f1
+    entry_ids:
+    - entry-00231
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-PJ5X-38RW-6FPH
+    source_link: https://github.com/advisories/GHSA-pj5x-38rw-6fph
+    vuln_ids:
+    - CVE-2026-22176
+    - GHSA-PJ5X-38RW-6FPH
+    vuln_title: openclaw Windows 计划任务脚本生成命令注入 (CVE-2026-22176)
+  filter: verify == 1

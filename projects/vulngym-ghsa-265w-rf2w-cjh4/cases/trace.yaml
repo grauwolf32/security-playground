@@ -1,0 +1,151 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00437
+  intent: Trace externally influenced data beginning at /server/src/routes/agents.ts:1870 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /server/src/routes/agents.ts
+    lines:
+      start: 1870
+      end: 1870
+    code: '  router.patch("/agents/:id", validate(updateAgentSchema), async (req, res) => {'
+  expected_trace:
+  - file: /server/src/routes/agents.ts
+    lines:
+      start: 1870
+      end: 1870
+    code: '  router.patch("/agents/:id", validate(updateAgentSchema), async (req, res) => {'
+    description: router.patch 在此注册 PATCH /agents/:id 端点，validate(updateAgentSchema) 对请求体顶层结构做模式校验，但 adapterConfig
+      对应的 schema 类型为 z.record(z.unknown())，允许任意子字段透传而不做值域限制。路由接收外部 HTTP 请求后将控制权交给异步处理器，是漏洞链路的外部入口：携带恶意
+      workspaceStrategy.provisionCommand 的请求体从此被接纳进入服务端处理流程。
+    roles:
+    - entrypoint
+    - trace
+  - file: /server/src/routes/agents.ts
+    lines:
+      start: 1877
+      end: 1877
+    code: '    await assertCanUpdateAgent(req, existing);'
+    description: 路由处理器随即调用 assertCanUpdateAgent，从身份验证层流向权限校验分支。assertCanUpdateAgent 在 actorAgent.id 与
+      existing.id 相同时提前返回，仅完成了身份匹配校验，未检查请求体中哪些字段允许被 agent 自身写入。这一步是漏洞链路的权限门控缺口：对 workspaceStrategy.provisionCommand
+      等宿主执行敏感字段缺少字段级授权检查，使得后续对 adapterConfig 的全量合并得以无障碍通过。
+    roles:
+    - trace
+  - file: /server/src/routes/agents.ts
+    lines:
+      start: 1887
+      end: 1887
+    code: '    if (hasOwn(patchData, "adapterConfig")) {'
+    description: 紧接权限校验放行之后，路由处理器进入 adapterConfig 分支。hasOwn 仅判断 patchData 中是否存在 adapterConfig 键，命中后将整个
+      adapterConfig 对象纳入合并数据，不对其内部字段（包括 workspaceStrategy.provisionCommand）执行白名单筛选或字段移除。这一步从权限检查层流向数据合并层，是不可信
+      provisionCommand 在写入数据库前经过的最后一道形同虚设的校验节点。
+    roles:
+    - trace
+  - file: /server/src/routes/agents.ts
+    lines:
+      start: 1967
+      end: 1967
+    code: '    const agent = await svc.update(id, patchData, {'
+    description: 数据合并完成后，路由处理器调用 svc.update，将携带未过滤 adapterConfig 的 patchData 传递给服务层持久化逻辑。svc.update 将
+      patchData 中的 adapterConfig（含 workspaceStrategy.provisionCommand）写入数据库，覆盖该 agent 原有的配置。这一步从路由层流向服务层，完成了不可信命令字符串从
+      HTTP 请求体到数据库存储的跨域传递，为后续 wakeup 触发时读取并执行该命令埋下伏笔。
+    roles:
+    - trace
+  - file: /server/src/services/workspace-runtime.ts
+    lines:
+      start: 980
+      end: 980
+    code: 'export async function realizeExecutionWorkspace(input: {'
+    description: POST /wakeup 触发后，调用链从 wakeup 处理器流向 realizeExecutionWorkspace 函数入口。该函数接收包含 config.workspaceStrategy
+      的 input 参数，其内容直接来源于数据库中持久化的 agent 配置。这一步是漏洞链路的激活节点：此前通过 PATCH 写入数据库的恶意 provisionCommand 随 config
+      被读出，从静态存储状态转变为即将被解析和执行的运行时输入数据。
+    roles:
+    - trace
+  - file: /server/src/services/workspace-runtime.ts
+    lines:
+      start: 987
+      end: 987
+    code: '  const rawStrategy = parseObject(input.config.workspaceStrategy);'
+    description: 在 realizeExecutionWorkspace 内部，parseObject 从 input.config.workspaceStrategy 提取原始策略对象并赋值给
+      rawStrategy。parseObject 仅执行类型转换，不对 strategy 中的字段名或字段值做任何验证或清理，provisionCommand 以原始字符串形式完整保留在 rawStrategy
+      中。这一步从工作区构建入口流向策略解析层，是不可信命令字符串在运行时被实例化为局部变量的中间传递节点。
+    roles:
+    - trace
+  - file: /server/src/services/workspace-runtime.ts
+    lines:
+      start: 1044
+      end: 1044
+    code: '    await provisionExecutionWorktree({'
+    description: realizeExecutionWorkspace 随后将携带 rawStrategy 的参数传入 provisionExecutionWorktree，从工作区构建逻辑流向具体的工作树配置函数。rawStrategy（含
+      provisionCommand）作为 strategy 字段完整传入，provisionExecutionWorktree 负责解析该策略并依据其中的 provisionCommand 执行预置操作。这一步是不可信
+      provisionCommand 跨越策略配置域进入命令执行域的函数间调用边界，是注入数据进入执行前的最后一次跨函数传递。
+    roles:
+    - trace
+  - file: /server/src/services/workspace-runtime.ts
+    lines:
+      start: 901
+      end: 901
+    code: '  const provisionCommand = asString(input.strategy.provisionCommand, "").trim();'
+    description: 在 provisionExecutionWorktree 内部，asString 从 input.strategy.provisionCommand 提取命令字符串，trim()
+      仅去除首尾空白字符，不做危险字符过滤、允许列表校验或转义处理，结果赋给局部变量 provisionCommand。这一步从策略对象解析流向命令字符串具体化，将攻击者控制的原始值形态化为可直接传入
+      shell 的字符串，是注入数据在进入 recordWorkspaceCommandOperation 和 runWorkspaceCommand 之前被最终固定为执行载荷的关键节点。
+    roles:
+    - trace
+  - file: /server/src/services/workspace-runtime.ts
+    lines:
+      start: 905
+      end: 905
+    code: '  await recordWorkspaceCommandOperation(input.recorder, {'
+    description: provisionExecutionWorktree 调用 recordWorkspaceCommandOperation，将 provisionCommand 封装进操作记录结构，recorder
+      负责日志记录，内部回调随即触发 runWorkspaceCommand 执行。recorder 不对命令内容做二次校验或拦截。这一步从工作树配置函数流向命令操作记录与执行层，是 provisionCommand
+      进入 runWorkspaceCommand → executeProcess 执行通道前的过渡调用，确认命令将无修改地向下传递至最终的 shell 执行点。
+    roles:
+    - trace
+  - file: /server/src/services/workspace-runtime.ts
+    lines:
+      start: 746
+      end: 746
+    code: '  const proc = await executeProcess({'
+    description: 最终由 runWorkspaceCommand 调用 executeProcess，以 /bin/sh 为命令、以 ["-c", input.command] 为参数构造进程，通过
+      spawn 在宿主机上启动子进程；provisionCommand 字符串作为 shell 指令被原样解释执行，其中的任意 shell 语法均可生效。这一步是整条漏洞链路的终点：自 PATCH
+      请求写入的任意 shell 命令在此完成 OS 级执行，实现对服务器宿主机的远程代码执行。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /server/src/services/workspace-runtime.ts
+    lines:
+      start: 746
+      end: 746
+    code: '  const proc = await executeProcess({'
+    description: runWorkspaceCommand 在此调用 executeProcess，以 /bin/sh 为可执行程序、以 "-c" 加 input.resolvedCommand（或
+      input.command）为参数启动子进程，整个命令字符串不经任何过滤或转义直接传入。这是整条漏洞链路的命令执行汇聚点：provisionCommand 中的任意 shell 语法在此被宿主机原样解释执行，构成
+      OS 命令注入的最终触发位置。
+  vulnerability:
+    title: OS Command Injection via adapterConfig.workspaceStrategy.provisionCommand in PATCH /agents/:id
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - GHSA-265W-RF2W-CJH4
+    source_link: https://github.com/advisories/GHSA-265w-rf2w-cjh4
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 50cd76d8a3f2fc06d1a5af63840abd3d7a1bcd02
+    entry_ids:
+    - entry-00437
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: paperclipai/paperclip
+    repo_url: https://github.com/paperclipai/paperclip
+    report_id: GHSA-265W-RF2W-CJH4
+    source_link: https://github.com/advisories/GHSA-265w-rf2w-cjh4
+    vuln_ids:
+    - GHSA-265W-RF2W-CJH4
+    vuln_title: OS Command Injection via adapterConfig.workspaceStrategy.provisionCommand in PATCH /agents/:id
+  filter: verify == 1

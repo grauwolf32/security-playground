@@ -1,0 +1,231 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00189
+  intent: Trace externally influenced data beginning at /packages/@n8n/nodes-langchain/nodes/trigger/ChatTrigger/ChatTrigger.node.ts:819
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/@n8n/nodes-langchain/nodes/trigger/ChatTrigger/ChatTrigger.node.ts
+    lines:
+      start: 819
+      end: 819
+    code: "\t\t\t\t\tallowedFilesMimeTypes: options.allowedFilesMimeTypes,"
+  expected_trace:
+  - file: /packages/@n8n/nodes-langchain/nodes/trigger/ChatTrigger/ChatTrigger.node.ts
+    lines:
+      start: 819
+      end: 819
+    code: "\t\t\t\t\tallowedFilesMimeTypes: options.allowedFilesMimeTypes,"
+    description: allowedFilesMimeTypes 字段从工作流节点选项对象 options 中读取用户可控字符串，不加任何校验或净化地传入 createPage() 调用的参数对象，是不可信值进入页面渲染管线的原始注入点，也是整个存储型
+      XSS 漏洞链路的起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/@n8n/nodes-langchain/nodes/trigger/ChatTrigger/ChatTrigger.node.ts
+    lines:
+      start: 807
+      end: 807
+    code: "\t\t\t\tconst page = createPage({"
+    description: 随后 createPage() 在 ChatTrigger.node.ts 中被调用，整个包含 allowedFilesMimeTypes 的配置对象以参数形式从 caller
+      流向 templates.ts 中的 callee；这一调用是用户可控值跨越模块边界、进入 HTML/JS 模板渲染函数的关键跳转，决定了后续净化逻辑将由 templates.ts 独立承担。
+    roles:
+    - trace
+  - file: /packages/@n8n/nodes-langchain/nodes/trigger/ChatTrigger/templates.ts
+    lines:
+      start: 80
+      end: 80
+    code: "\tconst sanitizedAllowedFilesMimeTypes = allowedFilesMimeTypes?.toString() ?? '';"
+    description: 在调用栈下游的 templates.ts 中，sanitizedAllowedFilesMimeTypes 对上游传入的 allowedFilesMimeTypes 仅执行
+      .toString()，以可选链防空后赋值；toString() 不过滤 HTML 特殊字符或 </script> 序列，净化效果形同虚设，使后续模板嵌入步骤直接面对含恶意 payload 的字符串。
+    roles:
+    - trace
+  - file: /packages/@n8n/nodes-langchain/nodes/trigger/ChatTrigger/templates.ts
+    lines:
+      start: 158
+      end: 158
+    code: "\t\t\t\t\t\tallowedFilesMimeTypes: ${JSON.stringify(sanitizedAllowedFilesMimeTypes)},"
+    description: 链路终点：JSON.stringify(sanitizedAllowedFilesMimeTypes) 在模板字符串内将仅经过 toString() 处理的值嵌入 script
+      type=module 块中，与 critical_operation 锚点完全重合；JSON.stringify 不转义 </script> 序列，含有该标签的字符串可终结当前脚本块并在 HTML
+      文档流中插入后续节点，完成存储型 XSS 的触发。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/@n8n/nodes-langchain/nodes/trigger/ChatTrigger/templates.ts
+    lines:
+      start: 158
+      end: 158
+    code: "\t\t\t\t\t\tallowedFilesMimeTypes: ${JSON.stringify(sanitizedAllowedFilesMimeTypes)},"
+    description: templates.ts 的模板字符串中，JSON.stringify(sanitizedAllowedFilesMimeTypes) 将经过 toString() 的值直接序列化后嵌入
+      script type=module 块内的 JS 对象字面量；由于 JSON.stringify 不转义 </script> 序列，含有此类序列的字符串可突破脚本上下文边界，在页面中注入任意脚本，是漏洞链路中最终触发
+      XSS 的关键步骤。
+  vulnerability:
+    title: n8n 工作流节点存储型 XSS (CVE-2026-27578) - templates.ts
+    category_l1: XSS
+    category_l2: 存储型XSS
+    ids:
+    - CVE-2026-27578
+    - GHSA-2P9H-RQJW-GM92
+    source_link: https://github.com/advisories/GHSA-2p9h-rqjw-gm92
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00190
+  intent: Trace externally influenced data beginning at /packages/cli/src/webhooks/webhook-helpers.ts:849
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/cli/src/webhooks/webhook-helpers.ts
+    lines:
+      start: 849
+      end: 849
+    code: 'data: {'
+  expected_trace:
+  - file: /packages/cli/src/webhooks/webhook-helpers.ts
+    lines:
+      start: 849
+      end: 849
+    code: 'data: {'
+    description: 'responseCallback 调用处，data: { 开启回调参数中的 data 子对象，将 Webhook 响应的核心字段封装为结构体。与此同时，调用链携带的 responseHeader（源自工作流节点的自定义配置）随整个参数对象被传入下游，标志着
+      helpers 层向 handler 层转发响应载荷与用户自定义头的起始位置。'
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/cli/src/webhooks/webhook-helpers.ts
+    lines:
+      start: 850
+      end: 850
+    code: 'message:'
+    description: 'message: 紧随 data: { 之后定义 data 子对象的消息文本字段，完成 helpers 层回调参数的数据结构组装。随后，包含 responseHeader
+      的完整参数包从 responseCallback 的调用处向调用栈下游流出，进入 webhook-request-handler.ts 的 sendLegacyResponse 函数，message
+      字段的存在标志该数据封装阶段结束。'
+    roles:
+    - trace
+  - file: /packages/cli/src/webhooks/webhook-request-handler.ts
+    lines:
+      start: 167
+      end: 167
+    code: ) {
+    description: sendLegacyResponse 函数签名的闭括号处为函数体入口，函数在此正式接收来自 helpers 层的全部调用参数，其中包括源自工作流节点配置的 responseHeader。在调用栈下游，函数体将对
+      responseHeader 进行存在性检查，并据此决定是否触发 setResponseHeaders 将头键值对写入 Express 响应。
+    roles:
+    - trace
+  - file: /packages/cli/src/webhooks/webhook-request-handler.ts
+    lines:
+      start: 169
+      end: 169
+    code: if (responseHeader) {
+    description: trace 终点：经 helpers 层封装后传入的 responseHeader 在此被消费，存在性检查通过后 setResponseHeaders 将全部键值对写入
+      Express 响应，污点从工作流节点配置完整流到 HTTP 响应头，CSP 沙盒头在此被覆盖失效。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/cli/src/webhooks/webhook-request-handler.ts
+    lines:
+      start: 169
+      end: 169
+    code: if (responseHeader) {
+    description: sendLegacyResponse 函数体内，if (responseHeader) { 对传入参数进行存在性判断，条件成立即调用 setResponseHeaders，将全部用户自定义头键值对无校验地写入
+      Express 响应对象。来自工作流节点配置的 content-security-policy 头因此得以覆盖系统沙盒 CSP，此判断是 CSP 绕过链路中的关键触发点。
+  vulnerability:
+    title: n8n 工作流节点存储型 XSS (CVE-2026-27578) - webhook-request-handler.ts
+    category_l1: XSS
+    category_l2: 存储型XSS
+    ids:
+    - CVE-2026-27578
+    - GHSA-2P9H-RQJW-GM92
+    source_link: https://github.com/advisories/GHSA-2p9h-rqjw-gm92
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00191
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/Form/utils/utils.ts:133
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 133
+      end: 133
+    code: "\t\tif (field.fieldType === 'hiddenField') {"
+  expected_trace:
+  - file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 133
+      end: 133
+    code: "\t\tif (field.fieldType === 'hiddenField') {"
+    description: prepareFormFields 的 map 回调依字段类型分叉处理，此行判断当前字段是否为 hiddenField 并将其导入简单标签赋值逻辑。在漏洞路由链中，与此分支并列的
+      html 类型分支在上游已完成宽松白名单净化并将结果写入 field.html；该条件节点在结构上紧邻 html 危险处理路径，两条路径共处同一 map 回调，体现了同一函数内不同字段类型所受净化约束的显著差异。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 135
+      end: 135
+    code: "\t\t}"
+    description: 随后，hiddenField 条件处理块在此闭合，将从 fieldLabel 赋值路径归并至 return field 语句；从 caller 流向 callee 的视角看，此步骤是
+      hiddenField 处理单元的内部出口边界。html 字段的宽松 sanitizeHtml 调用与 field.html 赋值已在上游 130 行完成；该闭合符在 map 回调内将两类字段的处理路径在代码结构上显式分隔，标志着字段类型路由阶段的局部终结。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 139
+      end: 139
+    code: '};'
+    description: 在调用栈下游，prepareFormFields 箭头函数整体在此闭合，将 map 处理后的字段数组返回给调用方，完成函数执行上下文的退出。在漏洞路径上，html 字段经宽松白名单过滤写入
+      field.html 的核心 sink 操作全部在函数体内完成；此步骤是从函数内部流向模块作用域的过渡边界，随后控制流进入 sanitizeCustomCss 等独立函数的声明区域，标志着字段预处理阶段的终结。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 141
+      end: 141
+    code: 'export function sanitizeCustomCss(css: string | undefined): string | undefined {'
+    description: 在调用栈下游，sanitizeCustomCss 函数定义在此出现，是 prepareFormFields 闭合后模块级执行流的直接衔接点；从 caller 流向 callee
+      的视角看，此处是从字段预处理净化域流向 CSS 净化域的架构跨越节点。函数体内采用空 allowedTags 与空 allowedAttributes 的严格配置，与 html 字段所经历的宽松富媒体白名单形成终态对比，trace
+      链路在此完成净化策略差异维度的闭环。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/nodes-base/nodes/Form/utils/utils.ts
+    lines:
+      start: 141
+      end: 141
+    code: 'export function sanitizeCustomCss(css: string | undefined): string | undefined {'
+    description: sanitizeCustomCss 函数声明紧随 prepareFormFields 函数体结束符之后，负责对 CSS 字符串执行不允许任何标签或属性的严格纯文本净化。在漏洞链路中，此处是文件级净化策略的架构分界：html
+      字段经宽松白名单（含富媒体标签与 src 属性）处理后的 sink 赋值已在上方完成，此函数定义标志着从宽松 html 净化域过渡到严格 CSS 净化域，是两种截然不同净化策略的终态对比节点。
+  vulnerability:
+    title: n8n 工作流节点存储型 XSS (CVE-2026-27578) - utils.ts
+    category_l1: XSS
+    category_l2: 存储型XSS
+    ids:
+    - CVE-2026-27578
+    - GHSA-2P9H-RQJW-GM92
+    source_link: https://github.com/advisories/GHSA-2p9h-rqjw-gm92
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 3af9095245be3aaad6bc16622f379f79c6c6068f
+    entry_ids:
+    - entry-00189
+    - entry-00190
+    - entry-00191
+    num_entries: 3
+    origin: GitHub Advisory Database (reviewed)
+    project: n8n
+    repo_url: https://github.com/n8n-io/n8n
+    report_id: GHSA-2P9H-RQJW-GM92
+    source_link: https://github.com/advisories/GHSA-2p9h-rqjw-gm92
+    vuln_ids:
+    - CVE-2026-27578
+    - GHSA-2P9H-RQJW-GM92
+    vuln_title: n8n 工作流节点存储型 XSS (CVE-2026-27578)
+  filter: verify == 1

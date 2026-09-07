@@ -1,0 +1,211 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00477
+  intent: Trace externally influenced data beginning at /packages/server/src/routes/public-chatbots/index.ts:8
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/server/src/routes/public-chatbots/index.ts
+    lines:
+      start: 8
+      end: 8
+    code: router.get(['/', '/:id'], chatflowsController.getSinglePublicChatbotConfig)  // 入口：无任何认证中间件，path
+      在 WHITELIST_URLS 白名单中，全局认证中间件直接放行
+  expected_trace:
+  - file: /packages/server/src/routes/public-chatbots/index.ts
+    lines:
+      start: 8
+      end: 8
+    code: router.get(['/', '/:id'], chatflowsController.getSinglePublicChatbotConfig)  // 入口：无任何认证中间件，path
+      在 WHITELIST_URLS 白名单中，全局认证中间件直接放行
+    roles:
+    - entrypoint
+  - file: /packages/server/src/utils/constants.ts
+    lines:
+      start: 10
+      end: 10
+    code: '''/api/v1/public-chatbotConfig'',  // 白名单放行条目：中间件 startsWith 匹配后跳过所有认证检查'
+    roles:
+    - trace
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 221
+      end: 221
+    code: const isWhitelisted = whitelistURLs.some((url) => req.path.startsWith(url))  // 此处判断为 true，执行
+      next()，完全绕过 JWT/API Key 验证
+    roles:
+    - trace
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 223
+      end: 223
+    code: if (isWhitelisted) { next() }  // 缺失：应有对 chatbotConfig 端点的 ownership 或访问控制校验
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/chatflows/index.ts
+    lines:
+      start: 246
+      end: 246
+    code: const apiResponse = await chatflowsService.getSinglePublicChatbotConfig(req.params.id)  // chatflowId
+      来自路径参数，未验证调用者是否有权访问该 chatflow
+    roles:
+    - trace
+  - file: /packages/server/src/services/chatflows/index.ts
+    lines:
+      start: 366
+      end: 366
+    code: 'const dbResponse = await appServer.AppDataSource.getRepository(ChatFlow).findOneBy({ id: chatflowId
+      })  // 直接按 id 查询任意 chatflow，无工作区隔离'
+    roles:
+    - trace
+  - file: /packages/server/src/services/chatflows/index.ts
+    lines:
+      start: 391
+      end: 391
+    code: 'return { ...parsedConfig, uploads: uploadsConfig, flowData: dbResponse.flowData, isTTSEnabled
+      }  // flowData 内节点 data.credential 字段包含 credentialId，原样暴露给匿名用户'
+    roles:
+    - trace
+  - file: /packages/server/src/services/chatflows/index.ts
+    lines:
+      start: 391
+      end: 391
+    code: 'return { ...parsedConfig, uploads: uploadsConfig, flowData: dbResponse.flowData, isTTSEnabled
+      }  // 漏洞触发点：flowData 包含所有节点的 data.credential（credentialId UUID）原样返回给匿名调用者，应在此处删除或脱敏凭据引用字段'
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /packages/server/src/services/chatflows/index.ts
+    lines:
+      start: 391
+      end: 391
+    code: 'return { ...parsedConfig, uploads: uploadsConfig, flowData: dbResponse.flowData, isTTSEnabled
+      }  // 漏洞触发点：flowData 包含所有节点的 data.credential（credentialId UUID）原样返回给匿名调用者，应在此处删除或脱敏凭据引用字段'
+  vulnerability:
+    title: 'Flowise: 未认证端点泄露 OAuth 2.0 凭据并允许刷新第三方访问令牌 - index.ts'
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-41273
+    - GHSA-6F7G-V4PP-R667
+    source_link: https://github.com/advisories/GHSA-6f7g-v4pp-r667
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00478
+  intent: Trace externally influenced data beginning at /packages/server/src/routes/oauth2/index.ts:307
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/server/src/routes/oauth2/index.ts
+    lines:
+      start: 307
+      end: 307
+    code: 'router.post(''/refresh/:credentialId'', async (req: Request, res: Response, next: NextFunction)
+      => {'
+  expected_trace:
+  - file: /packages/server/src/routes/oauth2/index.ts
+    lines:
+      start: 307
+      end: 307
+    code: 'router.post(''/refresh/:credentialId'', async (req: Request, res: Response, next: NextFunction)
+      => {'
+    description: router.post 在 OAuth2 子路由器上注册 POST /refresh/:credentialId 处理函数，将含凭据标识符的 URL 路径参数映射到令牌刷新逻辑。请求抵达此处表明上游中间件已完成分发，但由于白名单机制的存在，身份校验在到达此入口之前即被跳过，此路由处理函数在无任何调用者身份验证的情况下开始执行，构成整条未授权令牌刷新链路的实际入口。
+    roles:
+    - entrypoint
+  - file: /packages/server/src/utils/constants.ts
+    lines:
+      start: 40
+      end: 40
+    code: '''/api/v1/oauth2-credential/refresh'','
+    description: '''/api/v1/oauth2-credential/refresh'' 作为 WHITELIST_URLS 数组中的一个路径前缀条目，被认证中间件的 startsWith
+      匹配逻辑用于判断是否跳过身份校验。该条目的存在意味着所有以此前缀开头的请求路径——包括携带任意凭据 ID 的 /refresh/:credentialId——均可无需认证通过，是整个绕过链路的逻辑源头。'
+    roles:
+    - trace
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 222
+      end: 222
+    code: if (isWhitelisted) {
+    description: if (isWhitelisted) 是认证中间件中对路径白名单匹配结果的条件判断，当上一语句检测到请求路径以白名单前缀开头时此分支为真，随后直接调用 next() 将请求转发至下游路由，跳过全部身份验证逻辑。从
+      caller（认证中间件）流向 callee（OAuth2 路由处理函数）的路径中，此处是实际执行绕过动作的关键节点，使未经认证的请求得以合法进入入口函数。
+    roles:
+    - trace
+  - file: /packages/server/src/routes/oauth2/index.ts
+    lines:
+      start: 309
+      end: 309
+    code: const { credentialId } = req.params
+    description: const { credentialId } = req.params 从路由入口传递下来的 HTTP 请求对象中解构出路径参数 credentialId，该值直接来源于
+      URL 路径段，未经任何格式验证或归属检查。随后流程以此 credentialId 为键进入数据库查询阶段，这是从 HTTP 入口向数据访问层传递外部可控标识符的关键跳转，也是整条链路中攻击者输入首次被信任使用的位置。
+    roles:
+    - trace
+  - file: /packages/server/src/routes/oauth2/index.ts
+    lines:
+      start: 314
+      end: 314
+    code: const credential = await credentialRepository.findOneBy({
+    description: credentialRepository.findOneBy 以上一步解构出的 credentialId 为唯一查询条件，直接检索数据库中的凭据实体，查询逻辑中不附加任何工作区归属或调用者权限过滤。在调用栈下游，此处将外部传入的任意凭据标识符映射为对应的加密数据库行，权限边界的缺失集中体现于此——任意合法存在的凭据
+      ID 均可被此查询命中。
+    roles:
+    - trace
+  - file: /packages/server/src/routes/oauth2/index.ts
+    lines:
+      start: 325
+      end: 325
+    code: const decryptedData = await decryptCredentialData(credential.encryptedData)
+    description: decryptCredentialData 接收上一步查询到的凭据实体中的加密字段 credential.encryptedData，调用内部解密逻辑将其还原为含 clientId、clientSecret
+      及 refresh_token 的明文对象，并赋值给 decryptedData。随后这些敏感凭据被组装为刷新请求参数，此步骤是敏感数据从加密存储状态转为可直接用于外部 OAuth 请求状态的关键节点。
+    roles:
+    - trace
+  - file: /packages/server/src/routes/oauth2/index.ts
+    lines:
+      start: 355
+      end: 355
+    code: const tokenResponse = await axios.post(tokenUrl, new URLSearchParams(refreshRequestData).toString(),
+      {
+    description: axios.post 在调用栈末端，将 decryptedData 中的 clientId、clientSecret 与 refresh_token 编码为 URL 参数，向
+      tokenUrl 所指向的第三方令牌端点发起 POST 请求。此步骤是整条调用链从本地凭据解密节点流向外部 OAuth 服务提供商的最后一跳，与 critical_operation 同处 L355——在无认证保护的情况下完成对第三方访问令牌的刷新。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/server/src/routes/oauth2/index.ts
+    lines:
+      start: 355
+      end: 355
+    code: const tokenResponse = await axios.post(tokenUrl, new URLSearchParams(refreshRequestData).toString(),
+      {
+    description: axios.post 使用从数据库中取出并解密的 clientId、clientSecret 和 refresh_token，向第三方 OAuth 2.0 令牌端点发起
+      HTTP 请求，完成真实的令牌刷新交互并获取新的 access_token。随后服务端将刷新结果写回数据库并以明文返回给请求方，此处是整条无身份验证链路的最终目的节点，也是漏洞危害得以完全兑现的触发点。
+  vulnerability:
+    title: 'Flowise: 未认证端点泄露 OAuth 2.0 凭据并允许刷新第三方访问令牌 - index.ts'
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-41273
+    - GHSA-6F7G-V4PP-R667
+    source_link: https://github.com/advisories/GHSA-6f7g-v4pp-r667
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: f0c1294173a55f26e0b972c39c0c16917f5ca9e7
+    entry_ids:
+    - entry-00477
+    - entry-00478
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: FlowiseAI/Flowise
+    repo_url: https://github.com/FlowiseAI/Flowise
+    report_id: GHSA-6F7G-V4PP-R667
+    source_link: https://github.com/advisories/GHSA-6f7g-v4pp-r667
+    vuln_ids:
+    - CVE-2026-41273
+    - GHSA-6F7G-V4PP-R667
+    vuln_title: 'Flowise: 未认证端点泄露 OAuth 2.0 凭据并允许刷新第三方访问令牌'
+  filter: verify == 1

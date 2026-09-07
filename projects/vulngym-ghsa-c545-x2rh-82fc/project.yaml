@@ -1,0 +1,37 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-c545-x2rh-82fc
+name: VulnGym GHSA-C545-X2RH-82FC
+description: Human-verified VulnGym trace case for n8n at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/n8n-io/n8n
+  revision: 3cdfff7e6cbbc82111dda0303b7a7a1d8b111c28
+  sparse_paths:
+  - packages/cli/src/controllers/auth.controller.ts
+  - packages/cli/src/ldap.ee/helpers.ee.ts
+  - packages/cli/src/ldap.ee/ldap.service.ee.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-C545-X2RH-82FC
+  vulnerability_ids:
+  - CVE-2026-33665
+  - GHSA-C545-X2RH-82FC
+  upstream_project: n8n
+  repo_url: https://github.com/n8n-io/n8n
+  commit_sha: 3cdfff7e6cbbc82111dda0303b7a7a1d8b111c28
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 3cdfff7e6cbbc82111dda0303b7a7a1d8b111c28
+  source_path: data/entries.jsonl
+  report_id: GHSA-C545-X2RH-82FC
+  entry_ids:
+  - entry-00355
+  license: CC-BY-4.0

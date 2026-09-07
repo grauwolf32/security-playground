@@ -1,0 +1,38 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-4jpm-cgx2-8h37
+name: VulnGym GHSA-4JPM-CGX2-8H37
+description: Human-verified VulnGym trace case for flowise at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/FlowiseAI/Flowise
+  revision: f0c1294173a55f26e0b972c39c0c16917f5ca9e7
+  sparse_paths:
+  - packages/server/src/controllers/chatflows/index.ts
+  - packages/server/src/index.ts
+  - packages/server/src/routes/public-chatbots/index.ts
+  - packages/server/src/services/chatflows/index.ts
+  - packages/server/src/utils/constants.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-4JPM-CGX2-8H37
+  vulnerability_ids:
+  - GHSA-4JPM-CGX2-8H37
+  upstream_project: flowise
+  repo_url: https://github.com/FlowiseAI/Flowise
+  commit_sha: f0c1294173a55f26e0b972c39c0c16917f5ca9e7
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: f0c1294173a55f26e0b972c39c0c16917f5ca9e7
+  source_path: data/entries.jsonl
+  report_id: GHSA-4JPM-CGX2-8H37
+  entry_ids:
+  - entry-00429
+  license: CC-BY-4.0

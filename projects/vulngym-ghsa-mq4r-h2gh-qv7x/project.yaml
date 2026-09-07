@@ -1,0 +1,38 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-mq4r-h2gh-qv7x
+name: VulnGym GHSA-MQ4R-H2GH-QV7X
+description: Human-verified VulnGym trace case for FlowiseAI/Flowise at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/FlowiseAI/Flowise
+  revision: c045ceb872c01a583e817480de4fc1a0a4cbf57f
+  sparse_paths:
+  - packages/server/src/controllers/leads/index.ts
+  - packages/server/src/routes/leads/index.ts
+  - packages/server/src/services/leads/index.ts
+  - packages/server/src/utils/constants.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-MQ4R-H2GH-QV7X
+  vulnerability_ids:
+  - CVE-2026-30822
+  - GHSA-MQ4R-H2GH-QV7X
+  upstream_project: FlowiseAI/Flowise
+  repo_url: https://github.com/FlowiseAI/Flowise
+  commit_sha: c045ceb872c01a583e817480de4fc1a0a4cbf57f
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: c045ceb872c01a583e817480de4fc1a0a4cbf57f
+  source_path: data/entries.jsonl
+  report_id: GHSA-MQ4R-H2GH-QV7X
+  entry_ids:
+  - entry-00268
+  license: CC-BY-4.0

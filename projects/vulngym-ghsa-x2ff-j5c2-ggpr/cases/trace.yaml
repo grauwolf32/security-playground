@@ -1,0 +1,290 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00253
+  intent: Trace externally influenced data beginning at /src/slack/monitor/events/interactions.ts:518
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/slack/monitor/events/interactions.ts
+    lines:
+      start: 518
+      end: 518
+    code: '  ctx.app.action('
+  expected_trace:
+  - file: /src/slack/monitor/events/interactions.ts
+    lines:
+      start: 518
+      end: 518
+    code: '  ctx.app.action('
+    description: ctx.app.action() 以 OPENCLAW_ACTION_PREFIX 前缀正则为匹配器，向 Bolt.js 全局注册 block_action 处理器。整个异步回调体内均缺少对
+      senderId 的 authorizeSlackSystemEventSender() 调用，使得任何能向该 Slack App 发送匹配前缀交互的工作区成员都能进入此处理路径，是授权绕过漏洞链路的起始入口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/slack/monitor/events/interactions.ts
+    lines:
+      start: 533
+      end: 533
+    code: '      await ack();'
+    description: 随后，await ack() 向 Slack 平台返回 HTTP 200 以满足 Bolt.js 三秒响应时限。此时发送方身份校验尚未执行，提前应答意味着请求被无条件接受——后续即便在代码逻辑中存在执行授权检查的时机，也已无法在
+      Slack 协议层面中止该回调的继续执行，漏洞利用路径在此锁定。
+    roles:
+    - trace
+  - file: /src/slack/monitor/events/interactions.ts
+    lines:
+      start: 556
+      end: 556
+    code: '      const userId = typedBody.user?.id ?? "unknown";'
+    description: 在调用栈下游，const userId 从 typedBody.user?.id 提取发送方 Slack 用户标识，缺失时回退为字符串 unknown。该值后续被纳入事件载荷并以系统消息形式传入
+      LLM；由于 authorizeSlackSystemEventSender() 从未被调用，任何工作区成员的 userId 均可静默通过此步骤并流向后续的载荷构建阶段。
+    roles:
+    - trace
+  - file: /src/slack/monitor/events/interactions.ts
+    lines:
+      start: 557
+      end: 557
+    code: '      const channelId = typedBody.channel?.id ?? typedBody.container?.channel_id;'
+    description: 随后，const channelId 从 typedBody.channel?.id 或 container.channel_id 解析目标频道标识，决定系统事件最终写入哪个频道关联的
+      Agent 活动会话。该字段完全由请求体携带，在缺失授权校验的前提下可被请求方任意构造，使注入目标覆盖任意可达频道的 Agent 会话。
+    roles:
+    - trace
+  - file: /src/slack/monitor/events/interactions.ts
+    lines:
+      start: 560
+      end: 560
+    code: '      const actionSummary = summarizeAction(typedAction);'
+    description: 随后，const actionSummary 调用 summarizeAction(typedAction) 对 block_action 载荷做序列化摘要，其返回值直接成为
+      eventPayload 中注入文本的核心字段。由于前置路径无授权校验，请求方可通过控制 typedAction 的内容左右此摘要字符串，进而影响最终注入 LLM 上下文的文本。
+    roles:
+    - trace
+  - file: /src/slack/monitor/events/interactions.ts
+    lines:
+      start: 561
+      end: 561
+    code: '      const eventPayload: InteractionSummary = {'
+    description: 在调用栈下游，const eventPayload 以 InteractionSummary 类型聚合 userId、channelId、actionSummary 等均可由请求方影响的字段，组装出完整的事件对象。此处是可控数据从
+      Slack 交互层流入系统消息层的关键转折点——整个载荷在全程未经授权校验的情况下完成构建，随后直接传入 enqueueSystemEvent() 触发注入。
+    roles:
+    - trace
+  - file: /src/slack/monitor/events/interactions.ts
+    lines:
+      start: 591
+      end: 591
+    code: '      enqueueSystemEvent(`Slack interaction: ${JSON.stringify(eventPayload)}`, {'
+    description: enqueueSystemEvent() 接收由 JSON.stringify(eventPayload) 序列化的载荷字符串，在目标 Agent 会话下一次 LLM 推理前以
+      System 消息形式将其入队。这是整条调用链的终点：前序所有步骤未调用 authorizeSlackSystemEventSender() 的直接后果是可控文本以系统级身份参与模型推理，实现对
+      Agent 上下文的间接提示注入。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/slack/monitor/events/interactions.ts
+    lines:
+      start: 591
+      end: 591
+    code: '      enqueueSystemEvent(`Slack interaction: ${JSON.stringify(eventPayload)}`, {'
+    description: enqueueSystemEvent() 接收以 InteractionSummary 为内容序列化而成的 JSON 字符串，以 System 消息形式将其写入目标 Agent
+      活动会话的提示队列。由于前置路径全程跳过了 authorizeSlackSystemEventSender() 调用，工作区任意成员构造的 block_action 可在此将可控文本以系统角色注入
+      LLM 上下文，是漏洞链路中危害实现的最终位置。
+  vulnerability:
+    title: openclaw Slack 回调授权绕过漏洞 (CVE-2026-32005) - interactions.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-32005
+    - GHSA-X2FF-J5C2-GGPR
+    source_link: https://github.com/advisories/GHSA-x2ff-j5c2-ggpr
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00254
+  intent: Trace externally influenced data beginning at /src/slack/monitor/events/interactions.ts:675
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/slack/monitor/events/interactions.ts
+    lines:
+      start: 675
+      end: 675
+    code: '  registerModalLifecycleHandler({'
+  expected_trace:
+  - file: /src/slack/monitor/events/interactions.ts
+    lines:
+      start: 675
+      end: 675
+    code: '  registerModalLifecycleHandler({'
+    description: registerModalLifecycleHandler 在此将 view_submission 类型的模态回调注册至 Bolt 应用路由，以 OPENCLAW_ACTION_PREFIX
+      为前缀的正则式作为匹配条件。注册时未附加任何发送方身份校验逻辑，使得能够构造合法 callback_id 的工作区成员均可触发后续事件注入链路。
+    roles:
+    - entrypoint
+  - file: /src/slack/monitor/events/interactions.ts
+    lines:
+      start: 675
+      end: 681
+    code: "  registerModalLifecycleHandler({\n    register: (matcher, handler) => ctx.app.view(matcher,\
+      \ handler),\n    matcher: modalMatcher,\n    ctx,\n    interactionType: \"view_submission\",\n \
+      \   contextPrefix: \"slack:interaction:view\",\n  });"
+    description: 此调用块将 view_submission 处理器绑定至 ctx.app.view()，matcher 限定为以 OPENCLAW_ACTION_PREFIX 起始的正则式，interactionType
+      固定为 view_submission，contextPrefix 为 slack:interaction:view。随后任何符合前缀的 modal 提交均会触发 emitSlackModalLifecycleEvent，进入授权缺失的下游链路。
+    roles:
+    - trace
+  - file: /src/slack/monitor/events/interactions.ts
+    lines:
+      start: 452
+      end: 461
+    code: "function emitSlackModalLifecycleEvent(params: {\n  ctx: SlackMonitorContext;\n  body: SlackModalBody;\n\
+      \  interactionType: SlackModalInteractionKind;\n  contextPrefix: \"slack:interaction:view\" | \"\
+      slack:interaction:view-closed\";\n}): void {\n  const { callbackId, userId, viewId, sessionRouting,\
+      \ payload } = resolveSlackModalEventBase({\n    ctx: params.ctx,\n    body: params.body,\n  });"
+    description: emitSlackModalLifecycleEvent 接收 SlackModalBody 及上下文参数，随后调用 resolveSlackModalEventBase
+      从 body 中解构出 callbackId、userId、viewId、sessionRouting 及 payload。sessionRouting 来源于 private_metadata
+      的解析结果，在调用栈下游将直接决定系统事件投递的目标会话，此处同样未对 userId 做合法性验证。
+    roles:
+    - trace
+  - file: /src/slack/modal-metadata.ts
+    lines:
+      start: 13
+      end: 13
+    code: 'export function parseSlackModalPrivateMetadata(raw: unknown): SlackModalPrivateMetadata {'
+    description: parseSlackModalPrivateMetadata 将 modal 的 private_metadata 字符串反序列化为 SlackModalPrivateMetadata
+      对象，由此进入 sessionKey、channelId、channelType 三字段的提取逻辑。该类型定义中缺少用于绑定原始发起者的 expectedUserId 字段，致使 resolveSlackModalEventBase
+      无法在解析阶段核查提交者与 modal 创建者的一致性。
+    roles:
+    - trace
+  - file: /src/slack/monitor/events/interactions.ts
+    lines:
+      start: 485
+      end: 485
+    code: '  enqueueSystemEvent(`Slack interaction: ${JSON.stringify(eventPayload)}`, {'
+    description: 在调用栈下游，enqueueSystemEvent 以模板字符串形式拼接 eventPayload 的 JSON 序列化结果，投入与 sessionRouting.sessionKey
+      绑定的会话队列。至此，经由 view_submission 回调传入的 payload 完成了从 Slack 交互层到 System 事件队列的全程注入，发送方身份始终未受校验。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/slack/monitor/events/interactions.ts
+    lines:
+      start: 485
+      end: 485
+    code: '  enqueueSystemEvent(`Slack interaction: ${JSON.stringify(eventPayload)}`, {'
+    description: enqueueSystemEvent 将 eventPayload 序列化为 JSON 并以 System 角色投入活动会话队列，contextKey 由 contextPrefix、callbackId、viewId、userId
+      拼接而成。由于调用点上游缺少对提交者的授权核查，外部构造的 payload 可借此路径进入 LLM 推理上下文。
+  vulnerability:
+    title: openclaw Slack 回调授权绕过漏洞 (CVE-2026-32005) - interactions.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-32005
+    - GHSA-X2FF-J5C2-GGPR
+    source_link: https://github.com/advisories/GHSA-x2ff-j5c2-ggpr
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00255
+  intent: Trace externally influenced data beginning at /src/slack/monitor/events/interactions.ts:693
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/slack/monitor/events/interactions.ts
+    lines:
+      start: 693
+      end: 693
+    code: '  registerModalLifecycleHandler({'
+  expected_trace:
+  - file: /src/slack/monitor/events/interactions.ts
+    lines:
+      start: 693
+      end: 693
+    code: '  registerModalLifecycleHandler({'
+    description: registerModalLifecycleHandler({ 调用位于 registerSlackViewClosed 末尾，将 viewClosed 回调、modalMatcher、运行时上下文及
+      contextPrefix "slack:interaction:view-closed" 绑定到 Slack view_closed 事件路由。任何能触发 view_closed 事件的工作区成员均可由此进入后续缺乏发送方授权校验的
+      emitSlackModalLifecycleEvent 流程，是未鉴权注入链路的起点。
+    roles:
+    - entrypoint
+  - file: /src/slack/monitor/events/interactions.ts
+    lines:
+      start: 693
+      end: 699
+    code: "  registerModalLifecycleHandler({\n    register: viewClosed,\n    matcher: modalMatcher,\n\
+      \    ctx,\n    interactionType: \"view_closed\",\n    contextPrefix: \"slack:interaction:view-closed\"\
+      ,\n  });"
+    description: 'registerModalLifecycleHandler 以完整参数对象被调用，register: viewClosed、matcher: modalMatcher、interactionType:
+      view_closed、contextPrefix: slack:interaction:view-closed 共同构成 view_closed 事件的处理路由注册，使后续缺乏授权逻辑的 emitSlackModalLifecycleEvent
+      回调得以挂载到 Slack 监控层，是漏洞入口的完整调用形式。'
+    roles:
+    - trace
+  - file: /src/slack/monitor/events/interactions.ts
+    lines:
+      start: 462
+      end: 462
+    code: '  const isViewClosed = params.interactionType === "view_closed";'
+    description: 随后，emitSlackModalLifecycleEvent 内 isViewClosed 通过比较 params.interactionType 与字符串 view_closed
+      确定当前回调类型，其布尔值决定后续日志分支走向。两条分支均未调用 authorizeSlackSystemEventSender，view_submission 与 view_closed 路径同时处于未鉴权注入风险之中。
+    roles:
+    - trace
+  - file: /src/slack/monitor/events/interactions.ts
+    lines:
+      start: 475
+      end: 483
+    code: "  if (isViewClosed) {\n    params.ctx.runtime.log?.(\n      `slack:interaction view_closed\
+      \ callback=${callbackId} user=${userId} cleared=${isCleared}`,\n    );\n  } else {\n    params.ctx.runtime.log?.(\n\
+      \      `slack:interaction view_submission callback=${callbackId} user=${userId} inputs=${payload.inputs.length}`,\n\
+      \    );\n  }"
+    description: 在调用栈下游，if (isViewClosed) 分支仅执行运行时日志输出——view_closed 分支记录 callbackId、userId 与 isCleared，view_submission
+      分支记录 inputs 数量——整段代码未插入任何授权调用。执行流随即直达 enqueueSystemEvent，是发送方授权校验完全缺失的关键环节。
+    roles:
+    - trace
+  - file: /src/slack/monitor/events/interactions.ts
+    lines:
+      start: 486
+      end: 488
+    code: "    sessionKey: sessionRouting.sessionKey,\n    contextKey: [params.contextPrefix, callbackId,\
+      \ viewId, userId].filter(Boolean).join(\":\"),\n  });"
+    description: 最终，enqueueSystemEvent 以 sessionKey 和由 contextPrefix、callbackId、viewId、userId 拼接而成的 contextKey
+      作为路由参数，将 Slack 交互事件序列化字符串注入目标 Agent 活动会话提示队列。由于 authorizeSlackSystemEventSender 调用从未发生，任意工作区成员的有效
+      Slack 交互均可在此触发系统级事件入队。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/slack/monitor/events/interactions.ts
+    lines:
+      start: 486
+      end: 488
+    code: "    sessionKey: sessionRouting.sessionKey,\n    contextKey: [params.contextPrefix, callbackId,\
+      \ viewId, userId].filter(Boolean).join(\":\"),\n  });"
+    description: enqueueSystemEvent 以 sessionKey 确定目标 Agent 活动会话，以 contextPrefix、callbackId、viewId、userId
+      拼接的 contextKey 标识消息上下文，在整条调用链路均未执行 authorizeSlackSystemEventSender 授权校验的前提下完成系统消息入队。任意工作区成员的有效 Slack
+      交互均可在此触发提示注入，是未鉴权注入链路的最终危害点。
+  vulnerability:
+    title: openclaw Slack 回调授权绕过漏洞 (CVE-2026-32005) - interactions.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-32005
+    - GHSA-X2FF-J5C2-GGPR
+    source_link: https://github.com/advisories/GHSA-x2ff-j5c2-ggpr
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 5e1bfb2ce2b73a27d04e03c5049910753f09aa3f
+    entry_ids:
+    - entry-00253
+    - entry-00254
+    - entry-00255
+    num_entries: 3
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-X2FF-J5C2-GGPR
+    source_link: https://github.com/advisories/GHSA-x2ff-j5c2-ggpr
+    vuln_ids:
+    - CVE-2026-32005
+    - GHSA-X2FF-J5C2-GGPR
+    vuln_title: openclaw Slack 回调授权绕过漏洞 (CVE-2026-32005)
+  filter: verify == 1

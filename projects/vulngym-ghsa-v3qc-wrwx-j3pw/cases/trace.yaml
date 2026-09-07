@@ -1,0 +1,154 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00407
+  intent: Trace externally influenced data beginning at /src/agents/tools/gateway-tool.ts:81 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/tools/gateway-tool.ts
+    lines:
+      start: 81
+      end: 81
+    code: '    execute: async (_toolCallId, args) => {'
+  expected_trace:
+  - file: /src/agents/tools/gateway-tool.ts
+    lines:
+      start: 81
+      end: 81
+    code: '    execute: async (_toolCallId, args) => {'
+    description: execute 异步函数是 gateway 工具层对外暴露的统一调用入口，接收 LLM Agent 传入的工具调用 ID 与参数映射 args，并启动内部的 action
+      路由逻辑。所有操作类型（含 config.patch）均从此处进入后续处理流程，是整条漏洞调用链的起始节点。
+    roles:
+    - entrypoint
+  - file: /src/agents/tools/gateway-tool.ts
+    lines:
+      start: 83
+      end: 83
+    code: '      const action = readStringParam(params, "action", { required: true });'
+    description: readStringParam 从 params 中强制提取 action 字符串并绑定到局部变量，以驱动后续条件分支路由。随后执行流依据该 action 值被导向 config.patch
+      处理段——这是恶意请求进入漏洞路径的第一个识别点，但此处仅作类型与存在性校验，不涉及任何写权限检查。
+    roles:
+    - trace
+  - file: /src/agents/tools/gateway-tool.ts
+    lines:
+      start: 154
+      end: 154
+    code: '      const resolveConfigWriteParams = async (): Promise<{'
+    description: resolveConfigWriteParams 被声明为解析配置写操作参数的内部异步函数，其返回值将为后续 RPC 提供完整参数包。随后在 config.patch 分支中被激活调用；函数实现仅解析
+      raw 与 baseHash 两个字段，未捕获当前配置快照也未对受保护路径执行比对，是漏洞根因的核心定义位置。
+    roles:
+    - trace
+  - file: /src/agents/tools/gateway-tool.ts
+    lines:
+      start: 161
+      end: 161
+    code: '        const raw = readStringParam(params, "raw", { required: true });'
+    description: 在 resolveConfigWriteParams 函数体内，readStringParam 强制读取 raw 字段，该字段直接承载待写入 gateway 的 JSON
+      补丁字符串。随后此原始补丁将在未经 tools.exec.ask 等受保护路径比对的情况下向下传递，为最终的恶意配置写入提供未受校验的载荷。
+    roles:
+    - trace
+  - file: /src/agents/tools/gateway-tool.ts
+    lines:
+      start: 200
+      end: 200
+    code: '        const result = await callGatewayTool("config.patch", gatewayOpts, {'
+    description: callGatewayTool("config.patch", ...) 是从 resolveConfigWriteParams 流向 gateway 后端的最终 RPC
+      调用，将未经受保护路径检查的补丁参数直接发送并持久化。在调用栈下游，此处完成了对执行审批配置的静默覆写，是整条漏洞路径汇合的终端节点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/agents/tools/gateway-tool.ts
+    lines:
+      start: 200
+      end: 200
+    code: '        const result = await callGatewayTool("config.patch", gatewayOpts, {'
+    description: callGatewayTool("config.patch", ...) 将前序步骤中未经受保护路径校验的参数直接提交给 gateway 后端执行 RPC 写操作，是漏洞链路在调用栈下游的终点——恶意
+      JSON 补丁在此被持久化写入 gateway 配置，执行审批机制遭到静默篡改。
+  vulnerability:
+    title: OpenClaw Agent Consent Bypass via Unguarded config.patch/config.apply (GHSA-v3qc-wrwx-j3pw)
+      - gateway-tool.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - GHSA-V3QC-WRWX-J3PW
+    source_link: https://github.com/advisories/GHSA-v3qc-wrwx-j3pw
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00408
+  intent: Trace externally influenced data beginning at /src/agents/tools/gateway-tool.ts:81 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/tools/gateway-tool.ts
+    lines:
+      start: 81
+      end: 81
+    code: '    execute: async (_toolCallId, args) => {'
+  expected_trace:
+  - file: /src/agents/tools/gateway-tool.ts
+    lines:
+      start: 81
+      end: 81
+    code: '    execute: async (_toolCallId, args) => {'
+    description: gateway 工具的异步执行处理函数入口，接收 Agent 传入的工具调用 ID 与参数对象，随即解析 action 字段以决定派发路径。漏洞链路起点：config.apply
+      与 config.patch 两条写操作路径均从此处启动，但函数体内不存在任何针对受保护配置字段的前置权限校验。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/agents/tools/gateway-tool.ts
+    lines:
+      start: 185
+      end: 185
+    code: '      if (action === "config.apply") {'
+    description: 随后，执行流从 execute 函数体向下推进，action 被求值为 config.apply，进入该条件分支，完成从通用派发逻辑到写操作具体路径的跳转。分支入口处缺失对受保护配置字段的变更检测，直接为后续
+      gateway RPC 调用铺路。
+    roles:
+    - trace
+  - file: /src/agents/tools/gateway-tool.ts
+    lines:
+      start: 188
+      end: 188
+    code: '        const result = await callGatewayTool("config.apply", gatewayOpts, {'
+    description: 在调用栈下游，执行流从 config.apply 分支体内抵达 callGatewayTool 调用处，完成从条件分支到实际 RPC 写操作的最后一跳。缺失 assertGatewayConfigMutationAllowed()
+      前置校验，致使 raw 中被篡改的 exec 审批字段得以直接写入，漏洞至此触发。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/agents/tools/gateway-tool.ts
+    lines:
+      start: 188
+      end: 188
+    code: '        const result = await callGatewayTool("config.apply", gatewayOpts, {'
+    description: 直接向 gateway RPC 发起 config.apply 调用，将 raw 参数所携带的完整配置对象覆盖写入系统。漏洞触发点：调用前缺少对受保护路径（如 tools.exec.ask）的变更检测，resolveConfigWriteParams()
+      仅提取 raw 与 baseHash 而未生成配置快照用于比对，导致任意字段均可被静默篡改。
+  vulnerability:
+    title: OpenClaw Agent Consent Bypass via Unguarded config.patch/config.apply (GHSA-v3qc-wrwx-j3pw)
+      - gateway-tool.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - GHSA-V3QC-WRWX-J3PW
+    source_link: https://github.com/advisories/GHSA-v3qc-wrwx-j3pw
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 4d5f762b7dcb6de8f0d002d29c74bd4b013aa2db
+    entry_ids:
+    - entry-00407
+    - entry-00408
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-V3QC-WRWX-J3PW
+    source_link: https://github.com/advisories/GHSA-v3qc-wrwx-j3pw
+    vuln_ids:
+    - GHSA-V3QC-WRWX-J3PW
+    vuln_title: OpenClaw Agent Consent Bypass via Unguarded config.patch/config.apply (GHSA-v3qc-wrwx-j3pw)
+  filter: verify == 1

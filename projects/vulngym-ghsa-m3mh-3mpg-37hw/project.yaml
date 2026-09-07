@@ -1,0 +1,39 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-m3mh-3mpg-37hw
+name: VulnGym GHSA-M3MH-3MPG-37HW
+description: Human-verified VulnGym trace case for openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: a0b9dc007823dff69832b16419c9511b321d8e1b
+  sparse_paths:
+  - src/cli/plugins-install-command.ts
+  - src/hooks/install.ts
+  - src/infra/install-package-dir.ts
+  - src/plugins/install.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-M3MH-3MPG-37HW
+  vulnerability_ids:
+  - CVE-2026-35641
+  - GHSA-M3MH-3MPG-37HW
+  upstream_project: openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: a0b9dc007823dff69832b16419c9511b321d8e1b
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: a0b9dc007823dff69832b16419c9511b321d8e1b
+  source_path: data/entries.jsonl
+  report_id: GHSA-M3MH-3MPG-37HW
+  entry_ids:
+  - entry-00381
+  - entry-00382
+  license: CC-BY-4.0

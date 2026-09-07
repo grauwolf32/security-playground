@@ -1,0 +1,36 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-hf68-49fm-59cq
+name: VulnGym GHSA-HF68-49FM-59CQ
+description: Human-verified VulnGym trace case for OpenClaw Gateway at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: 132e45900904fc981e6ef04259eb37c72f6c165d
+  sparse_paths:
+  - src/gateway/server-methods/devices.ts
+  - src/infra/device-pairing.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-HF68-49FM-59CQ
+  vulnerability_ids:
+  - CVE-2026-35639
+  - GHSA-HF68-49FM-59CQ
+  upstream_project: OpenClaw Gateway
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: 132e45900904fc981e6ef04259eb37c72f6c165d
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 132e45900904fc981e6ef04259eb37c72f6c165d
+  source_path: data/entries.jsonl
+  report_id: GHSA-HF68-49FM-59CQ
+  entry_ids:
+  - entry-00371
+  license: CC-BY-4.0

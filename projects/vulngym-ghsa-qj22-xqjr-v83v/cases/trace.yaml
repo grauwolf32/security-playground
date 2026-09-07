@@ -1,0 +1,135 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00212
+  intent: Trace externally influenced data beginning at /src/telegram/bot-handlers.ts:511 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/telegram/bot-handlers.ts
+    lines:
+      start: 511
+      end: 511
+    code: '  bot.on("message_reaction", async (ctx) => {'
+  expected_trace:
+  - file: /src/telegram/bot-handlers.ts
+    lines:
+      start: 511
+      end: 511
+    code: '  bot.on("message_reaction", async (ctx) => {'
+    description: bot.on 注册了 Telegram message_reaction 事件的异步处理器，是本次漏洞链路的起点。所有来自 Telegram Bot API 的 reaction
+      更新均从此处进入处理流程，且在进入后续逻辑前未施加任何发送方身份授权校验，为后续未授权事件入队埋下根本隐患。
+    roles:
+    - entrypoint
+  - file: /src/telegram/bot-handlers.ts
+    lines:
+      start: 511
+      end: 519
+    code: "  bot.on(\"message_reaction\", async (ctx) => {\n    try {\n      const reaction = ctx.messageReaction;\n\
+      \      if (!reaction) {\n        return;\n      }\n      if (shouldSkipUpdate(ctx)) {\n        return;\n\
+      \      }"
+    description: bot.on 回调在接收到 Telegram Bot API 分发的 message_reaction 事件后，首先从上下文 ctx 中提取 messageReaction
+      对象并执行空值检查，随后调用 shouldSkipUpdate(ctx) 判断是否应跳过该更新。这两项是基于事件有效性的最浅层过滤，此阶段尚未对发送方身份执行任何校验，漏洞利用路径在此完全畅通。
+    roles:
+    - trace
+  - file: /src/telegram/bot-handlers.ts
+    lines:
+      start: 526
+      end: 535
+    code: "      const reactionMode = telegramCfg.reactionNotifications ?? \"own\";\n      if (reactionMode\
+      \ === \"off\") {\n        return;\n      }\n      if (user?.is_bot) {\n        return;\n      }\n\
+      \      if (reactionMode === \"own\" && !wasSentByBot(chatId, messageId)) {\n        return;\n  \
+      \    }"
+    description: 随后，代码读取 telegramCfg.reactionNotifications 得到 reactionMode，依次执行三个轻量过滤：当模式为 off 时提前返回；当发送方
+      user.is_bot 为真时过滤机器人；当模式为 own 且消息非 bot 所发时过滤。这三个条件仅检查配置开关与消息归属，始终未调用任何基于 allowFrom 或 groupAllowFrom
+      的发送方身份授权逻辑，是漏洞利用路径能够穿越的关键缺口。
+    roles:
+    - trace
+  - file: /src/telegram/bot-handlers.ts
+    lines:
+      start: 538
+      end: 547
+    code: "      const oldEmojis = new Set(\n        reaction.old_reaction\n          .filter((r): r is\
+      \ ReactionTypeEmoji => r.type === \"emoji\")\n          .map((r) => r.emoji),\n      );\n      const\
+      \ addedReactions = reaction.new_reaction\n        .filter((r): r is ReactionTypeEmoji => r.type\
+      \ === \"emoji\")\n        .filter((r) => !oldEmojis.has(r.emoji));\n\n      if (addedReactions.length\
+      \ === 0) {"
+    description: 在调用栈下游，代码将 reaction.old_reaction 中类型为 emoji 的项收入 oldEmojis 集合，再从 reaction.new_reaction
+      中筛选出新增的 emoji——即出现在新列表却不在 oldEmojis 中的项——组成 addedReactions 数组。若 addedReactions 为空则提前退出。此差集计算直接信任载荷中的
+      reaction 字段，为后续对每个新增 emoji 构造系统事件文本提供了输入，是未授权内容流向 enqueueSystemEvent 前的最后数据预处理步骤。
+    roles:
+    - trace
+  - file: /src/telegram/bot-handlers.ts
+    lines:
+      start: 576
+      end: 585
+    code: "      const parentPeer = buildTelegramParentPeer({ isGroup, resolvedThreadId, chatId });\n\
+      \      // Fresh config for bindings lookup; other routing inputs are payload-derived.\n      const\
+      \ route = resolveAgentRoute({\n        cfg: loadConfig(),\n        channel: \"telegram\",\n    \
+      \    accountId,\n        peer: { kind: isGroup ? \"group\" : \"direct\", id: peerId },\n       \
+      \ parentPeer,\n      });\n      const sessionKey = route.sessionKey;"
+    description: 随后，buildTelegramParentPeer 根据 isGroup、resolvedThreadId 和 chatId 构造父节点 peer 描述符，再由 resolveAgentRoute
+      结合最新配置、频道标识 telegram、accountId 与 peer 类型（group 或 direct）解析出目标路由，并从中提取 sessionKey。sessionKey 标识了后续系统事件将被注入的具体
+      AI 会话，是将未经鉴权的 reaction 与目标会话队列精准绑定的关键中间量。
+    roles:
+    - trace
+  - file: /src/telegram/bot-handlers.ts
+    lines:
+      start: 588
+      end: 595
+    code: "      for (const r of addedReactions) {\n        const emoji = r.emoji;\n        const text\
+      \ = `Telegram reaction added: ${emoji} by ${senderLabel} on msg ${messageId}`;\n        enqueueSystemEvent(text,\
+      \ {\n          sessionKey,\n          contextKey: `telegram:reaction:add:${chatId}:${messageId}:${user?.id\
+      \ ?? \"anon\"}:${emoji}`,\n        });\n        logVerbose(`telegram: reaction event enqueued: ${text}`);"
+    description: 在调用栈末端，for 循环遍历 addedReactions 中的每个新增 emoji，将 emoji 符号、senderLabel 和 messageId 拼接成可读的
+      text 字符串，随即调用 enqueueSystemEvent 携带 sessionKey 与 contextKey 将其推入目标会话的系统事件队列；logVerbose 在其后记录操作日志。此步骤与
+      critical_operation 完全重叠，是漏洞链路的终点：正是因为从 entry_point 到此处的整条路径均缺少发送方身份鉴权，reaction 内容得以无阻地写入 AI 会话上下文。
+    roles:
+    - trace
+  - file: /src/telegram/bot-handlers.ts
+    lines:
+      start: 591
+      end: 594
+    code: "        enqueueSystemEvent(text, {\n          sessionKey,\n          contextKey: `telegram:reaction:add:${chatId}:${messageId}:${user?.id\
+      \ ?? \"anon\"}:${emoji}`,\n        });"
+    description: enqueueSystemEvent 将拼接好的 reaction 文本连同 sessionKey 和以 chatId、messageId、userId、emoji 构成的
+      contextKey 一并写入 AI 会话事件队列，是整条漏洞链路的最终落地点。由于调用前未经发送方授权校验，任意未经许可的 Telegram 用户的 reaction 均可到达此处，完成对目标
+      session 的事件注入。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/telegram/bot-handlers.ts
+    lines:
+      start: 591
+      end: 594
+    code: "        enqueueSystemEvent(text, {\n          sessionKey,\n          contextKey: `telegram:reaction:add:${chatId}:${messageId}:${user?.id\
+      \ ?? \"anon\"}:${emoji}`,\n        });"
+    description: enqueueSystemEvent 将拼接好的 reaction 文本连同 sessionKey 和以 chatId、messageId、userId、emoji 构成的
+      contextKey 一并写入 AI 会话事件队列，是整条漏洞链路的最终落地点。由于调用前未经发送方授权校验，任意未经许可的 Telegram 用户的 reaction 均可到达此处，完成对目标
+      session 的事件注入。
+  vulnerability:
+    title: OpenClaw Telegram message_reaction 处理缺少发送方授权校验导致越权触发系统事件 (GHSA-qj22-xqjr-v83v)
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - GHSA-QJ22-XQJR-V83V
+    source_link: https://github.com/advisories/GHSA-qj22-xqjr-v83v
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: c6dfa26f037977b82e91648bee47d99360d604d4
+    entry_ids:
+    - entry-00212
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-QJ22-XQJR-V83V
+    source_link: https://github.com/advisories/GHSA-qj22-xqjr-v83v
+    vuln_ids:
+    - GHSA-QJ22-XQJR-V83V
+    vuln_title: OpenClaw Telegram message_reaction 处理缺少发送方授权校验导致越权触发系统事件 (GHSA-qj22-xqjr-v83v)
+  filter: verify == 1

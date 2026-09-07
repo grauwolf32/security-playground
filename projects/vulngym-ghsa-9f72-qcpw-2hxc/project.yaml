@@ -1,0 +1,35 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-9f72-qcpw-2hxc
+name: VulnGym GHSA-9F72-QCPW-2HXC
+description: Human-verified VulnGym trace case for openclaw/openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: c3680c227798263fea3a8178ee53d9d388e19d94
+  sparse_paths:
+  - src/agents/pi-embedded-runner/run/attempt.ts
+  - src/agents/pi-embedded-runner/run/images.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-9F72-QCPW-2HXC
+  vulnerability_ids:
+  - GHSA-9F72-QCPW-2HXC
+  upstream_project: openclaw/openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: c3680c227798263fea3a8178ee53d9d388e19d94
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: c3680c227798263fea3a8178ee53d9d388e19d94
+  source_path: data/entries.jsonl
+  report_id: GHSA-9F72-QCPW-2HXC
+  entry_ids:
+  - entry-00215
+  license: CC-BY-4.0

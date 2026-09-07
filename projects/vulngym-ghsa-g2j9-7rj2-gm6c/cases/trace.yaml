@@ -1,0 +1,110 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00321
+  intent: Trace externally influenced data beginning at /src/backend/base/langflow/api/v2/files.py:162
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/backend/base/langflow/api/v2/files.py
+    lines:
+      start: 162
+      end: 162
+    code: new_filename = file.filename
+  expected_trace:
+  - file: /src/backend/base/langflow/api/v2/files.py
+    lines:
+      start: 162
+      end: 162
+    code: new_filename = file.filename
+    description: new_filename receives the raw Content-Disposition filename from the multipart upload
+      without any path validation, making this assignment the taint origin in the vulnerability chain;
+      dot-dot traversal sequences supplied by the caller are stored verbatim and begin their propagation
+      through the upload handler toward the storage layer.
+    roles:
+    - entrypoint
+  - file: /src/backend/base/langflow/api/v2/files.py
+    lines:
+      start: 162
+      end: 162
+    code: '        new_filename = file.filename'
+    description: Entering the upload_user_file handler from the HTTP multipart request, new_filename =
+      file.filename captures the caller-supplied filename directly from the request object; this is the
+      first caller-to-callee handoff in the trace, where attacker-controlled input crosses the HTTP boundary
+      and enters the processing pipeline without any filtering.
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v2/files.py
+    lines:
+      start: 192
+      end: 192
+    code: '                unique_filename = f"{root_filename}.{file_extension}" if file_extension else
+      root_filename'
+    description: Subsequently, unique_filename is reconstructed by joining root_filename and file_extension
+      via f-string interpolation; because neither component has been stripped of path-separator characters,
+      any traversal sequences embedded in root_filename survive this reassembly step intact and continue
+      propagating as the filename is forwarded to the storage service call.
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/services/storage/local.py
+    lines:
+      start: 116
+      end: 116
+    code: '        file_path = folder_path / file_name'
+    description: In the call chain's final segment, LocalStorageService.save_file receives file_name carrying
+      traversal sequences propagated from the API layer; the pathlib join of folder_path and file_name
+      yields file_path without verifying that the resolved result stays within the storage root, allowing
+      dot-dot segments to redirect the write to an arbitrary host path and completing the exploit.
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/services/storage/local.py
+    lines:
+      start: 116
+      end: 116
+    code: file_path = folder_path / file_name
+    description: The pathlib division operator constructs file_path by joining folder_path with file_name,
+      but omits a resolved-path containment verification; since file_name carries unsanitized traversal
+      sequences forwarded from the API layer, pathlib silently resolves dot-dot components and places
+      the target path outside the intended storage root, completing the write-to-arbitrary-path primitive.
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/backend/base/langflow/services/storage/local.py
+    lines:
+      start: 116
+      end: 116
+    code: file_path = folder_path / file_name
+    description: The pathlib division operator constructs file_path by joining folder_path with file_name,
+      but omits a resolved-path containment verification; since file_name carries unsanitized traversal
+      sequences forwarded from the API layer, pathlib silently resolves dot-dot components and places
+      the target path outside the intended storage root, completing the write-to-arbitrary-path primitive.
+  vulnerability:
+    title: langflow v2 API 文件上传路径穿越导致任意文件写入/RCE (CVE-2026-33309) - local.py
+    category_l1: 路径穿越
+    category_l2: 任意文件写入
+    ids:
+    - CVE-2026-33309
+    - GHSA-G2J9-7RJ2-GM6C
+    source_link: https://github.com/advisories/GHSA-g2j9-7rj2-gm6c
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: e8bbae8eeb8729abd650f07bfc55957cbdbc1636
+    entry_ids:
+    - entry-00320
+    - entry-00321
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: langflow
+    repo_url: https://github.com/langflow-ai/langflow
+    report_id: GHSA-G2J9-7RJ2-GM6C
+    source_link: https://github.com/advisories/GHSA-g2j9-7rj2-gm6c
+    vuln_ids:
+    - CVE-2026-33309
+    - GHSA-G2J9-7RJ2-GM6C
+    vuln_title: langflow v2 API 文件上传路径穿越导致任意文件写入/RCE (CVE-2026-33309)
+  filter: verify == 1

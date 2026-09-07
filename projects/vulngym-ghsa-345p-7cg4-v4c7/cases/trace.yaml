@@ -1,0 +1,157 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00114
+  intent: Trace externally influenced data beginning at /src/server/webStandardStreamableHttp.ts:321 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/server/webStandardStreamableHttp.ts
+    lines:
+      start: 321
+      end: 321
+    code: '    async handleRequest(req: Request, options?: HandleRequestOptions): Promise<Response> {'
+  expected_trace:
+  - file: /src/server/webStandardStreamableHttp.ts
+    lines:
+      start: 321
+      end: 321
+    code: '    async handleRequest(req: Request, options?: HandleRequestOptions): Promise<Response> {'
+    description: handleRequest 是 WebStandardStreamableHTTPServerTransport 对外暴露的请求处理入口，每次 HTTP 请求到来时均直接进入同一实例的处理逻辑。由于缺少实例复用守卫，并发请求将共享
+      _requestToStreamMapping 等实例级状态，这是跨客户端路由混乱的起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/server/webStandardStreamableHttp.ts
+    lines:
+      start: 678
+      end: 678
+    code: '            const streamId = crypto.randomUUID();'
+    description: crypto.randomUUID() 为当前请求处理分支生成唯一的 streamId，用于标识该请求对应的 HTTP 响应流。此时 streamId 尚未写入映射表，紧接着将由
+      _requestToStreamMapping.set 完成注册；在并发场景下，若两个请求持有相同的 message.id，后续写入将互相覆盖，为错误路由创造条件。
+    roles:
+    - trace
+  - file: /src/server/webStandardStreamableHttp.ts
+    lines:
+      start: 700
+      end: 700
+    code: '                            this._requestToStreamMapping.set(message.id, streamId);'
+    description: _requestToStreamMapping.set(message.id, streamId) 将当前消息的 JSON-RPC ID 与刚分配的 streamId 写入实例级映射表。由于
+      _requestToStreamMapping 为实例共享字段，并发请求若携带相同的 message.id，此处的写操作将覆盖前一请求已建立的映射，使被覆盖请求的响应在查找阶段被错误关联至本次
+      streamId。
+    roles:
+    - trace
+  - file: /src/server/webStandardStreamableHttp.ts
+    lines:
+      start: 751
+      end: 751
+    code: '                    this._requestToStreamMapping.set(message.id, streamId);'
+    description: _requestToStreamMapping.set(message.id, streamId) 在另一处处理分支中同样向实例级映射表写入 message.id 到 streamId
+      的绑定关系。与前一处写入共同覆盖了单消息与批量消息两条路径；当多个客户端请求并发执行时，两处写入均无锁保护，任一路径发生 ID 碰撞都将污染映射表，进而在响应查找时引发错误路由。
+    roles:
+    - trace
+  - file: /src/server/webStandardStreamableHttp.ts
+    lines:
+      start: 938
+      end: 938
+    code: '        const streamId = this._requestToStreamMapping.get(requestId);'
+    description: 随后，_requestToStreamMapping.get(requestId) 依据响应关联的 requestId 检索 streamId，将响应数据写入对应的 HTTP
+      流。经过前序步骤的映射表写入后，若存在 ID 碰撞，此处获取到的 streamId 已指向错误客户端的连接，最终使私有响应内容跨客户端泄露，这是整条漏洞路径的最后一步。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/server/webStandardStreamableHttp.ts
+    lines:
+      start: 938
+      end: 938
+    code: '        const streamId = this._requestToStreamMapping.get(requestId);'
+    description: _requestToStreamMapping.get(requestId) 依据 JSON-RPC requestId 在实例级映射表中查找对应的 streamId，决定将响应写入哪条
+      HTTP 连接。当并发请求发生 ID 碰撞时，此处返回错误客户端的 streamId，响应最终被路由至无关连接，构成跨客户端数据泄露的终点。
+  vulnerability:
+    title: '@modelcontextprotocol/sdk 跨客户端数据泄露（共享 Server/Transport 实例复用）（CVE-2026-25536） - webStandardStreamableHttp.ts'
+    category_l1: 业务逻辑
+    category_l2: BL-RACE-LOGIC(业务层竞争条件)
+    ids:
+    - CVE-2026-25536
+    - GHSA-345P-7CG4-V4C7
+    source_link: https://github.com/advisories/GHSA-345p-7cg4-v4c7
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00115
+  intent: Trace externally influenced data beginning at /src/shared/protocol.ts:607 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/shared/protocol.ts
+    lines:
+      start: 607
+      end: 607
+    code: '    async connect(transport: Transport): Promise<void> {'
+  expected_trace:
+  - file: /src/shared/protocol.ts
+    lines:
+      start: 607
+      end: 607
+    code: '    async connect(transport: Transport): Promise<void> {'
+    description: connect() 负责将传入的 transport 参数写入 this._transport 并注册消息监听器；该函数缺少对已有连接状态的守卫判断，允许被重复调用并静默覆盖内部
+      transport 引用，是本漏洞链路的根源入口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/shared/protocol.ts
+    lines:
+      start: 1278
+      end: 1278
+    code: '    async notification(notification: SendNotificationT, options?: NotificationOptions): Promise<void>
+      {'
+    description: 在调用栈下游，notification() 接收业务层传入的通知对象，将其序列化为 jsonrpcNotification 结构，随后准备调用 this._transport.send()；函数在此读取被覆盖后的
+      transport 引用，消息路由方向已在此处被决定。
+    roles:
+    - trace
+  - file: /src/shared/protocol.ts
+    lines:
+      start: 1385
+      end: 1385
+    code: '        await this._transport.send(jsonrpcNotification, options);'
+    description: 调用链终点：this._transport.send() 将 jsonrpcNotification 实际写入当前 transport 通道；由于 this._transport
+      此时持有 Client B 的引用，Client A 的通知数据被投递至错误的客户端连接，跨客户端泄露路径在此收束。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/shared/protocol.ts
+    lines:
+      start: 1385
+      end: 1385
+    code: '        await this._transport.send(jsonrpcNotification, options);'
+    description: this._transport.send() 在此将封装后的 jsonrpcNotification 写入底层传输通道；由于调用前 this._transport 已被后续连接静默替换，消息最终被投递至非预期的客户端连接，跨客户端数据泄露在此完成。
+  vulnerability:
+    title: '@modelcontextprotocol/sdk 跨客户端数据泄露（共享 Server/Transport 实例复用）（CVE-2026-25536） - protocol.ts'
+    category_l1: 业务逻辑
+    category_l2: BL-RACE-LOGIC(业务层竞争条件)
+    ids:
+    - CVE-2026-25536
+    - GHSA-345P-7CG4-V4C7
+    source_link: https://github.com/advisories/GHSA-345p-7cg4-v4c7
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 50d9fa3cd12e807e7963bcb9e1548786d3d5d941
+    entry_ids:
+    - entry-00114
+    - entry-00115
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: typescript-sdk
+    repo_url: https://github.com/modelcontextprotocol/typescript-sdk
+    report_id: GHSA-345P-7CG4-V4C7
+    source_link: https://github.com/advisories/GHSA-345p-7cg4-v4c7
+    vuln_ids:
+    - CVE-2026-25536
+    - GHSA-345P-7CG4-V4C7
+    vuln_title: '@modelcontextprotocol/sdk 跨客户端数据泄露（共享 Server/Transport 实例复用）（CVE-2026-25536）'
+  filter: verify == 1

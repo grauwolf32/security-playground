@@ -1,0 +1,37 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-5h2m-4q8j-pqpj
+name: VulnGym GHSA-5H2M-4Q8J-PQPJ
+description: Human-verified VulnGym trace case for fastmcp at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/jlowin/fastmcp
+  revision: 6bade1cbd973cbbbca26a84ed7c4cc58ecfda5b3
+  sparse_paths:
+  - src/fastmcp/server/auth/auth.py
+  - src/fastmcp/server/auth/oauth_proxy.py
+metadata:
+  language: python
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-5H2M-4Q8J-PQPJ
+  vulnerability_ids:
+  - CVE-2025-69196
+  - GHSA-5H2M-4Q8J-PQPJ
+  upstream_project: fastmcp
+  repo_url: https://github.com/jlowin/fastmcp
+  commit_sha: 6bade1cbd973cbbbca26a84ed7c4cc58ecfda5b3
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 6bade1cbd973cbbbca26a84ed7c4cc58ecfda5b3
+  source_path: data/entries.jsonl
+  report_id: GHSA-5H2M-4Q8J-PQPJ
+  entry_ids:
+  - entry-00310
+  - entry-00311
+  license: CC-BY-4.0

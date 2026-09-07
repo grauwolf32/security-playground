@@ -1,0 +1,184 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00192
+  intent: Trace externally influenced data beginning at /src/gateway/server-methods/agents.ts:666 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-methods/agents.ts
+    lines:
+      start: 666
+      end: 666
+    code: '  "agents.files.set": async ({ params, respond }) => {'
+  expected_trace:
+  - file: /src/gateway/server-methods/agents.ts
+    lines:
+      start: 666
+      end: 666
+    code: '  "agents.files.set": async ({ params, respond }) => {'
+    description: agents.files.set方法处理外部代理的文件写入请求，接收工作区路径和文件内容参数后委托writeFileWithinRoot执行实际写操作，是外部可控输入进入文件系统操作链的起始入口
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/server-methods/agents.ts
+    lines:
+      start: 703
+      end: 710
+    code: "    const content = String(params.content ?? \"\");\n    try {\n      await writeFileWithinRoot({\n\
+      \        rootDir: workspaceDir,\n        relativePath: name,\n        data: content,\n        encoding:\
+      \ \"utf8\",\n      });"
+    description: 随后函数将请求参数中的content字段转为字符串，并调用writeFileWithinRoot传入rootDir、relativePath和data，此处将用户可控的文件路径传递给底层安全写入函数，开启了存在时间窗口的校验-写入分离流程
+    roles:
+    - trace
+  - file: /src/infra/fs-safe.ts
+    lines:
+      start: 190
+      end: 199
+    code: "  const resolved = path.resolve(rootWithSep, params.relativePath);\n  if (!isPathInside(rootWithSep,\
+      \ resolved)) {\n    throw new SafeOpenError(\"invalid-path\", \"path escapes root\");\n  }\n  try\
+      \ {\n    await assertNoPathAliasEscape({\n      absolutePath: resolved,\n      rootPath: rootReal,\n\
+      \      boundaryLabel: \"root\",\n    });"
+    description: 在writeFileWithinRoot内部，函数首先对相对路径执行resolve拼接并通过isPathInside检查是否越界，随后调用assertNoPathAliasEscape验证符号链接。该路径校验结果仅反映校验时刻的文件系统状态，与后续open调用之间存在可被利用的TOCTOU时间窗口
+    roles:
+    - trace
+  - file: /src/infra/fs-safe.ts
+    lines:
+      start: 42
+      end: 46
+    code: "const OPEN_WRITE_FLAGS =\n  fsConstants.O_WRONLY |\n  fsConstants.O_CREAT |\n  fsConstants.O_TRUNC\
+      \ |\n  (SUPPORTS_NOFOLLOW ? fsConstants.O_NOFOLLOW : 0);"
+    description: 该常量定义了写入模式的open标志位组合，其中O_TRUNC标志使文件在打开瞬间即被截断清空。在调用栈下游当fs.open使用此标志组合时，即使后续检测到路径异常，目标文件内容已不可逆地被破坏
+    roles:
+    - trace
+  - file: /src/infra/fs-safe.ts
+    lines:
+      start: 236
+      end: 245
+    code: "  try {\n    const [stat, lstat] = await Promise.all([handle.stat(), fs.lstat(ioPath)]);\n\
+      \    if (lstat.isSymbolicLink() || !stat.isFile()) {\n      throw new SafeOpenError(\"invalid-path\"\
+      , \"path is not a regular file under root\");\n    }\n    if (stat.nlink > 1) {\n      throw new\
+      \ SafeOpenError(\"invalid-path\", \"hardlinked path not allowed\");\n    }\n    if (!sameFileIdentity(stat,\
+      \ lstat)) {\n      throw new SafeOpenError(\"path-mismatch\", \"path changed during write\");"
+    description: 该返回值流入后续验证逻辑：通过handle.stat与fs.lstat对比检测符号链接和硬链接，但此时O_TRUNC已在open阶段将目标文件截断为零字节。即使检测到异常并抛出错误，文件内容的破坏已经完成，构成不可逆的任意文件清空
+    roles:
+    - trace
+  - file: /src/infra/fs-safe.ts
+    lines:
+      start: 225
+      end: 225
+    code: '    handle = await fs.open(ioPath, OPEN_WRITE_FLAGS, 0o600);'
+    description: fs.open调用使用包含O_TRUNC的OPEN_WRITE_FLAGS打开目标路径，文件在此刻被原子性截断。由于路径校验与此open调用之间存在竞争窗口，中间目录可在此间隙被替换为符号链接，使写入操作指向根目录外的任意文件
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/infra/fs-safe.ts
+    lines:
+      start: 225
+      end: 225
+    code: '    handle = await fs.open(ioPath, OPEN_WRITE_FLAGS, 0o600);'
+    description: fs.open调用使用包含O_TRUNC的OPEN_WRITE_FLAGS打开目标路径，文件在此刻被原子性截断。由于路径校验与此open调用之间存在竞争窗口，中间目录可在此间隙被替换为符号链接，使写入操作指向根目录外的任意文件
+  vulnerability:
+    title: openclaw writeFileWithinRoot TOCTOU 符号链接竞争条件导致任意文件写入 (GHSA-x82f-27x3-q89c) - fs-safe.ts
+    category_l1: 文件操作安全
+    category_l2: TOCTOU竞争条件
+    ids:
+    - GHSA-X82F-27X3-Q89C
+    source_link: https://github.com/advisories/GHSA-x82f-27x3-q89c
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00193
+  intent: Trace externally influenced data beginning at /src/agents/apply-patch.ts:84 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/apply-patch.ts
+    lines:
+      start: 84
+      end: 84
+    code: 'export function createApplyPatchTool(options): AgentTool<typeof applyPatchSchema, ApplyPatchToolDetails>
+      { // Agent 工具注册点，patch 文本由 AI 或外部输入提供'
+  expected_trace:
+  - file: /src/agents/apply-patch.ts
+    lines:
+      start: 84
+      end: 84
+    code: 'export function createApplyPatchTool(options): AgentTool<typeof applyPatchSchema, ApplyPatchToolDetails>
+      { // Agent 工具注册点，patch 文本由 AI 或外部输入提供'
+    description: createApplyPatchTool 接收 options 配置（cwd、sandbox、workspaceOnly 等）并返回绑定了 applyPatchSchema
+      的 AgentTool 对象，是 apply-patch 工具的注册函数。该函数是外部调用方（AI 或用户）提供的 patch 内容进入文件写入管道的声明入口——通过此处注册的工具接口，任何能调用该
+      Agent 的调用方均可将包含目标路径与 hunk 内容的 patch 传递给下游执行链，最终触及含 TOCTOU 竞争窗口的底层写入逻辑。
+    roles:
+    - entrypoint
+  - file: /src/agents/apply-patch.ts
+    lines:
+      start: 97
+      end: 97
+    code: '    execute: async (_toolCallId, args, signal) => {'
+    description: execute 回调在 AgentTool 被调用时触发，接收工具调用 ID、args（含 patch 文本与目标路径参数）及 abort signal，对 args 解析后分发到各
+      hunk 处理分支。随后，各 hunk 的目标路径与内容将流入文件写入操作——这是调用方可控的路径参数首次进入 apply-patch 执行管道的位置，也是漏洞链路从外部输入流向底层文件系统的起始节点。
+    roles:
+    - trace
+  - file: /src/agents/apply-patch.ts
+    lines:
+      start: 155
+      end: 155
+    code: '      await fileOps.writeFile(target.resolved, hunk.contents);'
+    description: fileOps.writeFile 以 target.resolved（已解析的目标路径）和 hunk.contents（patch 内容）为参数被调用，将文件写入请求从
+      apply-patch 逻辑层传递给底层写入基础设施。在调用栈下游，target.resolved 将流入 writeFileWithinRoot 并最终到达含 TOCTOU 窗口的 fs.open
+      调用——此时路径已经过上层解析，但尚未进入含竞争敏感区段的 fs-safe.ts。
+    roles:
+    - trace
+  - file: /src/agents/apply-patch.ts
+    lines:
+      start: 265
+      end: 265
+    code: '      await writeFileWithinRoot({'
+    description: writeFileWithinRoot 以上游传入的路径与内容为参数被调用，是 apply-patch.ts 与 fs-safe.ts 之间的最后一道调用边界。由前一步传入的目标路径在此传递给含
+      TOCTOU 竞争窗口的底层实现——writeFileWithinRoot 内部依次执行路径别名检查、realpath 解析与 fs.open 操作，而文件截断发生于全部校验完成之前，在此边界之后路径重定向即可导致越界写入。
+    roles:
+    - trace
+  - file: /src/infra/fs-safe.ts
+    lines:
+      start: 225
+      end: 225
+    code: handle = await fs.open(ioPath, OPEN_WRITE_FLAGS, 0o600); // 含 O_TRUNC，截断在边界校验之前发生
+    description: fs.open 以包含 O_TRUNC 标志的 OPEN_WRITE_FLAGS 打开 ioPath（文件权限 0o600），在同一系统调用中立即完成文件截断。身份验证与根目录边界校验位于此调用之后（第
+      237-258 行），形成先截后验的时序——若在前序 realpath 检查通过后到本调用执行前，路径中的符号链接被替换为指向根目录外的目标，则 O_TRUNC 将不可逆地截断该目标文件，即使随后检测到异常并抛出错误，已完成的截断操作也无法回滚。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/infra/fs-safe.ts
+    lines:
+      start: 225
+      end: 225
+    code: handle = await fs.open(ioPath, OPEN_WRITE_FLAGS, 0o600); // 含 O_TRUNC，截断在边界校验之前发生
+    description: fs.open 以包含 O_TRUNC 标志的 OPEN_WRITE_FLAGS 打开 ioPath（文件权限 0o600），在同一系统调用中立即完成文件截断。身份验证与根目录边界校验位于此调用之后（第
+      237-258 行），形成先截后验的时序——若在前序 realpath 检查通过后到本调用执行前，路径中的符号链接被替换为指向根目录外的目标，则 O_TRUNC 将不可逆地截断该目标文件，即使随后检测到异常并抛出错误，已完成的截断操作也无法回滚。
+  vulnerability:
+    title: openclaw writeFileWithinRoot TOCTOU 符号链接竞争条件导致任意文件写入 (GHSA-x82f-27x3-q89c) - fs-safe.ts
+    category_l1: 文件操作安全
+    category_l2: TOCTOU竞争条件
+    ids:
+    - GHSA-X82F-27X3-Q89C
+    source_link: https://github.com/advisories/GHSA-x82f-27x3-q89c
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: bc507080577c620243617e8fadd294bec3efa252
+    entry_ids:
+    - entry-00192
+    - entry-00193
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-X82F-27X3-Q89C
+    source_link: https://github.com/advisories/GHSA-x82f-27x3-q89c
+    vuln_ids:
+    - GHSA-X82F-27X3-Q89C
+    vuln_title: openclaw writeFileWithinRoot TOCTOU 符号链接竞争条件导致任意文件写入 (GHSA-x82f-27x3-q89c)
+  filter: verify == 1

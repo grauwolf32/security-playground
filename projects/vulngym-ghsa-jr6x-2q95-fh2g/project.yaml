@@ -1,0 +1,46 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-jr6x-2q95-fh2g
+name: VulnGym GHSA-JR6X-2Q95-FH2G
+description: Human-verified VulnGym trace case for openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: bc507080577c620243617e8fadd294bec3efa252
+  sparse_paths:
+  - src/agents/pi-tools.ts
+  - src/agents/tool-policy.ts
+  - src/agents/tools/cron-tool.ts
+  - src/agents/tools/gateway-tool.ts
+  - src/commands/agent.ts
+  - src/gateway/method-scopes.ts
+  - src/gateway/openai-http.ts
+  - src/gateway/openresponses-http.ts
+  - src/gateway/server-methods/agent.ts
+  - src/gateway/server-node-events.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-JR6X-2Q95-FH2G
+  vulnerability_ids:
+  - GHSA-JR6X-2Q95-FH2G
+  upstream_project: openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: bc507080577c620243617e8fadd294bec3efa252
+  verified_entries: 4
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: bc507080577c620243617e8fadd294bec3efa252
+  source_path: data/entries.jsonl
+  report_id: GHSA-JR6X-2Q95-FH2G
+  entry_ids:
+  - entry-00199
+  - entry-00200
+  - entry-00201
+  - entry-00202
+  license: CC-BY-4.0

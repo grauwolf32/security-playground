@@ -1,0 +1,194 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00168
+  intent: Trace externally influenced data beginning at /src/config/zod-schema.agent-runtime.ts:125 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/config/zod-schema.agent-runtime.ts
+    lines:
+      start: 125
+      end: 125
+    code: '    binds: z.array(z.string()).optional(),'
+  expected_trace:
+  - file: /src/config/zod-schema.agent-runtime.ts
+    lines:
+      start: 125
+      end: 125
+    code: '    binds: z.array(z.string()).optional(),'
+    description: binds 字段在 SandboxDockerSchema 中声明为字符串数组（optional），Zod 仅做类型合规性约束，未附加路径内容校验。这是外部可控挂载路径进入系统的第一道关口——任何字符串均可通过
+      schema 验证，包括 Docker socket 路径或系统敏感目录，在漏洞链路中为后续危险路径的无阻传递提供了未设防的数据入口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/agents/sandbox/docker.ts
+    lines:
+      start: 244
+      end: 244
+    code: '  const args = ["create", "--name", params.name];'
+    description: const args 的初始化是 buildSandboxCreateArgs 函数体的第一条语句，确立了将要传递给 docker create 的命令行参数数组。在调用栈下游，cfg.binds
+      等配置字段将被逐步追加至此数组；这一步标志着数据流从 schema 层的类型定义阶段进入具体的命令行构造阶段，为危险路径最终注入 docker 命令提供了载体。
+    roles:
+    - trace
+  - file: /src/agents/sandbox/docker.ts
+    lines:
+      start: 314
+      end: 314
+    code: '  if (params.cfg.binds?.length) {'
+    description: 随后，if (params.cfg.binds?.length) 检查位于 buildSandboxCreateArgs 末段，是对 binds 数组是否有值的唯一条件判断。判断仅验证非空，通过后即将路径逐条追加为
+      --volume 参数；既未校验路径是否指向受保护目录，也未拒绝 Docker socket 路径，从而完成了从 schema 入口到实际命令注入的完整漏洞链路。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/agents/sandbox/docker.ts
+    lines:
+      start: 314
+      end: 314
+    code: '  if (params.cfg.binds?.length) {'
+    description: if (params.cfg.binds?.length) 条件块在 buildSandboxCreateArgs 函数末段对 binds 数组做非空判断，随即将每条路径通过
+      --volume 参数直接附加到 docker create 命令行。这一步是漏洞链路的终点——既无路径合法性校验，也无 socket 路径拦截，使 schema 层放行的危险挂载路径得以直接写入容器创建指令，触发宿主机目录挂载或
+      Docker socket 暴露。
+  vulnerability:
+    title: openclaw Docker 沙箱配置注入 / 容器逃逸（CVE-2026-27002） - docker.ts
+    category_l1: 业务逻辑
+    category_l2: BL-INSECURE-DEFAULT(不安全默认配置)
+    ids:
+    - CVE-2026-27002
+    - GHSA-W235-X559-36MG
+    source_link: https://github.com/advisories/GHSA-w235-x559-36mg
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00169
+  intent: Trace externally influenced data beginning at /src/config/zod-schema.agent-runtime.ts:97 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/config/zod-schema.agent-runtime.ts
+    lines:
+      start: 97
+      end: 97
+    code: '    network: z.string().optional(),'
+  expected_trace:
+  - file: /src/config/zod-schema.agent-runtime.ts
+    lines:
+      start: 97
+      end: 97
+    code: '    network: z.string().optional(),'
+    description: SandboxDockerSchema 将 network 字段声明为 z.string().optional()，仅做类型校验而不限制具体取值，任意字符串均可通过 zod
+      验证。该字段作为污点注入的起始点，使外部可控值在此进入系统，后续将无阻碍地流向 Docker 命令行参数。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/agents/sandbox/docker.ts
+    lines:
+      start: 262
+      end: 264
+    code: "  if (params.cfg.network) {\n    args.push(\"--network\", params.cfg.network);\n  }"
+    description: 随后，params.cfg.network 经由条件判断后被 args.push 直接写入 Docker 命令行，完成从 schema 输入到实际执行指令的传递。buildSandboxCreateArgs
+      将污点值转化为真实的 --network 参数，沙箱容器据此以未受限的网络配置启动，构成漏洞链路的终点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/agents/sandbox/docker.ts
+    lines:
+      start: 262
+      end: 264
+    code: "  if (params.cfg.network) {\n    args.push(\"--network\", params.cfg.network);\n  }"
+    description: buildSandboxCreateArgs 函数检测到 params.cfg.network 非空后，直接将其作为 --network 标志的参数压入 args 数组，不经过任何允许列表或格式过滤。这是污点汇聚的
+      sink 点：前序传入的未校验 network 值在此被具体化为 Docker CLI 指令，决定沙箱容器以何种网络模式启动。
+  vulnerability:
+    title: openclaw Docker 沙箱配置注入 / 容器逃逸（CVE-2026-27002） - docker.ts
+    category_l1: 业务逻辑
+    category_l2: BL-INSECURE-DEFAULT(不安全默认配置)
+    ids:
+    - CVE-2026-27002
+    - GHSA-W235-X559-36MG
+    source_link: https://github.com/advisories/GHSA-w235-x559-36mg
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00170
+  intent: Trace externally influenced data beginning at /src/config/zod-schema.agent-runtime.ts:121 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/config/zod-schema.agent-runtime.ts
+    lines:
+      start: 121
+      end: 121
+    code: '    seccompProfile: z.string().optional(),'
+  expected_trace:
+  - file: /src/config/zod-schema.agent-runtime.ts
+    lines:
+      start: 121
+      end: 121
+    code: '    seccompProfile: z.string().optional(),'
+    description: seccompProfile 字段在 SandboxDockerSchema 中以 z.string().optional() 声明，仅做类型约束，不拒绝任何字符串值（包括危险的
+      unconfined）。外部调用方传入的配置值在此经 zod 校验后即被接受，成为漏洞链路中的污点入口，后续无需任何转换即可流向 Docker 参数拼接层。
+    roles:
+    - entrypoint
+  - file: /src/config/zod-schema.agent-runtime.ts
+    lines:
+      start: 121
+      end: 122
+    code: "    seccompProfile: z.string().optional(),\n    apparmorProfile: z.string().optional(),"
+    description: seccompProfile 与 apparmorProfile 两个字段在此同处 SandboxDockerSchema 中声明为 z.string().optional()，构成污点流的起点。外部调用方（caller）提供的原始配置字符串经
+      zod 解析后形成 cfg 对象向下游传递，schema 仅验证类型而不过滤危险值，随后这两个字段将沿调用栈向下流入 Docker 参数拼接函数。
+    roles:
+    - trace
+  - file: /src/agents/sandbox/docker.ts
+    lines:
+      start: 278
+      end: 283
+    code: "  if (params.cfg.seccompProfile) {\n    args.push(\"--security-opt\", `seccomp=${params.cfg.seccompProfile}`);\n\
+      \  }\n  if (params.cfg.apparmorProfile) {\n    args.push(\"--security-opt\", `apparmor=${params.cfg.apparmorProfile}`);\n\
+      \  }"
+    description: 在调用栈下游，携带污点的 seccompProfile 和 apparmorProfile 值从配置层（caller）流入 buildSandboxCreateArgs
+      函数（callee），在此 if 块中被无条件拼入 --security-opt 参数序列。这是污点传播的终点，与 trace[0] 所在的 schema 声明共同构成从外部输入接受到 Docker
+      参数注入的完整数据流路径。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/agents/sandbox/docker.ts
+    lines:
+      start: 278
+      end: 283
+    code: "  if (params.cfg.seccompProfile) {\n    args.push(\"--security-opt\", `seccomp=${params.cfg.seccompProfile}`);\n\
+      \  }\n  if (params.cfg.apparmorProfile) {\n    args.push(\"--security-opt\", `apparmor=${params.cfg.apparmorProfile}`);\n\
+      \  }"
+    description: buildSandboxCreateArgs 在此检查 params.cfg.seccompProfile 与 params.cfg.apparmorProfile 的真值，若非空则直接以
+      --security-opt 参数形式追加进 Docker create 命令行数组，对值内容不做任何拒绝判断。攻击者将 unconfined 注入配置即可在此使 Docker 关闭 seccomp
+      或 AppArmor 强制访问控制，是整条漏洞链路的污点汇聚与命令注入点。
+  vulnerability:
+    title: openclaw Docker 沙箱配置注入 / 容器逃逸（CVE-2026-27002） - docker.ts
+    category_l1: 业务逻辑
+    category_l2: BL-INSECURE-DEFAULT(不安全默认配置)
+    ids:
+    - CVE-2026-27002
+    - GHSA-W235-X559-36MG
+    source_link: https://github.com/advisories/GHSA-w235-x559-36mg
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: d4bdcda32403cb8d1f100ae9e27a82f0ffaa04ca
+    entry_ids:
+    - entry-00168
+    - entry-00169
+    - entry-00170
+    num_entries: 3
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-W235-X559-36MG
+    source_link: https://github.com/advisories/GHSA-w235-x559-36mg
+    vuln_ids:
+    - CVE-2026-27002
+    - GHSA-W235-X559-36MG
+    vuln_title: openclaw Docker 沙箱配置注入 / 容器逃逸（CVE-2026-27002）
+  filter: verify == 1

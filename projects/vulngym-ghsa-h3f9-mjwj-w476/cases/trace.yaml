@@ -1,0 +1,185 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00146
+  intent: Trace externally influenced data beginning at /src/gateway/server-methods/nodes.ts:365 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-methods/nodes.ts
+    lines:
+      start: 365
+      end: 365
+    code: '  "node.invoke": async ({ params, respond, context, client }) => {'
+  expected_trace:
+  - file: /src/gateway/server-methods/nodes.ts
+    lines:
+      start: 365
+      end: 365
+    code: '  "node.invoke": async ({ params, respond, context, client }) => {'
+    description: node.invoke RPC 处理器是 gateway 对外暴露的调用入口，接收包含 rawCommand 和 command[] 的客户端请求，并将 params 传入后续调用链。此处是漏洞链路的起点：两个参数字段独立进入系统，后续环节对它们不施加任何绑定约束，为参数不一致利用埋下前提。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/server-methods/nodes.ts
+    lines:
+      start: 421
+      end: 426
+    code: "      const forwardedParams = sanitizeNodeInvokeParamsForForwarding({\n        command,\n \
+      \       rawParams: p.params,\n        client,\n        execApprovalManager: context.execApprovalManager,\n\
+      \      });"
+    description: sanitizeNodeInvokeParamsForForwarding 在网关侧被调用，以 command 名称、rawParams 以及 execApprovalManager
+      为输入执行净化预处理。随后该函数将完整的 rawParams（含 rawCommand 与 command[]）原样传递给下游，净化阶段未对两者施加一致性约束，二者的分叉关系在此被固化后转发至
+      node host。
+    roles:
+    - trace
+  - file: /src/gateway/node-invoke-sanitize.ts
+    lines:
+      start: 13
+      end: 19
+    code: "  if (opts.command === \"system.run\") {\n    return sanitizeSystemRunParamsForForwarding({\n\
+      \      rawParams: opts.rawParams,\n      client: opts.client,\n      execApprovalManager: opts.execApprovalManager,\n\
+      \    });\n  }"
+    description: 当 opts.command 等于 system.run 时，路由分支到 sanitizeSystemRunParamsForForwarding，专门处理该命令的净化逻辑。随后该函数接管
+      rawParams、client 和 execApprovalManager，但其职责局限于 approval 状态处理，并不校验 rawCommand 与 command[] 之间的语义一致性。
+    roles:
+    - trace
+  - file: /src/gateway/node-invoke-system-run-approval.ts
+    lines:
+      start: 128
+      end: 131
+    code: "  const p = obj as SystemRunParamsLike;\n  const approved = p.approved === true;\n  const requestedDecision\
+      \ = normalizeApprovalDecision(p.approvalDecision);\n  const wantsApprovalOverride = approved ||\
+      \ requestedDecision !== null;"
+    description: system.run 专属净化层将 obj 断言为 SystemRunParamsLike，随后从中提取 approved 布尔标志与 approvalDecision，经
+      normalizeApprovalDecision 规范化后合并为 wantsApprovalOverride。在调用栈下游，这些 approval 标志将影响是否需要用户确认，但此处仍未触及
+      rawCommand 与 command[] 一致性校验。
+    roles:
+    - trace
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 515
+      end: 515
+    code: '  const argv = params.command.map((item) => String(item));'
+    description: node host 侧首先将 params.command[] 逐元素强转为字符串，构建出 argv 数组——这是后续实际执行的命令向量。argv 在此独立成形，与 rawCommand
+      互无约束；从这一行起，执行路径与 allowlist 校验路径正式分叉为两条互不感知的数据流。
+    roles:
+    - trace
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 516
+      end: 516
+    code: '  const rawCommand = typeof params.rawCommand === "string" ? params.rawCommand.trim() : "";'
+    description: 紧接 argv 构建之后，rawCommand 被独立解析：若 params.rawCommand 为字符串则取其 trim() 结果，否则退化为空字符串。rawCommand
+      与 argv 同帧出现却彼此独立，此处是两条数据流的分水岭——后续 allowlist 评估仅消费 rawCommand，执行流则消费 argv。
+    roles:
+    - trace
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 517
+      end: 517
+    code: '  const cmdText = rawCommand || formatCommand(argv);'
+    description: cmdText 以逻辑或合并两个来源：rawCommand 非空时直接采用，否则调用 formatCommand(argv) 格式化 argv 作为显示文本。cmdText
+      用于日志与 UI 展示，不参与安全决策；这一合并逻辑掩盖了两者之间的差异，使得不一致的输入在表面上仍呈现为单一命令字符串。
+    roles:
+    - trace
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 539
+      end: 541
+    code: "  if (rawCommand) {\n    const allowlistEval = evaluateShellAllowlist({\n      command: rawCommand,"
+    description: 当 rawCommand 非空时，evaluateShellAllowlist 被调用，command 参数固定绑定到 rawCommand。这一分支将 allowlist
+      评估的输入严格限定为 rawCommand，意味着 argv 中真正将要执行的命令从不进入 evaluateShellAllowlist 的视野，allowlist 核查对象与实际执行对象在此正式脱钩。
+    roles:
+    - trace
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 552
+      end: 553
+    code: "    allowlistSatisfied =\n      security === \"allowlist\" && analysisOk ? allowlistEval.allowlistSatisfied\
+      \ : false;"
+    description: evaluateShellAllowlist 的结果被写入 allowlistSatisfied：仅当 security 为 allowlist 且 analysisOk
+      为真时才采用 allowlistEval.allowlistSatisfied，否则置 false。随后 allowlistSatisfied 流向 requiresExecApproval
+      和最终门控，但此标志仅反映 rawCommand 是否合规，与 argv 的合规状态无关。
+    roles:
+    - trace
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 682
+      end: 687
+    code: "  const requiresAsk = requiresExecApproval({\n    ask,\n    security,\n    analysisOk,\n  \
+      \  allowlistSatisfied,\n  });"
+    description: requiresExecApproval 以 ask、security、analysisOk 和 allowlistSatisfied 为输入，判定本次执行是否需要用户审批。由于
+      allowlistSatisfied 源自对 rawCommand 的评估，若 rawCommand 通过了 allowlist，该函数很可能返回 false，使得携带不同 argv 的请求跳过审批环节，在调用栈下游直接进入执行阶段。
+    roles:
+    - trace
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 723
+      end: 723
+    code: '  if (security === "allowlist" && (!analysisOk || !allowlistSatisfied) && !approvedByAsk) {'
+    description: 此行是 allowlist 安全策略的最终拦截门控：仅当 security 为 allowlist 且 analysisOk 或 allowlistSatisfied 任一为假、同时
+      approvedByAsk 也为假时才阻断执行。然而 allowlistSatisfied 已由 rawCommand 的评估结果填充，若 rawCommand 合规则条件整体为 false，门控不会触发，argv
+      中的任意命令得以无阻通过。
+    roles:
+    - trace
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 778
+      end: 778
+    code: '  let execArgv = argv;'
+    description: allowlist 门控通过后，execArgv 被直接赋值为 argv（来自 params.command[]）。至此安全校验已全部完成，而真实执行向量在此才最终确定——它从未经过任何
+      allowlist 检查。随后 execArgv 将作为参数传入 runCommand，完成整条绕过链路的最后准备。
+    roles:
+    - trace
+  - file: /src/node-host/invoke.ts
+    lines:
+      start: 792
+      end: 797
+    code: "  const result = await runCommand(\n    execArgv,\n    params.cwd?.trim() || undefined,\n \
+      \   env,\n    params.timeoutMs ?? undefined,\n  );"
+    description: runCommand 以 execArgv 为命令向量发起真实执行，同时传入 cwd、env 和 timeoutMs 等运行参数。这是绕过链路的终点：execArgv 来自
+      argv，与通过 allowlist 校验的 rawCommand 在语义上无关，从 node.invoke 入口到此处的整条调用链中，没有任何环节将 argv 与 rawCommand 进行过一致性比对。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/node-host/invoke.ts
+    lines:
+      start: 792
+      end: 797
+    code: "  const result = await runCommand(\n    execArgv,\n    params.cwd?.trim() || undefined,\n \
+      \   env,\n    params.timeoutMs ?? undefined,\n  );"
+    description: runCommand 以 execArgv 为第一参数完成真实的 shell 命令执行。execArgv 来自 params.command[]，与此前用于 allowlist
+      评估的 rawCommand 在语义上完全无关；执行到此处时 allowlist 门控已经通过，实际执行的命令从未经过 evaluateShellAllowlist 校验，allowlist
+      保护失效。
+  vulnerability:
+    title: 'openclaw: rawCommand/command[] parameter inconsistency allows allowlist bypass in system.run
+      node host handler'
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - CVE-2026-26325
+    - GHSA-H3F9-MJWJ-W476
+    source_link: https://github.com/advisories/GHSA-h3f9-mjwj-w476
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 71f357d9498cebb0efe016b0496d5fbe807539fc
+    entry_ids:
+    - entry-00146
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-H3F9-MJWJ-W476
+    source_link: https://github.com/advisories/GHSA-h3f9-mjwj-w476
+    vuln_ids:
+    - CVE-2026-26325
+    - GHSA-H3F9-MJWJ-W476
+    vuln_title: 'openclaw: rawCommand/command[] parameter inconsistency allows allowlist bypass in system.run
+      node host handler'
+  filter: verify == 1

@@ -1,0 +1,124 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00149
+  intent: Trace externally influenced data beginning at /src/slack/monitor/slash.ts:541 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/slack/monitor/slash.ts
+    lines:
+      start: 541
+      end: 541
+    code: '      buildSlackSlashCommandMatcher(slashCommand.name),'
+  expected_trace:
+  - file: /src/slack/monitor/slash.ts
+    lines:
+      start: 541
+      end: 541
+    code: '      buildSlackSlashCommandMatcher(slashCommand.name),'
+    description: buildSlackSlashCommandMatcher 在命令注册阶段为 slashCommand.name 构建入站路由匹配器，将 Slack slash 请求绑定到对应的处理函数入口。此处是整条调用链的起始节点，后续的信道类型识别、dmPolicy
+      判断及授权计算均从此处触发的处理函数展开。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/slack/monitor/slash.ts
+    lines:
+      start: 184
+      end: 184
+    code: '      const isDirectMessage = channelType === "im";'
+    description: 随后在 handleSlashCommand 内部，isDirectMessage 通过比较 channelType 是否为 'im' 来标记当前命令是否来自直接消息信道。这一布尔值是下游
+      DM 分支逻辑的前提数据：若为 true，执行流进入专属的 DM 处理路径，后续授权绕过的可能性也由此出现。
+    roles:
+    - trace
+  - file: /src/slack/monitor/slash.ts
+    lines:
+      start: 209
+      end: 209
+    code: '      if (isDirectMessage) {'
+    description: 随后 if (isDirectMessage) 作为分支入口，将执行流从公共处理路径引导至 DM 专属分支。此条件为真时，所有后续的 dmPolicy 策略检查和授权计算均在该分支内完成或被跳过，是调用栈从信道识别层下行至授权策略层的关键跳转节点。
+    roles:
+    - trace
+  - file: /src/slack/monitor/slash.ts
+    lines:
+      start: 210
+      end: 210
+    code: '        if (!ctx.dmEnabled || ctx.dmPolicy === "disabled") {'
+    description: 在调用栈下游，if (!ctx.dmEnabled || ctx.dmPolicy === 'disabled') 检查 DM 功能是否整体关闭或已被显式禁用：若条件成立则提前拒绝命令，执行不再继续。当
+      DM 已启用且策略不为 disabled 时，执行流继续向下进入 dmPolicy 细分判断，为后续 open 策略条件的出现铺设路径。
+    roles:
+    - trace
+  - file: /src/slack/monitor/slash.ts
+    lines:
+      start: 217
+      end: 217
+    code: '        if (ctx.dmPolicy !== "open") {'
+    description: 随后 if (ctx.dmPolicy !== 'open') 构成漏洞的核心分支节点：仅当 dmPolicy 不等于 open 时，执行流才进入调用 resolveCommandAuthorizedFromAuthorizers
+      的授权计算块。当 dmPolicy 恰好为 open 时，条件为假，授权计算块被整体跳过，commandAuthorized 保持初始值 true 不变，权限绕过在此调用栈分叉处完成。
+    roles:
+    - trace
+  - file: /src/slack/monitor/slash.ts
+    lines:
+      start: 326
+      end: 326
+    code: '        commandAuthorized = resolveCommandAuthorizedFromAuthorizers({'
+    description: 在调用栈下游，commandAuthorized = resolveCommandAuthorizedFromAuthorizers(...) 对 allowlist 与
+      access-group 等授权器逐一求值，并将结果写回 commandAuthorized 变量。此调用仅在 dmPolicy 不等于 open 的路径下被执行；在 open 策略的 DM
+      场景中，执行流因上游条件为假而完全绕过此处，commandAuthorized 从未被该函数更新。
+    roles:
+    - trace
+  - file: /src/slack/monitor/slash.ts
+    lines:
+      start: 433
+      end: 433
+    code: '        CommandAuthorized: commandAuthorized,'
+    description: '随后 CommandAuthorized: commandAuthorized 将授权标志作为字段传入 finalizeInboundContext，完成从授权判断层到命令分发层的数据流转。在
+      DM 以 open 策略接收命令的路径下，此处的 commandAuthorized 始终为初始 true，导致命令分发以已授权状态执行，漏洞链路在此完成收口。'
+    roles:
+    - trace
+  - file: /src/slack/monitor/slash.ts
+    lines:
+      start: 207
+      end: 207
+    code: '      let commandAuthorized = true;'
+    description: 作为 trace 链的终节点，let commandAuthorized = true 在概念上闭合了漏洞成因：该行与 critical_operation 指向同一初始化语句，强调授权标志在整条
+      DM-open 执行路径中始终未被 resolveCommandAuthorizedFromAuthorizers 覆盖，以初始 true 值流入命令分发环节，授权缺失的根因在此集中体现。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/slack/monitor/slash.ts
+    lines:
+      start: 207
+      end: 207
+    code: '      let commandAuthorized = true;'
+    description: let commandAuthorized = true 将授权标志初始化为 true，作为 slash 命令处理函数的第一步。这一默认值在正常路径下会被 resolveCommandAuthorizedFromAuthorizers
+      的计算结果覆盖；然而当 DM 信道以 open 策略接收命令时，下游的授权计算分支被完全绕过，该初始 true 值未经任何校验便直接传入后续的命令分发逻辑，是漏洞得以生效的关键前提。
+  vulnerability:
+    title: OpenClaw Slack Integration Authorization Bypass via DM Slash Commands
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-28392
+    - GHSA-V773-R54F-Q32W
+    source_link: https://github.com/advisories/GHSA-v773-r54f-q32w
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 7d4078c7043da9109c7fdba662254a7f9204aea9
+    entry_ids:
+    - entry-00149
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-V773-R54F-Q32W
+    source_link: https://github.com/advisories/GHSA-v773-r54f-q32w
+    vuln_ids:
+    - CVE-2026-28392
+    - GHSA-V773-R54F-Q32W
+    vuln_title: OpenClaw Slack Integration Authorization Bypass via DM Slash Commands
+  filter: verify == 1

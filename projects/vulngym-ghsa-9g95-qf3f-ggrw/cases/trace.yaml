@@ -1,0 +1,200 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00107
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/Git/Git.node.ts:350
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/Git/Git.node.ts
+    lines:
+      start: 350
+      end: 350
+    code: "\t\t\t\t\tconst pathsToAdd = this.getNodeParameter('pathsToAdd', itemIndex, '') as string;"
+  expected_trace:
+  - file: /packages/nodes-base/nodes/Git/Git.node.ts
+    lines:
+      start: 350
+      end: 350
+    code: "\t\t\t\t\tconst pathsToAdd = this.getNodeParameter('pathsToAdd', itemIndex, '') as string;"
+    description: getNodeParameter 从节点运行时配置中提取键 pathsToAdd 对应的字段值，将其强制转型为字符串并赋给局部变量 pathsToAdd，由此完成外部工作流参数进入
+      add 操作执行路径的首次数据绑定。此阶段对字符串内容不施加任何过滤或格式约束，以连字符开头的路径表达式可原样保留，为下游调用链形成了未消毒的输入来源。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/nodes-base/nodes/Git/Git.node.ts
+    lines:
+      start: 352
+      end: 352
+    code: "\t\t\t\t\tawait git.add(pathsToAdd.split(','));"
+    description: 随后在调用链下游，add 操作处理器将 pathsToAdd 逐项切分所得的数组传入 git.add（callee），完成从 caller 到 callee 的参数交接。该衔接段未引入
+      -- 分隔符对路径参数与 Git 选项进行边界隔离，致使以连字符开头的数组元素在此步骤被底层 Git CLI 识别为选项标志，参数注入在 add 操作路径的末端于此完成触发。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/nodes-base/nodes/Git/Git.node.ts
+    lines:
+      start: 352
+      end: 352
+    code: "\t\t\t\t\tawait git.add(pathsToAdd.split(','));"
+    description: git.add 接收 pathsToAdd 经逗号切分后生成的字符串数组，将数组各元素作为路径参数交由底层 simple-git 封装层处理。此调用前未插入 -- 参数边界，致使数组中以连字符开头的元素被
+      Git CLI 识别为命令行选项而非文件路径；pathsToAdd 携带的未经校验内容在此处由路径语义转化为选项语义，参数注入在 add 操作中于此步骤最终触发。
+  vulnerability:
+    title: n8n Git Node OS Command Injection via Argument Injection (CVE-2026-25053) - Git.node.ts
+    category_l1: 命令注入
+    category_l2: 参数注入
+    ids:
+    - CVE-2026-25053
+    - GHSA-9G95-QF3F-GGRW
+    source_link: https://github.com/advisories/GHSA-9g95-qf3f-ggrw
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00108
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/Git/Git.node.ts:427
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/Git/Git.node.ts
+    lines:
+      start: 427
+      end: 427
+    code: pathsToAdd = (options.pathsToAdd as string).split(',');
+  expected_trace:
+  - file: /packages/nodes-base/nodes/Git/Git.node.ts
+    lines:
+      start: 427
+      end: 427
+    code: pathsToAdd = (options.pathsToAdd as string).split(',');
+    description: 在 commit 操作分支中，options.pathsToAdd 被强制转型为字符串后按逗号切分，格式化为路径数组 pathsToAdd。切分过程不对以 - 开头的元素施加任何校验，使短横线前缀的注入载荷以合法数组元素的形式进入数组；此赋值是污点数据从用户输入固化为下游
+      git.commit 调用可消费形态的起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/nodes-base/nodes/Git/Git.node.ts
+    lines:
+      start: 430
+      end: 430
+    code: await git.commit(message, pathsToAdd);
+    description: 随后在调用栈下游，经上一步格式化的 pathsToAdd 数组随调用链流入 git.commit，与提交信息 message 一并被传入 simple-git 实现；缺失的
+      -- 分隔符使数组中以短横线开头的条目被 git 进程识别为命令行选项，标志着整条参数注入链路在 git 命令执行层的终结。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/nodes-base/nodes/Git/Git.node.ts
+    lines:
+      start: 430
+      end: 430
+    code: await git.commit(message, pathsToAdd);
+    description: git.commit 将 message 与 pathsToAdd 数组透传给 simple-git 底层；由于未在路径参数前插入 -- 终止符，数组中以短横线开头的条目在此被
+      git 进程解析为命令行标志。这是用户可控输入抵达 git 命令执行层的最终跨越点，也是参数注入载荷在 git 进程侧实际生效的触发位置。
+  vulnerability:
+    title: n8n Git Node OS Command Injection via Argument Injection (CVE-2026-25053) - Git.node.ts
+    category_l1: 命令注入
+    category_l2: 参数注入
+    ids:
+    - CVE-2026-25053
+    - GHSA-9G95-QF3F-GGRW
+    source_link: https://github.com/advisories/GHSA-9g95-qf3f-ggrw
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00109
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/Git/Git.node.ts:563
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/Git/Git.node.ts
+    lines:
+      start: 563
+      end: 563
+    code: if (options.reference !== undefined && options.reference !== '') {
+  expected_trace:
+  - file: /packages/nodes-base/nodes/Git/Git.node.ts
+    lines:
+      start: 563
+      end: 563
+    code: if (options.reference !== undefined && options.reference !== '') {
+    description: options.reference 存在性与非空性检查构成进入 reflog 引用处理分支的门控条件：字段不为 undefined 且不为空字符串时，流程进入后续验证与赋值逻辑。该判断仅过滤缺省值，对字符串内容不作任何形式约束，以
+      '-' 开头的恶意字符串同样可通过此条件，是外部可控输入踏入漏洞链路的第一个节点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/nodes-base/nodes/Git/Git.node.ts
+    lines:
+      start: 564
+      end: 564
+    code: assertParamIsString('reference', options.reference, this.getNode());
+    description: 随后 assertParamIsString 对 options.reference 执行类型断言，确认该字段值为字符串类型后继续向下传递。此调用仅做类型层面检查，不涉及字符串内容或格式，含
+      '-' 特殊前缀的恶意字符串在类型合法的前提下顺利通过，漏洞路径在类型校验环节未被拦截。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Git/Git.node.ts
+    lines:
+      start: 565
+      end: 565
+    code: validateGitReference(reference, this.getNode());
+    description: 在调用栈下游，validateGitReference 以当前 reference 变量值（赋值前的既有状态）而非 options.reference 为目标执行格式校验；由于真正的用户输入尚未写入
+      reference，此步骤只验证了与用户提交无关的固定字符串，对恶意 '-' 前缀输入不产生任何拦截，校验结果对后续安全性无实质保障。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Git/Git.node.ts
+    lines:
+      start: 567
+      end: 567
+    code: reference = options.reference;
+    description: 随后 reference = options.reference 将用户可控字段直接赋给局部变量，完成从输入字段到命令参数的数据绑定。该赋值发生在 validateGitReference
+      调用之后，意味着 options.reference 的实际内容从未被有效验证；此步骤是恶意输入正式进入命令构造阶段的临界赋值点，对漏洞能否触发起决定性作用。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Git/Git.node.ts
+    lines:
+      start: 570
+      end: 570
+    code: const reflogResult = await git.raw(['reflog', reference]);
+    description: 在调用栈下游，git.raw(['reflog', reference]) 是业务逻辑层流向底层命令执行层的最终跳转：此时 reference 持有未经有效校验的用户输入，被直接拼入
+      git reflog 参数列表。simple-git 将该值原样传递给 Git CLI，'-' 前缀字符串被解析为命令行选项而非引用名称，参数注入在此实际触发，漏洞链路在该行完成闭合。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/nodes-base/nodes/Git/Git.node.ts
+    lines:
+      start: 570
+      end: 570
+    code: const reflogResult = await git.raw(['reflog', reference]);
+    description: git.raw(['reflog', reference]) 将 reference 变量作为位置参数直接构造 git reflog 命令并异步执行。由于此前 validateGitReference
+      的校验目标为初始值而非用户输入，reference 赋值后未再经过任何内容过滤；若其值以 '-' 开头则被 Git CLI 解析为命令行选项，此处是整条链路中参数注入实际触发的最终执行点。
+  vulnerability:
+    title: n8n Git Node OS Command Injection via Argument Injection (CVE-2026-25053) - Git.node.ts
+    category_l1: 命令注入
+    category_l2: 参数注入
+    ids:
+    - CVE-2026-25053
+    - GHSA-9G95-QF3F-GGRW
+    source_link: https://github.com/advisories/GHSA-9g95-qf3f-ggrw
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 4bb3552d8a0c57b65571f06bdd976bb7431e81b2
+    entry_ids:
+    - entry-00107
+    - entry-00108
+    - entry-00109
+    num_entries: 3
+    origin: GitHub Advisory Database (reviewed)
+    project: n8n
+    repo_url: https://github.com/n8n-io/n8n
+    report_id: GHSA-9G95-QF3F-GGRW
+    source_link: https://github.com/advisories/GHSA-9g95-qf3f-ggrw
+    vuln_ids:
+    - CVE-2026-25053
+    - GHSA-9G95-QF3F-GGRW
+    vuln_title: n8n Git Node OS Command Injection via Argument Injection (CVE-2026-25053)
+  filter: verify == 1

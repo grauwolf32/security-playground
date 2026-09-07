@@ -1,0 +1,95 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00061
+  intent: Trace externally influenced data beginning at /packages/ui/src/views/account/index.jsx:702 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /packages/ui/src/views/account/index.jsx
+    lines:
+      start: 702
+      end: 702
+    code: onChange={(e) => setEmail(e.target.value)}
+  expected_trace:
+  - file: /packages/ui/src/views/account/index.jsx
+    lines:
+      start: 702
+      end: 702
+    code: onChange={(e) => setEmail(e.target.value)}
+    description: onChange 回调将邮箱输入框中每次击键产生的任意字符串通过 setEmail 直接写入 email state，不经格式校验或身份授权判断；该未受管控的 state
+      赋值是整条账号接管链路的污点入口，为后续无二次验证的更新请求提供了原始用户输入来源。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/ui/src/views/account/index.jsx
+    lines:
+      start: 667
+      end: 667
+    code: '<StyledButton onClick={saveProfileData} sx={{ borderRadius: 2, height: 40 }} variant=''contained''>'
+    description: 保存按钮通过 onClick 属性绑定 saveProfileData，用户点击时触发从 UI 渲染层到业务逻辑层的控制流跳转；此跳转节点未设置任何二次身份确认门控，使
+      email state 中的污点值得以无阻流入提交函数，随后被打包进更新请求。
+    roles:
+    - trace
+  - file: /packages/ui/src/views/account/index.jsx
+    lines:
+      start: 198
+      end: 198
+    code: const saveProfileData = async () => {
+    description: saveProfileData 声明了承接按钮点击事件的异步提交函数入口；在其函数体中将直接读取前端 email state 并构造含新邮箱的更新载荷，全程不设当前用户身份重验证步骤，是漏洞根因所在的函数边界，调用栈下游的所有操作均从此触发。
+    roles:
+    - trace
+  - file: /packages/ui/src/views/account/index.jsx
+    lines:
+      start: 200
+      end: 206
+    code: "            const obj = {\n                id: currentUser.id,\n                name: profileName,\n\
+      \                email: email\n            }\n            const saveProfileResp = await userApi.updateUser(obj)\n\
+      \            if (saveProfileResp.data) {"
+    description: 函数体内将 currentUser.id、profileName 与未经验证的 email state 合并构造 obj 载荷，随即以 await 形式调用 updateUser
+      提交后端；整段代码既无密码再验证字段也无确认令牌，提供了将账号邮箱替换为任意地址的完整执行路径。
+    roles:
+    - trace
+  - file: /packages/ui/src/views/account/index.jsx
+    lines:
+      start: 205
+      end: 205
+    code: const saveProfileResp = await userApi.updateUser(obj)
+    description: saveProfileData 调用链在此收束，updateUser 接收含任意新邮箱的 obj 并发起异步持久化请求；后端直接覆写邮箱字段，使污点从前端 state 经全链路无验证传播最终写入数据库，账号接管由此完成。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/ui/src/views/account/index.jsx
+    lines:
+      start: 205
+      end: 205
+    code: const saveProfileResp = await userApi.updateUser(obj)
+    description: userApi.updateUser 以 await 形式将携带未经验证新邮箱的 obj 异步提交后端持久化接口；后端在缺乏前置身份再验证的情况下直接执行邮箱字段覆写，是整条漏洞链路中污点数据从前端
+      state 落地为数据库记录的关键操作节点。
+  vulnerability:
+    title: flowise-ui 未验证邮箱变更导致账号接管
+    category_l1: 业务逻辑
+    category_l2: BL-WORKFLOW-VIOLATION(业务流程/状态机违规)
+    ids:
+    - GHSA-X39M-3393-3QP4
+    source_link: https://github.com/advisories/GHSA-x39m-3393-3qp4
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 1ae1638ed972bcc913611ae9268a972d0ae127ec
+    entry_ids:
+    - entry-00061
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: FlowiseAI/Flowise
+    repo_url: https://github.com/FlowiseAI/Flowise
+    report_id: GHSA-X39M-3393-3QP4
+    source_link: https://github.com/advisories/GHSA-x39m-3393-3qp4
+    vuln_ids:
+    - GHSA-X39M-3393-3QP4
+    vuln_title: flowise-ui 未验证邮箱变更导致账号接管
+  filter: verify == 1

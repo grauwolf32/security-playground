@@ -14,13 +14,50 @@ hidden ground truth ─────────────> local deterministic
                                   versioned result envelope
 ```
 
+An Audit evaluation keeps the same trust split while collecting a bounded set
+of child Runs:
+
+```text
+source + declared Audit inputs ──exact Project refs──> Audit API
+                                                       │
+                                            items + coverage matrix
+                                                       │
+hidden expected statuses/evidence ─────────────> local Audit scorer
+```
+
+The runner matches checklist rows by their stable subject key. It matches
+OpenAPI operations by deterministic inventory ordinal, so evaluator data does
+not duplicate Contractor's canonical operation-key implementation. Missing
+rows stay in the denominator. A technically successful child Run, an invalid
+collection, and a semantic `satisfied` result remain separate signals.
+
+WebExploitBench adds one deliberate upstream-oracle boundary:
+
+```text
+Contractor report ──normalized final_answer──> pinned CAGE serve API
+                                                │
+                                     live verify.py + configured judge
+                                                │
+                                      playground result envelope
+```
+
+The live target, effect verifiers, and judge protocol are coupled upstream and
+must observe the same running instance. Reimplementing them as text matching in
+playground would change the benchmark. Playground owns challenge selection,
+prompt transport, report normalization, denominator drift checks, result
+storage, and the pinned CAGE/WebExploitBench revisions. The public release is
+prepared as an ignored runtime overlay: application payload comes from the
+hash-pinned archive, CAGE-facing config comes from the pinned Git revision, and
+the executable oracle is projected from the checked-in digest-verified copy.
+
 ## Ownership
 
 - `projects/` owns authored sources, expected values, cases, and provenance.
 - `evals/corpora/` owns upstream revisions and reviewed subsets.
 - `targets/` owns Compose lifecycle data for live targets.
 - `evals/src/playground_evals/` owns packaging, the Contractor v2 adapter,
-  lifecycle drivers, scorers, validators, and result serialization.
+  Workflow and Audit lifecycle drivers, local scorers, CAGE protocol adapter,
+  validators, and result serialization.
 - Contractor owns workflow execution only. The harness uses public HTTP APIs
   and imports no Contractor package.
 
@@ -39,6 +76,12 @@ checkout itself is never edited.
 Only final workflow output and text artifacts from the `security`, `evidence`,
 `http`, and `caido` namespaces may reach the exact-flag scorer; `inputs` and
 `skills` are always excluded.
+
+VulnGym truth is checked in beside, never inside, its source projection. The
+projection contains only exact files named by human-verified trace records plus
+root build/readme context. This is an explicit Contractor-v2 adaptation: it
+avoids exposing descriptions and critical operations while keeping very large
+upstream monorepos within the ProjectScope artifact bound.
 
 ## Lifecycle safety
 

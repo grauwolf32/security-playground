@@ -1,0 +1,36 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-33rq-m5x2-fvgf
+name: VulnGym GHSA-33RQ-M5X2-FVGF
+description: Human-verified VulnGym trace case for OpenClaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: aa2eb48b9c0fe63aa7b8be6329869d3a2539c446
+  sparse_paths:
+  - extensions/twitch/src/access-control.ts
+  - extensions/twitch/src/monitor.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-33RQ-M5X2-FVGF
+  vulnerability_ids:
+  - CVE-2026-28448
+  - GHSA-33RQ-M5X2-FVGF
+  upstream_project: OpenClaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: aa2eb48b9c0fe63aa7b8be6329869d3a2539c446
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: aa2eb48b9c0fe63aa7b8be6329869d3a2539c446
+  source_path: data/entries.jsonl
+  report_id: GHSA-33RQ-M5X2-FVGF
+  entry_ids:
+  - entry-00142
+  license: CC-BY-4.0

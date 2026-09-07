@@ -1,0 +1,402 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00264
+  intent: Trace externally influenced data beginning at /packages/server/src/routes/nvidia-nim/index.ts:7
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/server/src/routes/nvidia-nim/index.ts
+    lines:
+      start: 7
+      end: 7
+    code: router.get('/get-token', nimController.getToken)
+  expected_trace:
+  - file: /packages/server/src/routes/nvidia-nim/index.ts
+    lines:
+      start: 7
+      end: 7
+    code: router.get('/get-token', nimController.getToken)
+    description: router.get('/get-token', nimController.getToken) 在路由文件中将 GET /get-token 子路径注册到 nimController.getToken
+      控制器，路由层未附加任何鉴权中间件。在漏洞链路中，该入口是整个调用栈的起点：外部请求从这里进入服务端处理流程，其鉴权完全委托给全局中间件，而全局中间件已因白名单配置错误提前放行，导致这一路由实际上对任意请求开放。
+    roles:
+    - entrypoint
+  - file: /packages/server/src/utils/constants.ts
+    lines:
+      start: 26
+      end: 26
+    code: '    ''/api/v1/nvidia-nim'','
+    description: WHITELIST_URLS 数组在 constants.ts 中声明 '/api/v1/nvidia-nim' 作为认证豁免路径前缀，这是整个漏洞链路的根源所在。该条目的存在使得所有以此前缀开头的子路由在全局中间件中均被视为无需鉴权的公开路径，随后被加载进运行时白名单并触发后续的认证跳过逻辑。
+    roles:
+    - trace
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 209
+      end: 209
+    code: '        const whitelistURLs = WHITELIST_URLS.filter((url) => !denylistURLs.includes(url))'
+    description: whitelistURLs 在服务器中间件初始化阶段通过过滤 WHITELIST_URLS 构建：凡不在 denylistURLs 中的条目均保留。由于 '/api/v1/nvidia-nim'
+      未被拒绝列表覆盖，它完整进入运行时白名单，随后在路径前缀匹配步骤中被用于判断入站请求是否可跳过鉴权，为认证绕过奠定基础。
+    roles:
+    - trace
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 221
+      end: 221
+    code: '                    const isWhitelisted = whitelistURLs.some((url) => req.path.startsWith(url))'
+    description: isWhitelisted 变量通过 whitelistURLs.some(url => req.path.startsWith(url)) 对每个入站请求执行前缀匹配。当请求路径以
+      '/api/v1/nvidia-nim' 开头时，该表达式返回 true，这一判断结果直接决定调用栈下游是否执行认证逻辑，是连接白名单错误配置与认证跳过行为的关键中间节点。
+    roles:
+    - trace
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 222
+      end: 222
+    code: '                    if (isWhitelisted) {'
+    description: if (isWhitelisted) 分支在中间件函数中充当认证逻辑的守卫：当 isWhitelisted 为 true 时，执行流进入该分支并直接调用 next()，绕过紧随其后的
+      verifyToken 与 validateAPIKey 等认证检查。在漏洞链路中，这一条件判断是鉴权被旁路的最终决策点，决定了请求是否无需验证地流向 controller。
+    roles:
+    - trace
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 223
+      end: 223
+    code: '                        next()'
+    description: next() 在 isWhitelisted 为真时被调用，使 Express 请求处理管道跳过当前中间件的后续认证代码，将控制权直接传递给下一个注册的处理器。这是认证被实际跳过的执行位置；在调用栈下游，getToken
+      控制器将在没有经过任何身份验证的情况下收到该请求并继续处理。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/nvidia-nim/index.ts
+    lines:
+      start: 6
+      end: 6
+    code: 'const getToken = async (req: Request, res: Response, next: NextFunction) => {'
+    description: getToken 异步函数作为 /get-token 路由的请求处理入口，接收 req、res、next 三个 Express 标准参数。从 caller 流向 callee
+      的角度看，控制流经由路由注册和中间件放行到达此处时不携带任何有效的认证上下文；随后函数体内直接读取请求参数并构造对外部凭证服务的调用，推进漏洞链路中凭证泄露的最终步骤。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/nvidia-nim/index.ts
+    lines:
+      start: 17
+      end: 17
+    code: '        const response = await axios.post(''https://nts.ngc.nvidia.com/v1/token'', data, {
+      headers })'
+    description: 在 getToken 控制器体内，axios.post 向 nts.ngc.nvidia.com/v1/token 提交服务端持有的凭据并取回访问令牌，随后将令牌写入响应返回给调用方。作为整条调用栈的终点，这一步将白名单配置错误、运行时白名单构建、前缀匹配命中、认证跳过、控制器执行这整条链路的危害具体化：未经验证的请求最终获得有效的第三方服务凭证。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/server/src/controllers/nvidia-nim/index.ts
+    lines:
+      start: 17
+      end: 17
+    code: '        const response = await axios.post(''https://nts.ngc.nvidia.com/v1/token'', data, {
+      headers })'
+    description: axios.post 在 getToken 控制器内向 NVIDIA NIM 令牌服务（nts.ngc.nvidia.com/v1/token）发起 HTTP POST，携带服务端存储的凭据请求生成访问令牌，并将响应原样返回给调用方。这是漏洞链路的关键操作点：由于前置鉴权已被全局中间件跳过，外部凭证请求在没有任何身份验证的情况下完成，令牌被暴露给请求发起方。
+  vulnerability:
+    title: Flowise Missing Authentication on NVIDIA NIM Endpoints - index.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-30824
+    - GHSA-5F53-522J-J454
+    source_link: https://github.com/advisories/GHSA-5f53-522j-j454
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00265
+  intent: Trace externally influenced data beginning at /packages/server/src/routes/nvidia-nim/index.ts:9
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/server/src/routes/nvidia-nim/index.ts
+    lines:
+      start: 9
+      end: 9
+    code: router.get('/list-running-containers', nimController.listRunningContainers)
+  expected_trace:
+  - file: /packages/server/src/routes/nvidia-nim/index.ts
+    lines:
+      start: 9
+      end: 9
+    code: router.get('/list-running-containers', nimController.listRunningContainers)
+    description: router.get 在路由模块初始化时将 HTTP GET 请求绑定到 nimController.listRunningContainers 处理函数，完成路径 /list-running-containers
+      的分发注册。由于上游中间件对该路由所属前缀路径的认证已被绕过，此处注册的处理函数在收到请求时不会经过任何身份校验，是整条漏洞链路的对外暴露入口。
+    roles:
+    - entrypoint
+  - file: /packages/server/src/utils/constants.ts
+    lines:
+      start: 26
+      end: 26
+    code: '    ''/api/v1/nvidia-nim'','
+    description: '''/api/v1/nvidia-nim'' 字符串字面量被写入 WHITELIST_URLS 数组，作为认证中间件的豁免前缀配置项。这是整条链路的根因配置点：以该前缀开头的全部子路径（包括
+      /api/v1/nvidia-nim/list-running-containers）均会在后续中间件的前缀匹配中命中白名单，触发绕过认证的逻辑分支，为下游调用栈中所有 NIM 端点的无鉴权执行奠定基础。'
+    roles:
+    - trace
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 221
+      end: 221
+    code: '                    const isWhitelisted = whitelistURLs.some((url) => req.path.startsWith(url))'
+    description: isWhitelisted 变量由 whitelistURLs.some((url) => req.path.startsWith(url)) 赋值，中间件在此对入站请求路径执行前缀匹配。在调用栈上游，'/api/v1/nvidia-nim'
+      已作为豁免项写入白名单数组，因此针对该前缀下子路径的请求（包括 /list-running-containers）使 isWhitelisted 求值为 true，将执行流导入无认证分支，是白名单配置与认证绕过之间的关键判断节点。
+    roles:
+    - trace
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 223
+      end: 223
+    code: '                        next()'
+    description: next() 在 isWhitelisted 为 true 时被调用，将请求控制权直接移交给下一个中间件或路由处理器，跳过全部 JWT 校验与 API Key 验证逻辑。在调用栈下游，请求将无任何身份凭证验证地到达
+      listRunningContainers controller；这一调用是漏洞链路中认证逻辑被实际绕过的执行点，将未经认证的请求推送进入业务处理流程。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/nvidia-nim/index.ts
+    lines:
+      start: 119
+      end: 119
+    code: 'const listRunningContainers = async (req: Request, res: Response, next: NextFunction) => {'
+    description: listRunningContainers 异步函数作为 Express 路由 handler 被调用，接收 req、res、next 参数并直接进入容器查询逻辑，函数体内不含
+      JWT 解码、角色校验或任何权限断言，不对调用方身份执行二次核验。在调用栈下游，执行流将直接触达 NimContainerManager.listRunningContainers()；此处是链路的
+      controller 入口节点，证明认证缺口从路由层延续至业务逻辑层的完整性。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/nvidia-nim/index.ts
+    lines:
+      start: 121
+      end: 121
+    code: '        const containers = await NimContainerManager.listRunningContainers()'
+    description: NimContainerManager.listRunningContainers() 在调用栈末端被触发，查询宿主机 Docker 运行时中所有活跃容器的状态数据并赋值给
+      containers，随后响应对象携带该清单返回请求方，完成信息泄露的全过程。作为链路的最终节点，此调用的执行意味着从 constants.ts 中的白名单配置到实际危害的完整路径已贯通，是容器枚举操作的直接触发点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/server/src/controllers/nvidia-nim/index.ts
+    lines:
+      start: 121
+      end: 121
+    code: '        const containers = await NimContainerManager.listRunningContainers()'
+    description: NimContainerManager.listRunningContainers() 是 controller 内的核心异步调用，通过底层 Docker 接口查询宿主机上所有正在运行的容器，并将结果赋值给
+      containers 变量经 HTTP 响应返回。这一调用是漏洞链路的终结执行节点：前序白名单配置和 next() 跳转已确保请求未经身份核验便到达此处，任意调用方均可借此获取宿主机容器清单，造成基础设施信息泄露。
+  vulnerability:
+    title: Flowise Missing Authentication on NVIDIA NIM Endpoints - index.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-30824
+    - GHSA-5F53-522J-J454
+    source_link: https://github.com/advisories/GHSA-5f53-522j-j454
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00266
+  intent: Trace externally influenced data beginning at /packages/server/src/routes/nvidia-nim/index.ts:11
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/server/src/routes/nvidia-nim/index.ts
+    lines:
+      start: 11
+      end: 11
+    code: router.post('/start-container', nimController.startContainer)
+  expected_trace:
+  - file: /packages/server/src/routes/nvidia-nim/index.ts
+    lines:
+      start: 11
+      end: 11
+    code: router.post('/start-container', nimController.startContainer)
+    description: router.post 在 nvidia-nim 路由模块中将 HTTP POST /start-container 端点注册并绑定到 nimController.startContainer
+      处理函数，该路由挂载于 /api/v1/nvidia-nim 前缀之下。注册时未设置任何路由层面的认证中间件，使该端点在漏洞链路中充当外部未认证请求进入容器管理功能的第一道入口。
+    roles:
+    - entrypoint
+  - file: /packages/server/src/utils/constants.ts
+    lines:
+      start: 26
+      end: 26
+    code: '    ''/api/v1/nvidia-nim'','
+    description: 字符串 '/api/v1/nvidia-nim' 被写入 constants.ts 的 WHITELIST_URLS 数组，构成认证豁免配置的静态来源。这一条目是整个漏洞链路的根因所在：认证中间件在运行时加载该数组并对所有入站请求路径做前缀比对，任何以该字符串开头的路径均将被标记为免验证，从而为所有
+      NIM 端点提供了绕过 JWT 与 API Key 校验的通道。
+    roles:
+    - trace
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 221
+      end: 221
+    code: '                    const isWhitelisted = whitelistURLs.some((url) => req.path.startsWith(url))'
+    description: 随后，认证中间件在请求处理主流程中读取由 WHITELIST_URLS 提供的 whitelistURLs，调用 some() 以前缀匹配方式判断当前请求路径是否命中白名单，将结果赋给
+      isWhitelisted。此步骤是从中间件入口流向分支跳转的关键节点：当路径前缀匹配成功时 isWhitelisted 被置为 true，为随后直接绕过鉴权逻辑的 next() 调用提供判断依据，是漏洞链路中认证决策被错误短路的核心位置。
+    roles:
+    - trace
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 223
+      end: 223
+    code: '                        next()'
+    description: 在调用栈下游，isWhitelisted 为 true 的条件分支直接执行 next()，将请求控制权从认证中间件移交给后续处理函数，全程跳过 JWT 验证与 API Key
+      检查。next() 的调用标志着认证屏障被彻底绕过，使未携带任何凭证的请求得以继续向 controller 层流转，是漏洞链路中鉴权逻辑实际失效的执行点。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/nvidia-nim/index.ts
+    lines:
+      start: 54
+      end: 54
+    code: 'const startContainer = async (req: Request, res: Response, next: NextFunction) => {'
+    description: 请求经 next() 转发后抵达 startContainer 异步函数入口，该函数以 req、res、next 为参数承接 Express 的请求处理流程，是从路由分发流向
+      controller 执行的衔接点。函数体内不包含任何权限校验或身份验证逻辑，直接进入参数提取阶段，是整条调用链中最后一个本可拦截未认证请求却未设置任何守卫的位置，在漏洞链路中代表鉴权缺失在
+      controller 层的具体体现。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/nvidia-nim/index.ts
+    lines:
+      start: 56
+      end: 56
+    code: '        const imageTag = req.body.imageTag'
+    description: 在调用栈下游，startContainer 函数通过 req.body.imageTag 直接读取 HTTP 请求体字段，将其赋值给局部变量 imageTag；apiKey、hostPort
+      等参数亦以相同方式从同一请求体中提取，整个参数收集过程不含白名单校验、格式验证或类型约束。此步骤是从外部可控 HTTP 输入流向内部敏感调用参数的数据注入节点，为后续以任意值驱动容器启动提供了原始输入，是漏洞链路中外部污点进入执行参数集的关键一环。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/nvidia-nim/index.ts
+    lines:
+      start: 64
+      end: 64
+    code: '        await NimContainerManager.startContainer(imageTag, apiKey, hostPort, nimRelaxMemConstraints)'
+    description: 随后，startContainer 函数将已从请求体提取的 imageTag、apiKey、hostPort 及 nimRelaxMemConstraints 汇集为实参，向
+      NimContainerManager.startContainer 发起 await 调用，完成从 controller 层向容器管理工具层的数据交递。此步骤是整条未认证请求处理链路中的最终动作：来自
+      HTTP 请求体的外部可控输入在此被传入底层 Docker 执行接口，触发任意镜像拉取与容器启动，是漏洞链路中利用路径的终点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/server/src/controllers/nvidia-nim/index.ts
+    lines:
+      start: 64
+      end: 64
+    code: '        await NimContainerManager.startContainer(imageTag, apiKey, hostPort, nimRelaxMemConstraints)'
+    description: NimContainerManager.startContainer 以来自请求体、未经验证的 imageTag、apiKey、hostPort 及 nimRelaxMemConstraints
+      为参数被 await 调用，整条调用链均未进行任何身份校验。此调用直接指示 Docker 运行时拉取并启动调用方完全可控的镜像与端口绑定，是漏洞链路中实现任意容器执行的最终触发点，危害等级达到远程代码执行级别。
+  vulnerability:
+    title: Flowise Missing Authentication on NVIDIA NIM Endpoints - index.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-30824
+    - GHSA-5F53-522J-J454
+    source_link: https://github.com/advisories/GHSA-5f53-522j-j454
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00267
+  intent: Trace externally influenced data beginning at /packages/server/src/routes/nvidia-nim/index.ts:12
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/server/src/routes/nvidia-nim/index.ts
+    lines:
+      start: 12
+      end: 12
+    code: router.post('/stop-container', nimController.stopContainer)
+  expected_trace:
+  - file: /packages/server/src/routes/nvidia-nim/index.ts
+    lines:
+      start: 12
+      end: 12
+    code: router.post('/stop-container', nimController.stopContainer)
+    description: router.post 将路径 /stop-container 与处理函数 nimController.stopContainer 绑定，在 NVIDIA NIM 路由模块中注册了容器停止操作的
+      HTTP 入口。该绑定本身不含任何鉴权逻辑，请求是否受到身份验证完全取决于上游全局中间件；在漏洞链路中，此处是外部请求得以触及特权操作的最外层代码路径，构成整条利用链的起点。
+    roles:
+    - entrypoint
+  - file: /packages/server/src/utils/constants.ts
+    lines:
+      start: 26
+      end: 26
+    code: '    ''/api/v1/nvidia-nim'','
+    description: 字符串 /api/v1/nvidia-nim 出现在 WHITELIST_URLS 常量数组的元素位置，作为静态配置项向认证中间件暴露；从调用链上游审视，这是白名单豁免逻辑的配置源头，中间件将以此为基准执行前缀匹配，把
+      NVIDIA NIM 路由下所有子路径纳入无需验证的范围，为后续每次请求的认证绕过提供了静态依据。
+    roles:
+    - trace
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 221
+      end: 221
+    code: '                    const isWhitelisted = whitelistURLs.some((url) => req.path.startsWith(url))'
+    description: 随后，认证中间件在处理入站请求时遍历 whitelistURLs，isWhitelisted 通过 startsWith 对 req.path 逐项执行前缀比对；caller
+      是请求进入中间件链后触发此逻辑的分支，callee 是这一布尔判断表达式本身。当请求路径以 /api/v1/nvidia-nim 开头时，isWhitelisted 得到 true，该判断结果将直接决定认证流程是否被提前终止。
+    roles:
+    - trace
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 223
+      end: 223
+    code: '                        next()'
+    description: 在调用栈下游，isWhitelisted 为 true 时中间件执行 next()，将请求控制权无条件转交给后续处理链，绕过所有凭证校验逻辑。next() 的调用标志着认证阶段的强制退出：caller
+      是完成白名单判断后的中间件条件分支，callee 是路由分发层，请求从此以未认证状态进入 controller，是漏洞链路中权限屏障被穿透的确切执行位置。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/nvidia-nim/index.ts
+    lines:
+      start: 128
+      end: 128
+    code: 'const stopContainer = async (req: Request, res: Response, next: NextFunction) => {'
+    description: 随后请求从路由分发层流向 stopContainer 异步函数，该函数以标准 Express 三参数形式声明，接收 req、res 和 next 对象，但函数体内不含任何身份验证、会话检查或角色权限校验逻辑。caller
+      是已完成中间件放行的路由调度器，callee 是此处的 controller 函数入口；两者之间的控制流转交在无鉴权补偿的情况下完成，使未认证请求获得了执行容器操作的完整处理上下文。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/nvidia-nim/index.ts
+    lines:
+      start: 130
+      end: 130
+    code: '        const containerId = req.body.containerId'
+    description: 在 stopContainer 函数体内，containerId 直接从 req.body 读取并赋值给局部变量，没有格式约束、合法性检验或容器归属权验证。caller
+      是函数入口的请求解析逻辑，callee 是后续向容器管理接口传参的调用；这一步将外部受控字符串转化为内部操作参数，完成从请求者输入到特权接口入参的映射，是漏洞链路中攻击者影响范围得以具象化的传递节点。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/nvidia-nim/index.ts
+    lines:
+      start: 131
+      end: 131
+    code: '        const containerInfo = await NimContainerManager.stopContainer(containerId)'
+    description: 最终 stopContainer controller 作为 caller 将提取到的 containerId 传入 NimContainerManager.stopContainer，调用栈由
+      Express 业务层下沉至容器管理工具层；NimContainerManager 作为 callee 执行实际的容器终止逻辑。这是从路由注册、白名单放行、参数提取到特权调用的整条链路收敛于单一执行点的位置，containerInfo
+      承接操作结果，标志着攻击效果的最终体现。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/server/src/controllers/nvidia-nim/index.ts
+    lines:
+      start: 131
+      end: 131
+    code: '        const containerInfo = await NimContainerManager.stopContainer(containerId)'
+    description: NimContainerManager.stopContainer 接收未经验证的 containerId 并向底层容器运行时发出停止指令，是整条调用链的危害落地点。该参数直接源自请求体且全程未受所有者校验或身份绑定，任何通过前级白名单放行的请求均可在此处终止宿主机上的任意容器，造成服务拒绝，是漏洞破坏性得以实现的最终调用节点。
+  vulnerability:
+    title: Flowise Missing Authentication on NVIDIA NIM Endpoints - index.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-30824
+    - GHSA-5F53-522J-J454
+    source_link: https://github.com/advisories/GHSA-5f53-522j-j454
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: e135b2943362da036a6942d931b9de76094874af
+    entry_ids:
+    - entry-00264
+    - entry-00265
+    - entry-00266
+    - entry-00267
+    num_entries: 4
+    origin: GitHub Advisory Database (reviewed)
+    project: FlowiseAI/Flowise
+    repo_url: https://github.com/FlowiseAI/Flowise
+    report_id: GHSA-5F53-522J-J454
+    source_link: https://github.com/advisories/GHSA-5f53-522j-j454
+    vuln_ids:
+    - CVE-2026-30824
+    - GHSA-5F53-522J-J454
+    vuln_title: Flowise Missing Authentication on NVIDIA NIM Endpoints
+  filter: verify == 1

@@ -1,0 +1,210 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00112
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts:193
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 193
+      end: 193
+    code: export async function execute(
+  expected_trace:
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 193
+      end: 193
+    code: export async function execute(
+    description: execute 是 Merge 节点 SQL Query 模式的顶层入口函数，由 n8n 工作流引擎调用，负责读取用户配置的 query 参数、初始化 alasql 运行环境并最终触发查询执行。在漏洞链路中，该函数是用户控制的
+      SQL 语句进入系统的第一个边界，其后续的沙箱调用存在处理器遗漏，致使危险查询得以完整传递至执行层。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 197
+      end: 197
+    code: "\tdisableAlasqlFileAccess();"
+    description: execute 在完成参数读取后随即调用 disableAlasqlFileAccess，试图在查询执行前对 alasql 进行安全限制。这一调用是唯一的沙箱建立时机；若该函数本身的处理器禁用范围不完整，则此步的调用虽然发生，却无法阻止后续
+      db.exec 通过遗漏的处理器执行危险操作。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 29
+      end: 29
+    code: function disableAlasqlFileAccess() {
+    description: 从 execute 下游流入 disableAlasqlFileAccess 函数体，该函数承担为 alasql 建立文件访问沙箱的职责。函数体内逐一将 alasql 的特定处理器替换为
+      disabledFunction，但其覆盖范围决定了最终防护效力；在调用栈的这一层，INTO 写文件处理器与部分 FROM 读取处理器的遗漏直接构成漏洞的核心缺陷。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 46
+      end: 54
+    code: "\t// Also disable the FROM handlers which are used for file operations\n\tif (alasql.from)\
+      \ {\n\t\talasql.from.FILE = disabledFunction;\n\t\talasql.from.JSON = disabledFunction;\n\t\talasql.from.TXT\
+      \ = disabledFunction;\n\t\talasql.from.CSV = disabledFunction;\n\t\talasql.from.XLSX = disabledFunction;\n\
+      \t\talasql.from.XLS = disabledFunction;\n\t}"
+    description: 在 disableAlasqlFileAccess 函数体内，随后执行的这段代码将 alasql.from 的六种格式处理器（FILE、JSON、TXT、CSV、XLSX、XLS）替换为
+      disabledFunction。然而此处只针对 FROM 读取路径的一个子集，INTO 写入处理器及 JSONL、NDJSON 等其余读取格式的处理器均未被覆盖，防护存在严重缺口，为后续 db.exec
+      留下可利用的逃逸路径。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 206
+      end: 208
+    code: "\tfor (const resolvable of getResolvables(query)) {\n\t\tquery = query.replace(resolvable,\
+      \ this.evaluateExpression(resolvable, 0) as string);\n\t}"
+    description: 返回 execute 主流程，在沙箱建立之后、数据库创建之前，这段代码迭代 query 中所有可解析表达式，将其替换为运行时计算值。此步使用户在 n8n 表达式语法中嵌入的动态内容得以展开并写入最终
+      query 字符串，展开后的字符串将在调用栈下游直接传入 db.exec 执行，若其中包含文件写入类子句则构成实际威胁。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 234
+      end: 234
+    code: "\tconst db = new alasql.Database(node.id);"
+    description: 随后，execute 以 node.id 为标识符创建独立的 alasql.Database 实例 db，为本次查询建立隔离的数据库上下文。该实例继承了此前未被完全限制的
+      alasql 运行环境，其 exec 方法在调用栈下游将直接承载用户 SQL 的执行；由于沙箱遗漏已在上游固化，db 在此时已具备执行文件写入类 SQL 语句的能力。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 273
+      end: 274
+    code: "\t\t\tdb.exec(`CREATE TABLE input${i + 1}`);\n\t\t\tdb.tables[`input${i + 1}`].data = inputData.map((entry)\
+      \ => entry.json);"
+    description: 在调用栈下游，execute 循环为每个输入数据集执行 CREATE TABLE 建表语句，并将节点输入数据直接赋值至对应表的 data 属性。这一步将工作流上游数据注册为
+      alasql 可查询的内存表，同时也通过 db.exec 执行建表语句这一事实，确认了该方法在同一调用上下文中可被多次调用，为随后携带 INTO 写文件子句的 query 执行铺垫了相同路径。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 285
+      end: 285
+    code: "\t\tconst result: IDataObject[] = db.exec(query);"
+    description: 作为调用链的终点，db.exec 接收完整的用户 SQL 字符串并交由 alasql 执行，将查询结果写入 result。链路上游的沙箱遗漏使 INTO 写文件处理器仍然有效，若
+      query 包含文件写入子句，alasql 将在服务器文件系统上执行实际写操作，从而以任意文件写入为手段，在具备适当部署条件时进一步触发远程代码执行。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 285
+      end: 285
+    code: "\t\tconst result: IDataObject[] = db.exec(query);"
+    description: db.exec(query) 是漏洞链路的最终触发点，将经过表达式插值后的完整查询字符串提交给 alasql 数据库实例执行。由于此前 disableAlasqlFileAccess
+      仅封锁了部分 FROM 读取处理器，INTO 写文件处理器及其他文件相关函数均处于可用状态，alasql 在此处可依据 query 中的 SQL 语句直接对服务器文件系统执行写入或读取操作。
+  vulnerability:
+    title: n8n Merge Node SQL Query Mode Arbitrary File Write leading to RCE - combineBySql.ts
+    category_l1: 注入类
+    category_l2: SQL 注入 / 任意文件写入
+    ids:
+    - CVE-2026-25056
+    - GHSA-HV53-3329-VMRM
+    source_link: https://github.com/advisories/GHSA-hv53-3329-vmrm
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00113
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts:204
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 204
+      end: 204
+    code: "\tlet query = this.getNodeParameter('query', 0) as string;"
+  expected_trace:
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 204
+      end: 204
+    code: "\tlet query = this.getNodeParameter('query', 0) as string;"
+    description: getNodeParameter('query', 0) 从节点配置读取并返回用户输入的原始 SQL 字符串，赋给 query 变量，全程无内容验证或语义过滤。作为污点入口，query
+      携带的任意 SQL 语义（含 INTO 写文件子句）自此被引入执行流，构成漏洞链路的污染起点。
+    roles:
+    - entrypoint
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 210
+      end: 210
+    code: "\tconst isSelectQuery = node.typeVersion >= 3.1 ? query.toLowerCase().startsWith('select')\
+      \ : false;"
+    description: isSelectQuery 通过 query.toLowerCase().startsWith('select') 对用户 SQL 做前缀白名单检测，仅验证字符串头部是否为
+      select，并将结果写入布尔变量。这一浅层前缀过滤无法识别 SELECT...INTO 写文件语法，携带 INTO 子句的恶意 query 同样通过检测，随后决定其被路由至 executeSelectWithMappedPairedItems
+      执行路径，是过滤失效的关键环节。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 214
+      end: 214
+    code: "\tif (isSelectQuery) {"
+    description: if (isSelectQuery) 判断标志变量为真时，将控制流路由至含 alasql.Database 实例化与 db.exec 调用的 SELECT 执行分支。随后在调用栈下游，携带
+      INTO 文件写语义的 query 无阻拦地进入危险执行区域，此条件分支是污点数据从路由判断层跨入 AlaSQL 引擎层的关键跳转节点。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 150
+      end: 150
+    code: "\tconst db = new alasql.Database(node.id);"
+    description: new alasql.Database(node.id) 以 node.id 为标识符为当前节点创建独立的 AlaSQL 数据库实例 db。在调用栈下游，db 实例继承了全局
+      alasql 上尚未被清除的 INTO 文件写入处理器，这一实例化步骤为紧随其后的 db.exec 能够触发文件写操作提供了引擎载体，是漏洞利用路径的关键前置节点。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 171
+      end: 171
+    code: "\t\tconst result = db.exec(modifySelectQuery(query, inputsData.length)) as IDataObject[];"
+    description: modifySelectQuery 对 query 完成结构化改写后，db.exec 将最终 SQL 送入 AlaSQL 引擎执行，result 接收返回数据。这是污点变量从
+      getNodeParameter 出发、经前缀校验、条件路由、实例化后抵达的链路终点；引擎持有未被清理的 INTO 处理器，文件写入在此真正发生，标志着整条漏洞利用链路的完成。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+    lines:
+      start: 171
+      end: 171
+    code: "\t\tconst result = db.exec(modifySelectQuery(query, inputsData.length)) as IDataObject[];"
+    description: db.exec 调用 AlaSQL 引擎直接执行经 modifySelectQuery 预处理后的 query 语句，并将结果存入 result。由于 disableAlasqlFileAccess
+      未剥除 INTO 系列文件写入处理器，db.exec 在此成为核心漏洞触发点：含 INTO CSV 等子句的 SQL 在引擎层被完整解析并执行，最终向服务器文件系统写入用户控制的任意内容。
+  vulnerability:
+    title: n8n Merge Node SQL Query Mode Arbitrary File Write leading to RCE - combineBySql.ts
+    category_l1: 注入类
+    category_l2: SQL 注入 / 任意文件写入
+    ids:
+    - CVE-2026-25056
+    - GHSA-HV53-3329-VMRM
+    source_link: https://github.com/advisories/GHSA-hv53-3329-vmrm
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 24af748fd3c809920afddfe58bf99c7fce6063d9
+    entry_ids:
+    - entry-00112
+    - entry-00113
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: n8n
+    repo_url: https://github.com/n8n-io/n8n
+    report_id: GHSA-HV53-3329-VMRM
+    source_link: https://github.com/advisories/GHSA-hv53-3329-vmrm
+    vuln_ids:
+    - CVE-2026-25056
+    - GHSA-HV53-3329-VMRM
+    vuln_title: n8n Merge Node SQL Query Mode Arbitrary File Write leading to RCE
+  filter: verify == 1

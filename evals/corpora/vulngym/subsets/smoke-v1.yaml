@@ -1,0 +1,7 @@
+schema_version: playground.project-subset/v1
+id: smoke-v1
+description: Three human-verified traces across Python and TypeScript repositories.
+projects:
+  - vulngym-ghsa-jm6w-m3j8-898g
+  - vulngym-ghsa-345p-7cg4-v4c7
+  - vulngym-ghsa-vv7q-7jx5-f767

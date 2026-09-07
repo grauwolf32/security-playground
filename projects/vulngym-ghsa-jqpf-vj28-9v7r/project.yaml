@@ -1,0 +1,38 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-jqpf-vj28-9v7r
+name: VulnGym GHSA-JQPF-VJ28-9V7R
+description: Human-verified VulnGym trace case for openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: 270ab03e379f9653e15f7033c9830399b66b7e51
+  sparse_paths:
+  - extensions/synology-chat/src/channel.ts
+  - extensions/synology-chat/src/security.ts
+  - extensions/synology-chat/src/webhook-handler.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-JQPF-VJ28-9V7R
+  vulnerability_ids:
+  - CVE-2026-31998
+  - GHSA-GW85-XP4Q-5GP9
+  - GHSA-JQPF-VJ28-9V7R
+  upstream_project: openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: 270ab03e379f9653e15f7033c9830399b66b7e51
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 270ab03e379f9653e15f7033c9830399b66b7e51
+  source_path: data/entries.jsonl
+  report_id: GHSA-JQPF-VJ28-9V7R
+  entry_ids:
+  - entry-00318
+  license: CC-BY-4.0

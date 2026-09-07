@@ -1,0 +1,124 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00324
+  intent: Trace externally influenced data beginning at /src/backend/base/langflow/api/v1/files.py:138
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 138
+      end: 138
+    code: '@router.get("/images/{flow_id}/{file_name}")'
+  expected_trace:
+  - file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 138
+      end: 138
+    code: '@router.get("/images/{flow_id}/{file_name}")'
+    description: router.get 装饰器将 /images/{flow_id}/{file_name} 注册为公开 GET 端点，与同文件其他受保护端点不同，此处 dependencies
+      参数完全缺失，FastAPI 调度链不会插入任何身份认证或归属权校验步骤，该路由成为漏洞访问链的无鉴权入口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 139
+      end: 139
+    code: async def download_image(
+    description: download_image 函数声明以 async def 形式定义了异步处理器，随后接收的参数签名中没有 CurrentActiveUser 也没有通过 Depends(get_flow)
+      注入的 Flow 对象，缺少认证依赖意味着函数体执行前调用方身份已被完全放行。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 141
+      end: 141
+    code: '    flow_id: UUID,'
+    description: 随后，flow_id 参数以裸 UUID 类型声明，FastAPI 仅做格式合法性解析，不验证请求方是否拥有该 flow 的访问权限；在其他受保护端点中，对应位置应为 Annotated[Flow,
+      Depends(get_flow)] 以强制执行归属校验，此处缺失该约束使任意合法格式的 UUID 均能通过参数绑定阶段。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 144
+      end: 144
+    code: '    storage_service = get_storage_service()'
+    description: 在调用栈下游，get_storage_service 以直接函数调用方式获取存储服务实例并赋值给 storage_service 局部变量；此方式绕过了 FastAPI
+      依赖注入框架的生命周期管理，后续文件读取操作不再受任何 DI 层的前置校验约束。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 146
+      end: 146
+    code: '    flow_id_str = str(flow_id)'
+    description: 随后 flow_id_str 通过将 UUID 对象转换为字符串格式完成类型归一化，该步骤未附加任何所有权校验逻辑；转换后的字符串将直接作为存储查询键传入 get_file，外部传入的
+      flow_id 在整条调用链中至此从未经过归属权验证。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 157
+      end: 157
+    code: '    if not content_type.startswith("image"):'
+    description: 在调用栈下游，content_type.startswith 检查仅对文件 MIME 类型实施格式过滤，拒绝非图片类文件；该条件判断属于功能性约束而非安全边界，通过此检查并不意味着请求方具有合法身份，访问权限在整个函数执行路径上始终未被验证。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 161
+      end: 161
+    code: '        file_content = await storage_service.get_file(flow_id=flow_id_str, file_name=file_name)'
+    description: 随后 storage_service.get_file 接收 flow_id_str 与 file_name 作为存储查询键，发起对底层存储后端的异步读取操作；由于 download_image
+      调用栈中不存在身份令牌提取或 flow 所有者比对逻辑，此处的 await 调用将无条件返回指定 flow 的文件字节内容。
+    roles:
+    - trace
+    - critical_operation
+  - file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 162
+      end: 162
+    code: '        return StreamingResponse(BytesIO(file_content), media_type=content_type)'
+    description: StreamingResponse 将 file_content 包装为 BytesIO 流后以 content_type 作为 MIME 类型直接返回，构成漏洞链路的最终输出节点；在调用栈下游，HTTP
+      响应携带完整文件字节以 200 状态码送达请求方，整个处理流程中无任何步骤核验过请求方的合法身份。
+    roles:
+    - trace
+  critical_operation:
+    file: /src/backend/base/langflow/api/v1/files.py
+    lines:
+      start: 161
+      end: 161
+    code: '        file_content = await storage_service.get_file(flow_id=flow_id_str, file_name=file_name)'
+    description: storage_service.get_file 以 flow_id_str 和 file_name 为键直接从存储后端读取文件字节，该调用处于漏洞链路末端：在此之前函数未执行任何身份令牌验证或
+      flow 归属权确认，因此对任意 flow_id 的文件均可无条件完成读取，结果赋值给 file_content 后直接进入响应构造。
+  vulnerability:
+    title: Langflow download_image 端点缺失认证导致未授权跨用户图片文件下载（IDOR）
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-33484
+    - GHSA-7GRX-3XCX-2XV5
+    source_link: https://github.com/advisories/GHSA-7grx-3xcx-2xv5
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 922a49acac1449bebcc50b2e4ac253e7a1235c92
+    entry_ids:
+    - entry-00324
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: langflow
+    repo_url: https://github.com/langflow-ai/langflow
+    report_id: GHSA-7GRX-3XCX-2XV5
+    source_link: https://github.com/advisories/GHSA-7grx-3xcx-2xv5
+    vuln_ids:
+    - CVE-2026-33484
+    - GHSA-7GRX-3XCX-2XV5
+    vuln_title: Langflow download_image 端点缺失认证导致未授权跨用户图片文件下载（IDOR）
+  filter: verify == 1

@@ -1,0 +1,36 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-4m3h-wp5w-5hqh
+name: VulnGym GHSA-4M3H-WP5W-5HQH
+description: Human-verified VulnGym trace case for apache/airflow at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/apache/airflow
+  revision: 19c1a16dc8b44ba470198c300b25defc7848576f
+  sparse_paths:
+  - airflow-core/src/airflow/api_fastapi/core_api/routes/public/dag_versions.py
+  - airflow-core/src/airflow/api_fastapi/core_api/security.py
+metadata:
+  language: python
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-4M3H-WP5W-5HQH
+  vulnerability_ids:
+  - CVE-2026-26929
+  - GHSA-4M3H-WP5W-5HQH
+  upstream_project: apache/airflow
+  repo_url: https://github.com/apache/airflow
+  commit_sha: 19c1a16dc8b44ba470198c300b25defc7848576f
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 19c1a16dc8b44ba470198c300b25defc7848576f
+  source_path: data/entries.jsonl
+  report_id: GHSA-4M3H-WP5W-5HQH
+  entry_ids:
+  - entry-00313
+  license: CC-BY-4.0

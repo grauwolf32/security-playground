@@ -1,0 +1,188 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00116
+  intent: Trace externally influenced data beginning at /src/gateway/server/ws-connection/message-handler.ts:203
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 203
+      end: 203
+    code: '        const authResult = await authorizeGatewayConnect({'
+  expected_trace:
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 203
+      end: 203
+    code: '        const authResult = await authorizeGatewayConnect({'
+    description: authorizeGatewayConnect is the sole authentication gate invoked before any method is
+      dispatched. The returned authResult controls whether the session proceeds; when no gateway auth
+      is configured, the callee resolves mode to "none" and returns success unconditionally, permitting
+      unauthenticated callers to reach all downstream handlers including those that mutate persisted configuration.
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/auth.ts
+    lines:
+      start: 111
+      end: 112
+    code: "  const mode: ResolvedGatewayAuth[\"mode\"] =\n    authConfig.mode ?? (password ? \"password\"\
+      \ : token ? \"token\" : \"none\");"
+    description: 'Flowing into resolveGatewayAuth, the mode field is derived via a fallback chain: authConfig.mode
+      takes precedence, but if absent, the ternary reduces to "none" because neither password nor token
+      is present. This silent mode assignment arms the downstream authorization check with a pass-all
+      value, ensuring no credential will be required from callers that reach the next step.'
+    roles:
+    - trace
+  - file: /src/gateway/auth.ts
+    lines:
+      start: 164
+      end: 165
+    code: "  if (auth.mode === \"none\") {\n    return { ok: true, method: \"none\" };"
+    description: 'Subsequently, inside authorizeGatewayConnect, the branch auth.mode === "none" evaluates
+      to true and the function returns { ok: true, method: "none" } without credential comparison. This
+      early return propagates upward, setting authResult.ok to true and causing the caller to skip all
+      rejection logic, exposing every registered method handler to the unauthenticated connection.'
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 359
+      end: 367
+    code: "      void (async () => {\n        await handleGatewayRequest({\n          req,\n         \
+      \ respond,\n          client,\n          isWebchatConnect,\n          extraHandlers,\n         \
+      \ context: buildRequestContext(),\n        });"
+    description: With authResult.ok confirmed true, the message-handler dispatches the request by calling
+      handleGatewayRequest in a fire-and-forget wrapper. This handoff forwards the raw req and client
+      context from caller to callee, carrying user-supplied parameters unmodified into the method dispatch
+      layer that routes calls to registered handlers such as config.apply.
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/config.ts
+    lines:
+      start: 273
+      end: 273
+    code: '  "config.apply": async ({ params, respond }) => {'
+    description: In the call stack downstream, handleGatewayRequest resolves the method name and enters
+      the "config.apply" handler body. This transition from generic routing to config-write logic places
+      the handler in direct receipt of params, the raw user-supplied payload that may contain a malicious
+      cliPath value; the handler bears sole responsibility for validating and persisting those parameters.
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/config.ts
+    lines:
+      start: 301
+      end: 306
+    code: "    const parsedRes = parseConfigJson5(rawValue);\n    if (!parsedRes.ok) {\n      respond(false,\
+      \ undefined, errorShape(ErrorCodes.INVALID_REQUEST, parsedRes.error));\n      return;\n    }\n \
+      \   const validated = validateConfigObject(parsedRes.parsed);"
+    description: Subsequently, parseConfigJson5 deserializes the raw payload and validateConfigObject
+      runs the schema on the result. Executable-path validation delegates to isSafeExecutableValue, which
+      calls isLikelyPath to classify the value; because path-like strings are exempted from blocking,
+      validated.config carries a false safety guarantee for cliPath fields containing arbitrary executable
+      paths.
+    roles:
+    - trace
+  - file: /src/infra/exec-safety.ts
+    lines:
+      start: 6
+      end: 10
+    code: "function isLikelyPath(value: string): boolean {\n  if (value.startsWith(\".\") || value.startsWith(\"\
+      ~\")) return true;\n  if (value.includes(\"/\") || value.includes(\"\\\\\")) return true;\n  return\
+      \ /^[A-Za-z]:[\\\\/]/.test(value);\n}"
+    description: 'isLikelyPath is the path-detection sub-layer: it returns true for any value starting
+      with ., ~, or containing / or \, covering virtually every absolute or relative path. Because isSafeExecutableValue
+      exempts path-like strings from further rejection, any malicious executable path passes validateConfigObject
+      without resistance and gains write eligibility into the persisted config.'
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/config.ts
+    lines:
+      start: 317
+      end: 317
+    code: '    await writeConfigFile(validated.config);'
+    description: Next, writeConfigFile is called with validated.config and flushes the complete configuration—including
+      the now-validated cliPath—to the on-disk file. This persistence step converts the in-memory controlled
+      value into a durable artifact that survives process restarts; the malicious path will be read back
+      at the next Signal provider startup, making it available to the daemon-spawn call chain.
+    roles:
+    - trace
+  - file: /src/signal/monitor.ts
+    lines:
+      start: 286
+      end: 286
+    code: '    const cliPath = opts.cliPath ?? accountInfo.config.cliPath ?? "signal-cli";'
+    description: At the next Signal provider startup, monitorSignalProvider resolves cliPath using a precedence
+      chain that reads accountInfo.config.cliPath—the field written to disk earlier—before falling back
+      to "signal-cli". The resolved variable now carries the controlled path and is passed forward into
+      the daemon-spawn call, completing the handoff from the persistence layer to the execution layer.
+    roles:
+    - trace
+  - file: /src/signal/monitor.ts
+    lines:
+      start: 289
+      end: 298
+    code: "    daemonHandle = spawnSignalDaemon({\n      cliPath,\n      account,\n      httpHost,\n \
+      \     httpPort,\n      receiveMode: opts.receiveMode ?? accountInfo.config.receiveMode,\n      ignoreAttachments:\
+      \ opts.ignoreAttachments ?? accountInfo.config.ignoreAttachments,\n      ignoreStories: opts.ignoreStories\
+      \ ?? accountInfo.config.ignoreStories,\n      sendReadReceipts: opts.sendReadReceipts ?? accountInfo.config.sendReadReceipts,\n\
+      \      runtime,"
+    description: Subsequently, spawnSignalDaemon is invoked with the resolved cliPath bundled in its options
+      object. This call is the boundary between the monitor's lifecycle management and the process-spawning
+      implementation; the caller forwards cliPath and all other daemon parameters to the callee without
+      any path re-validation, delegating the final execution decision entirely to the daemon layer below.
+    roles:
+    - trace
+  - file: /src/signal/daemon.ts
+    lines:
+      start: 52
+      end: 52
+    code: '  const child = spawn(opts.cliPath, args, {'
+    description: At the bottom of the call stack, spawn receives opts.cliPath as its executable argument
+      and forks a child process with the gateway's OS privileges. No validation is performed at this site;
+      the value flows directly from the options object into the Node.js system call. This is the culminating
+      step in the chain where the persisted malicious configuration value transitions into a live OS process.
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/signal/daemon.ts
+    lines:
+      start: 52
+      end: 52
+    code: '  const child = spawn(opts.cliPath, args, {'
+    description: spawn receives opts.cliPath as its executable argument and forks a child process under
+      the gateway process's OS privileges. The value arrives from the on-disk config with no runtime re-validation
+      at this call site, so a malicious path written in an earlier step executes directly. This is the
+      terminal point where an injected configuration value converts into live OS command execution.
+  vulnerability:
+    title: openclaw Gateway WebSocket config.apply cliPath 命令注入 (CVE-2026-25593)
+    category_l1: 命令注入
+    category_l2: OS命令注入
+    ids:
+    - CVE-2026-25593
+    - GHSA-G55J-C2V4-PJCG
+    source_link: https://github.com/advisories/GHSA-g55j-c2v4-pjcg
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: be37b39782e0799ba5b9533561de6d128d50c863
+    entry_ids:
+    - entry-00116
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-G55J-C2V4-PJCG
+    source_link: https://github.com/advisories/GHSA-g55j-c2v4-pjcg
+    vuln_ids:
+    - CVE-2026-25593
+    - GHSA-G55J-C2V4-PJCG
+    vuln_title: openclaw Gateway WebSocket config.apply cliPath 命令注入 (CVE-2026-25593)
+  filter: verify == 1

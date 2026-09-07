@@ -1,0 +1,214 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00398
+  intent: Trace externally influenced data beginning at /src/gateway/server-methods/chat.ts:2032 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 2032
+      end: 2032
+    code: 'GatewayClientScopes: client?.connect?.scopes ?? [],'
+  expected_trace:
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 2032
+      end: 2032
+    code: 'GatewayClientScopes: client?.connect?.scopes ?? [],'
+    description: chat.send 处理器在构建 MsgContext 时，将 client?.connect?.scopes ?? [] 赋值给 GatewayClientScopes
+      字段，把调用方的权限集合（包括仅持有 operator.write 的情形）注入到贯穿整条消息处理管道的上下文中。这一赋值是漏洞利用链的入口，使下游指令解析与持久化逻辑在未施加额外 scope
+      校验的情况下可被低权限调用方触达。
+    roles:
+    - entrypoint
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 2011
+      end: 2020
+    code: 'GatewayClientScopes: client?.connect?.scopes ?? [],'
+    description: chat.send 处理器在构造 MsgContext 对象时，将 client?.connect?.scopes ?? [] 赋值给 GatewayClientScopes，把本次调用方的权限集合封装进消息上下文。这是从
+      gateway caller 流向内部处理链的第一段传递，scope 信息由此随上下文向下游各层传播，为后续 canPersistInternalExecDirective 的读取以及漏洞触发时
+      verbose 分支的无检查执行奠定了基础。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 2173
+      end: 2173
+    code: "void dispatchInboundMessage({\n  ctx,\n  cfg,\n  dispatcher,\n  ...\n});"
+    description: 在调用栈下游，dispatchInboundMessage 以携带 GatewayClientScopes 的 ctx 对象为主要参数被异步调用，将消息上下文从 chat.send
+      的 gateway 层传入自动回复与指令处理管道。这一步是从 chat.ts caller 流向 directive-handling 层 callee 的关键转交，使网关调用方的 scope
+      信息进入可被 canPersistInternalExecDirective 读取但对 verbose 分支不做校验的处理流程。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/directive-handling.impl.ts
+    lines:
+      start: 98
+      end: 101
+    code: "const allowInternalExecPersistence = canPersistInternalExecDirective({\n    surface: params.surface,\n\
+      \    gatewayClientScopes: params.gatewayClientScopes,\n  });"
+    description: 随后，canPersistInternalExecDirective 以 params.surface 和 params.gatewayClientScopes 为参数被调用，其结果赋值给
+      allowInternalExecPersistence，为 exec 指令的持久化决策提供 scope 门控。这一步从 directive-handling 入口流向 exec 权限检查子函数，揭示了系统已有对内部
+      gateway 调用方做 admin scope 校验的机制；而漏洞在于同等机制未被应用于 verbose 指令，形成不对称的权限保护。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/directive-handling.impl.ts
+    lines:
+      start: 319
+      end: 328
+    code: "const shouldPersistSessionEntry =\n    (directives.hasThinkDirective && Boolean(directives.thinkLevel))\
+      \ ||\n    (directives.hasFastDirective && directives.fastMode !== undefined) ||\n    (directives.hasVerboseDirective\
+      \ && Boolean(directives.verboseLevel)) ||\n    (directives.hasReasoningDirective && Boolean(directives.reasoningLevel))\
+      \ ||\n    (directives.hasElevatedDirective && Boolean(directives.elevatedLevel)) ||\n    (directives.hasExecDirective\
+      \ && directives.hasExecOptions && allowInternalExecPersistence) ||\n    Boolean(modelSelection)\
+      \ ||\n    directives.hasQueueDirective ||\n    shouldDowngradeXHigh;"
+    description: 在调用栈下游，shouldPersistSessionEntry 对各指令分支求值时，exec 分支借助上一步已计算得到的 allowInternalExecPersistence
+      作为门控，而 verbose 分支（directives.hasVerboseDirective && Boolean(directives.verboseLevel)）缺少对应的 scope
+      变量。当调用方持有 operator.write 且 verboseLevel 非空时，此表达式直接返回 true，使后续持久化流程得以激活，这是 verbose 未授权持久化在判断分支层面的触发位置。
+    roles:
+    - trace
+    - critical_operation
+  - file: /src/auto-reply/reply/directive-handling.impl.ts
+    lines:
+      start: 345
+      end: 347
+    code: "if (directives.hasVerboseDirective && directives.verboseLevel) {\n      applyVerboseOverride(sessionEntry,\
+      \ directives.verboseLevel);\n    }"
+    description: 随后，applyVerboseOverride(sessionEntry, directives.verboseLevel) 被无条件调用，将 verbose 级别写入内存中的
+      sessionEntry 对象。这一步从持久化决策点流向实际数据变更操作，scope 不足的调用方在此完成对会话条目的修改；经过此步骤后 sessionEntry 中的 verbose 配置已被覆盖，为随后写入持久存储做好了数据准备。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/directive-handling.impl.ts
+    lines:
+      start: 413
+      end: 421
+    code: "sessionEntry.updatedAt = Date.now();\nsessionStore[sessionKey] = sessionEntry;\nif (storePath)\
+      \ {\n  await updateSessionStore(storePath, (store) => {\n    store[sessionKey] = sessionEntry;\n\
+      \  });\n}"
+    description: 在调用栈最下游，已被修改的 sessionEntry 先经 sessionStore[sessionKey] = sessionEntry 写入内存存储，随后若 storePath
+      存在，再通过 updateSessionStore 写入磁盘持久化存储。这一步是从内存变更 caller 流向持久化 callee 的最终一段，使 verbose 配置覆盖跨会话生效；持久化能够发生，根本原因在于上游
+      shouldPersistSessionEntry 对 verbose 分支未施加 scope 校验，导致写权限 operator 的修改与管理员专属的 sessions.patch 路径产生等效效果。
+    roles:
+    - trace
+  critical_operation:
+    file: /src/auto-reply/reply/directive-handling.impl.ts
+    lines:
+      start: 319
+      end: 328
+    code: "const shouldPersistSessionEntry =\n    (directives.hasThinkDirective && Boolean(directives.thinkLevel))\
+      \ ||\n    (directives.hasFastDirective && directives.fastMode !== undefined) ||\n    (directives.hasVerboseDirective\
+      \ && Boolean(directives.verboseLevel)) ||\n    (directives.hasReasoningDirective && Boolean(directives.reasoningLevel))\
+      \ ||\n    (directives.hasElevatedDirective && Boolean(directives.elevatedLevel)) ||\n    (directives.hasExecDirective\
+      \ && directives.hasExecOptions && allowInternalExecPersistence) ||\n    Boolean(modelSelection)\
+      \ ||\n    directives.hasQueueDirective ||\n    shouldDowngradeXHigh;"
+    description: shouldPersistSessionEntry 布尔表达式决定本次指令处理是否触发会话持久化。对 /verbose 指令的判断条件仅为 directives.hasVerboseDirective
+      && Boolean(directives.verboseLevel)，不附加任何 scope 约束；而同列的 exec 指令分支则以 allowInternalExecPersistence
+      作为额外门控。这一不对称设计使得持有 operator.write 的调用方在 verboseLevel 非空时可无条件将 verbose 配置推入持久化路径，是整条漏洞利用链的核心缺陷点。
+  vulnerability:
+    title: openclaw chat.send /verbose 指令缺失 operator.admin 校验导致写权限 operator 持久化 verbose session 配置 (GHSA-5h2w-qmfp-ggp6)
+      - directive-handling.impl.ts
+    category_l1: 业务逻辑
+    category_l2: BL-PRIV-ESC(特权提升)
+    ids:
+    - GHSA-5H2W-QMFP-GGP6
+    source_link: https://github.com/advisories/GHSA-5h2w-qmfp-ggp6
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00399
+  intent: Trace externally influenced data beginning at /src/gateway/server-methods/chat.ts:2032 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 2032
+      end: 2032
+    code: 'GatewayClientScopes: client?.connect?.scopes ?? [],'
+  expected_trace:
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 2032
+      end: 2032
+    code: 'GatewayClientScopes: client?.connect?.scopes ?? [],'
+    description: 'GatewayClientScopes: client?.connect?.scopes ?? [] 位于 chat.send 方法组装 MsgContext 的阶段，将当前
+      gateway 连接客户端的实际 scope 集合（此场景下仅含 operator.write，不含 operator.admin）原样注入到消息上下文对象中。该字段随后沿调用链传入 persistInlineDirectives，决定（或本应决定）指令持久化时的权限上限。在漏洞链路中，这是调用方不足权限凭据进入消息处理流水线的起始注入点，为后续缺失鉴权的
+      verbose 持久化操作提供了通道。'
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/auto-reply/reply/directive-handling.persist.ts
+    lines:
+      start: 64
+      end: 67
+    code: "  const allowInternalExecPersistence = canPersistInternalExecDirective({\n    surface: params.surface,\n\
+      \    gatewayClientScopes: params.gatewayClientScopes,\n  });"
+    description: 在 persistInlineDirectives 函数初始阶段，canPersistInternalExecDirective 以 surface 和 gatewayClientScopes
+      为参数被调用，其返回值存入 allowInternalExecPersistence，在随后的 exec 分支中充当写入门控。随后在调用栈的 verbose 处理路径上，对应的 canPersistInternalVerboseDirective
+      调用在漏洞版本中并不存在——此处既是 exec 指令正确实现鉴权的参照点，也直接揭示了 verbose 路径在同等位置缺失权限检查的结构性漏洞。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/directive-handling.persist.ts
+    lines:
+      start: 92
+      end: 95
+    code: "if (directives.hasVerboseDirective && directives.verboseLevel) {\n      applyVerboseOverride(sessionEntry,\
+      \ directives.verboseLevel);\n      updated = true;\n    }"
+    description: 随后在 verbose 指令的处理分支，if (directives.hasVerboseDirective && directives.verboseLevel) 条件满足后，applyVerboseOverride
+      被直接调用，将 verboseLevel 应用到 sessionEntry——整个过程没有引用任何 admin 权限标志。与 trace[1] 所示 exec 路径的门控逻辑对比，这一步是越权修改在内存对象层面落地的执行节点，也是与
+      critical_operation 重叠的漏洞核心位置，标志着权限决策空缺已实际触发。
+    roles:
+    - trace
+    - critical_operation
+  - file: /src/auto-reply/reply/directive-handling.persist.ts
+    lines:
+      start: 190
+      end: 197
+    code: "    if (updated) {\n      sessionEntry.updatedAt = Date.now();\n      sessionStore[sessionKey]\
+      \ = sessionEntry;\n      if (storePath) {\n        await updateSessionStore(storePath, (store) =>\
+      \ {\n          store[sessionKey] = sessionEntry;\n        });\n      }"
+    description: 在调用栈下游，updated 标志为真后，sessionEntry.updatedAt 被刷新，修改后的 sessionEntry 写入内存 sessionStore；若
+      storePath 存在，updateSessionStore 进一步将 sessionEntry 持久化至磁盘存储。这一步将前序 applyVerboseOverride 的内存修改转换为跨会话生效的持久状态，是漏洞链路的终态落地：verbose
+      级别的非授权变更从此对所有后续会话可见，权限绕过的影响范围扩展至持久层。
+    roles:
+    - trace
+  critical_operation:
+    file: /src/auto-reply/reply/directive-handling.persist.ts
+    lines:
+      start: 92
+      end: 95
+    code: "if (directives.hasVerboseDirective && directives.verboseLevel) {\n      applyVerboseOverride(sessionEntry,\
+      \ directives.verboseLevel);\n      updated = true;\n    }"
+    description: applyVerboseOverride 在 persistInlineDirectives 的 verbose 分支中被无条件调用：只要 directives.hasVerboseDirective
+      与 directives.verboseLevel 同时为真，就直接将传入的 verboseLevel 写入 sessionEntry，没有任何 admin scope 门控介入。与同函数中
+      exec 指令路径依赖 allowInternalExecPersistence 作为写入条件不同，verbose 分支缺少等价的管理员权限检查，使持有 operator.write 的调用方可直接修改会话
+      verbose 配置。这是整条权限绕过链路的核心缺陷节点。
+  vulnerability:
+    title: openclaw chat.send /verbose 指令缺失 operator.admin 校验导致写权限 operator 持久化 verbose session 配置 (GHSA-5h2w-qmfp-ggp6)
+      - directive-handling.persist.ts
+    category_l1: 业务逻辑
+    category_l2: BL-PRIV-ESC(特权提升)
+    ids:
+    - GHSA-5H2W-QMFP-GGP6
+    source_link: https://github.com/advisories/GHSA-5h2w-qmfp-ggp6
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 55cd272fe1a6822ec9be91022a257f195fe1639a
+    entry_ids:
+    - entry-00398
+    - entry-00399
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-5H2W-QMFP-GGP6
+    source_link: https://github.com/advisories/GHSA-5h2w-qmfp-ggp6
+    vuln_ids:
+    - GHSA-5H2W-QMFP-GGP6
+    vuln_title: openclaw chat.send /verbose 指令缺失 operator.admin 校验导致写权限 operator 持久化 verbose session 配置
+      (GHSA-5h2w-qmfp-ggp6)
+  filter: verify == 1

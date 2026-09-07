@@ -19,6 +19,7 @@ from .scorers import (
     score_openapi,
     score_report_structure,
     score_taint_diff,
+    score_trace_evidence,
 )
 from .scorers.base import Failure, Score
 from .validators import validate_likec4, validate_openapi
@@ -51,6 +52,8 @@ def run_project_suite(
 ) -> ProjectRunOutcome:
     project = catalog.project(project_id)
     suite = catalog.suite(suite_id)
+    if suite.data.get("adapter") != "contractor-v2":
+        raise ValidationError(f"suite {suite.id} is not a WorkflowRun suite")
     _require_suite_inputs(project, suite, options)
     local_run_id = _local_run_id()
     started_at = utc_now()
@@ -273,6 +276,20 @@ def _score(
             list(case.get("expected_annotated", [])),
             outputs.get("report", b""),
             min_recall=float(case.get("min_recall", 0.5)),
+        )
+    elif scorer == "vulngym-trace@1":
+        if case is None:
+            raise ValidationError("VulnGym trace scorer requires a case")
+        critical_operation = case.get("critical_operation", {})
+        if not isinstance(critical_operation, dict):
+            raise ValidationError("VulnGym critical_operation must be an object")
+        primary = score_trace_evidence(
+            outputs["diff"],
+            list(case.get("expected_trace", [])),
+            critical_operation,
+            outputs.get("report", b""),
+            min_recall=float(case.get("min_recall", 0.5)),
+            require_diff=bool(case.get("annotation_compatible", True)),
         )
     else:
         raise ValidationError(f"unsupported scorer: {scorer}")

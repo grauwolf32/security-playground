@@ -1,0 +1,355 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00258
+  intent: Trace externally influenced data beginning at /packages/server/src/index.ts:222 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /packages/server/src/index.ts
+    lines:
+      start: 222
+      end: 222
+    code: '            if (URL_CASE_INSENSITIVE_REGEX.test(req.path)) {'
+  expected_trace:
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 222
+      end: 222
+    code: '            if (URL_CASE_INSENSITIVE_REGEX.test(req.path)) {'
+    description: 全局 Express 中间件以大小写不敏感正则匹配请求路径，是鉴权决策的第一道门控。该条件成立后，中间件才进入实质性的安全校验逻辑；然而在该校验分支中，对特定 HTTP
+      请求头的无条件信任使整套检查链路存在被外部客户端绕过的可能，使后续 credentials 等受保护接口暴露在未授权写入风险之下。
+    roles:
+    - entrypoint
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 222
+      end: 225
+    code: "            if (URL_CASE_INSENSITIVE_REGEX.test(req.path)) {\n                // Step 2: Check\
+      \ if the req path is casesensitive\n                if (URL_CASE_SENSITIVE_REGEX.test(req.path))\
+      \ {\n                    // Step 3: Check if the req path is in the whitelist"
+    description: 这是攻击流量从外部 HTTP 请求进入 Express 调用栈后第一个执行的代码段。全局中间件先以大小写不敏感正则确认路径格式，再以大小写敏感正则做二次校验，形成两阶段路径过滤。两步匹配均通过后，请求进入后续请求头处理逻辑，其中对特定请求头值的无条件信任缺陷正位于该下游分支中。
+    roles:
+    - trace
+  - file: /packages/server/src/routes/index.ts
+    lines:
+      start: 84
+      end: 84
+    code: router.use('/credentials', credentialsRouter)
+    description: 随后，经全局中间件放行的请求沿调用栈下行，到达顶层路由的子路由挂载点。此行将路径前缀 /credentials 绑定至专属子路由模块，是攻击流量从入口鉴权层转移至凭据业务路由的过渡节点，请求至此从通用路由层进入
+      credentials 专项处理链路。
+    roles:
+    - trace
+  - file: /packages/server/src/routes/credentials/index.ts
+    lines:
+      start: 14
+      end: 14
+    code: router.put(['/', '/:id'], checkAnyPermission('credentials:create,credentials:update'), credentialsController.updateCredential)
+    description: 在调用栈下游，credentials 子路由为 PUT 方法注册了 RBAC 中间件与控制器处理函数。checkAnyPermission 被配置为需 credentials:create
+      或 credentials:update 权限之一，是凭据写入操作在路由层的权限守卫。然而随后进入的 RBAC 函数体内存在针对组织管理员身份的无条件放行分支，使该守卫对特定用户形同虚设。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/rbac/PermissionCheck.ts
+    lines:
+      start: 24
+      end: 33
+    code: "export const checkAnyPermission = (permissionsString: string) => {\n    return (req: Request,\
+      \ res: Response, next: NextFunction) => {\n        const user = req.user\n        // if the user\
+      \ is not logged in, return forbidden\n        if (user) {\n            if (user.isOrganizationAdmin)\
+      \ {\n                return next()\n            }\n            const permissions = user.permissions\n\
+      \            const permissionIds = permissionsString.split(',')"
+    description: 随后，RBAC 中间件函数体被执行：首先读取请求上下文中的用户对象，若用户携带 isOrganizationAdmin 标记则立即调用 next() 结束权限检查；否则才取出用户权限列表与所需权限
+      ID 逐一比对。前者构成漏洞利用在 RBAC 层的关键节点——持有组织管理员标记的账号无需满足任何具体权限，即可越过凭据写入操作的权限守卫直接流向控制器。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/credentials/index.ts
+    lines:
+      start: 97
+      end: 106
+    code: "        const workspaceId = req.user?.activeWorkspaceId\n        if (!workspaceId) {\n    \
+      \        throw new InternalFlowiseError(\n                StatusCodes.NOT_FOUND,\n             \
+      \   `Error: credentialsController.updateCredential - workspace ${workspaceId} not found!`\n    \
+      \        )\n        }\n        const apiResponse = await credentialsService.updateCredential(req.params.id,\
+      \ req.body, workspaceId)\n        return res.json(apiResponse)\n    } catch (error) {"
+    description: 在调用栈的最终段，控制器从请求上下文中读取工作区 ID 并做存在性验证，随后将凭据 ID、请求体与工作区 ID 一并传入服务层完成写入。此段承接来自 RBAC 中间件的放行结果，流向凭据服务的实际存储操作；工作区非空校验是此处唯一的守卫逻辑，但对已持有有效身份且
+      RBAC 层已放行的请求，该校验无法阻止凭据记录被未授权覆写。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/credentials/index.ts
+    lines:
+      start: 104
+      end: 104
+    code: '        const apiResponse = await credentialsService.updateCredential(req.params.id, req.body,
+      workspaceId)'
+    description: 控制器将请求 ID、请求体及工作区 ID 传入凭据服务层执行更新操作，是整条攻击链路的写入终点。若上游全局中间件的请求头校验缺陷被利用、且 RBAC 层的组织管理员快速放行分支被激活，此行将以合法服务调用的形式完成对凭据记录的未授权修改，持久化写入得以成功执行。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /packages/server/src/controllers/credentials/index.ts
+    lines:
+      start: 104
+      end: 104
+    code: '        const apiResponse = await credentialsService.updateCredential(req.params.id, req.body,
+      workspaceId)'
+    description: 控制器将请求 ID、请求体及工作区 ID 传入凭据服务层执行更新操作，是整条攻击链路的写入终点。若上游全局中间件的请求头校验缺陷被利用、且 RBAC 层的组织管理员快速放行分支被激活，此行将以合法服务调用的形式完成对凭据记录的未授权修改，持久化写入得以成功执行。
+  vulnerability:
+    title: 'Flowise x-request-from: internal 请求头授权绕过 (CVE-2026-30820) - index.ts'
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-30820
+    source_link: https://github.com/advisories/GHSA-wvhq-wp8g-c7vq
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00259
+  intent: Trace externally influenced data beginning at /packages/server/src/index.ts:321 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /packages/server/src/index.ts
+    lines:
+      start: 321
+      end: 321
+    code: '        this.app.use(''/api/v1'', flowiseApiV1Router)'
+  expected_trace:
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 321
+      end: 321
+    code: '        this.app.use(''/api/v1'', flowiseApiV1Router)'
+    description: 'app.use 将 flowiseApiV1Router 挂载到 /api/v1 路径，使所有以 /api/v1 为前缀的 HTTP 请求经由该路由树分发。在漏洞链路中，此行是攻击者伪造
+      x-request-from: internal 请求头绕过鉴权中间件后、进入 API 路由层的第一个入口节点。'
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/server/src/routes/index.ts
+    lines:
+      start: 93
+      end: 93
+    code: router.use('/internal-chatmessage', internalChatmessagesRouter)
+    description: router.use 将 /internal-chatmessage 子路径绑定到 internalChatmessagesRouter，随后将来自 flowiseApiV1Router
+      的流量向下转发至专属路由器。此步骤是调用栈中从顶级 API 路由器流向内部消息子路由器的跳转，漏洞链路在此向具体端点收束。
+    roles:
+    - trace
+  - file: /packages/server/src/routes/internal-chat-messages/index.ts
+    lines:
+      start: 8
+      end: 8
+    code: router.get(['/', '/:id'], chatMessagesController.getAllInternalChatMessages)
+    description: router.get 将 GET / 与 GET /:id 两条路由映射到 chatMessagesController.getAllInternalChatMessages，完成从
+      internalChatmessagesRouter 到控制器层的调用转交。在调用栈下游，此行决定攻击者的 GET 请求最终由哪个控制器函数接管，是路由层向执行层移交的节点。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/chat-messages/index.ts
+    lines:
+      start: 110
+      end: 110
+    code: 'const getAllInternalChatMessages = async (req: Request, res: Response, next: NextFunction)
+      => {'
+    description: getAllInternalChatMessages 为异步控制器函数，接收 req、res、next 作为参数，是路由器将 HTTP 请求移交至控制器层的执行入口。在调用栈下游，函数体将解析查询参数并调用服务层；在漏洞链路中，抵达此函数意味着全部鉴权已被绕过，后续操作将在无授权状态下直接执行。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/chat-messages/index.ts
+    lines:
+      start: 125
+      end: 125
+    code: '        const apiResponse = await chatMessagesService.getAllInternalChatMessages('
+    description: chatMessagesService.getAllInternalChatMessages 在控制器函数内被 await 调用，将请求上下文参数透传至服务层执行数据库查询，并将结果写入
+      apiResponse。随后此结果将被控制器返回给调用方；在漏洞链路中，此步骤是从控制器流向服务层的最终跳，也是未授权数据访问真正发生的位置。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/server/src/controllers/chat-messages/index.ts
+    lines:
+      start: 125
+      end: 125
+    code: '        const apiResponse = await chatMessagesService.getAllInternalChatMessages('
+    description: chatMessagesService.getAllInternalChatMessages 被异步 await 调用，将请求参数透传至服务层执行内部聊天消息的数据库查询，结果写入
+      apiResponse。在漏洞链路的末端，此调用在无有效鉴权的前提下被触发，使攻击者得以直接读取内部聊天消息数据，是数据泄露的实际执行点。
+  vulnerability:
+    title: 'Flowise x-request-from: internal 请求头授权绕过 (CVE-2026-30820) - index.ts'
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-30820
+    source_link: https://github.com/advisories/GHSA-wvhq-wp8g-c7vq
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00260
+  intent: Trace externally influenced data beginning at /packages/server/src/index.ts:229 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /packages/server/src/index.ts
+    lines:
+      start: 229
+      end: 229
+    code: '                    } else if (req.headers[''x-request-from''] === ''internal'') {'
+  expected_trace:
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 229
+      end: 229
+    code: '                    } else if (req.headers[''x-request-from''] === ''internal'') {'
+    description: 全局 Express 中间件在此处判断 req.headers['x-request-from'] 是否等于字符串 'internal'，当条件成立时将请求路由至仅执行
+      JWT 校验的简化分支，完全跳过许可证、API Key、workspace 等多层安全检查。由于该请求头可由任意外部客户端自由设置，此判断构成漏洞链路的起点——攻击者伪造该头部即可将请求伪装为内部流量，从而触发后续的权限绕过流程。
+    roles:
+    - entrypoint
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 229
+      end: 230
+    code: "                    } else if (req.headers['x-request-from'] === 'internal') {\n          \
+      \              verifyToken(req, res, next)"
+    description: '全局认证中间件在 caller 侧完成请求头条件判断后，立即将控制流移交给 verifyToken 函数作为 callee，这是从入口判断到 JWT 校验函数的第一次调用跳转。正常请求须经过许可证、API
+      Key、workspace 等多重检查中间件，而此处的 else if 分支将携带 x-request-from: internal 的请求直接导向 verifyToken，整个企业级安全检查层被完整略去，漏洞链路由此正式展开。'
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/middleware/passport/index.ts
+    lines:
+      start: 427
+      end: 427
+    code: '        req.user = user'
+    description: verifyToken 调用链向下进入 passport JWT 策略，该策略在验证令牌有效后执行此赋值，将解码所得的 user 对象挂载到 req.user 属性上，完成从
+      caller（JWT 校验逻辑）到 callee（请求上下文写入）的数据传递。随后，req.user 中携带的 isOrganizationAdmin 等字段将被下游 RBAC 检查所使用。在漏洞链路中，此步骤确立了请求的身份上下文，是后续权限判断得以执行的前提，也是绕过检查后仍能触发管理操作的关键依据。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/rbac/PermissionCheck.ts
+    lines:
+      start: 10
+      end: 10
+    code: '            if (user.isOrganizationAdmin) {'
+    description: checkPermission 中间件从 req.user 中提取 user 对象，在此处判断 isOrganizationAdmin 标志位，若为 true 则直接授予通过，无需进一步校验具体权限项；这是从
+      passport 写入 req.user（caller）流向 RBAC 决策逻辑（callee）的关键一跳。在调用栈下游，该判断决定攻击者能否凭借 JWT 中的管理员标记绕过细粒度权限审查，是权限提升路径中的核心节点。
+    roles:
+    - trace
+  - file: /packages/server/src/routes/apikey/index.ts
+    lines:
+      start: 7
+      end: 7
+    code: router.post('/', checkPermission('apikeys:create'), apikeyController.createApiKey)
+    description: apikey 路由模块在此处将 POST / 端点与 checkPermission 中间件及 apikeyController.createApiKey 处理器串联，形成从路由
+      caller 到控制器 callee 的调用链。在正常请求路径中，checkPermission 会验证 apikeys:create 权限；然而在漏洞链路中，携带 isOrganizationAdmin
+      标记的攻击者请求已在 PermissionCheck 处直接获得授权，随后控制流不受阻碍地继续向 createApiKey 控制器传递，完成从路由分发到业务执行的最终移交。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/apikey/index.ts
+    lines:
+      start: 30
+      end: 30
+    code: '        const apiResponse = await apikeyService.createApiKey(req.body.keyName, req.user?.activeWorkspaceId)'
+    description: createApiKey 控制器在此处从 req.body.keyName 和 req.user?.activeWorkspaceId 中提取参数，调用 apikeyService.createApiKey
+      并以 apiResponse 接收结果，这是从控制器 caller 流向 service 层 callee 的最后一次跨层调用。在调用栈下游，service 层将直接操作数据库完成 API Key
+      的持久化写入。在漏洞链路中，此步骤是所有中间件绕过后的实际危害落点，未经授权的 API Key 在此被写入目标工作区。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/server/src/controllers/apikey/index.ts
+    lines:
+      start: 30
+      end: 30
+    code: '        const apiResponse = await apikeyService.createApiKey(req.body.keyName, req.user?.activeWorkspaceId)'
+    description: apikeyService.createApiKey 被此处调用，以请求体中的 keyName 字段和当前用户的 activeWorkspaceId 作为参数，向数据库写入一条新的
+      API Key 记录并将结果存入 apiResponse。在漏洞链路中，这是未授权操作的最终落点：攻击者携带伪造的 internal 头和有效 JWT 发起请求，在所有权限中间件被绕过后，此调用将在目标工作区内持久化一枚攻击者控制的
+      API Key，实现对该工作区的持续访问。
+  vulnerability:
+    title: 'Flowise x-request-from: internal 请求头授权绕过 (CVE-2026-30820) - index.ts'
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-30820
+    source_link: https://github.com/advisories/GHSA-wvhq-wp8g-c7vq
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00261
+  intent: Trace externally influenced data beginning at /packages/server/src/index.ts:226 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /packages/server/src/index.ts
+    lines:
+      start: 226
+      end: 226
+    code: '                    const isWhitelisted = whitelistURLs.some((url) => req.path.startsWith(url))'
+  expected_trace:
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 226
+      end: 226
+    code: '                    const isWhitelisted = whitelistURLs.some((url) => req.path.startsWith(url))'
+    description: isWhitelisted 由 whitelistURLs.some((url) => req.path.startsWith(url)) 计算得出，位于全局 Express
+      认证中间件的分支判断起点。中间件依据该值决定是否直接放行或进入后续鉴权分支。在漏洞利用链中，这一行是鉴权分发逻辑的入口：当请求携带可伪造的 x-request-from 头时，后续条件分支仅做
+      JWT 令牌校验并跳过许可证、API Key 及 RBAC 等多项检查，使整个中间件成为授权绕过的起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/server/src/enterprise/middleware/passport/index.ts
+    lines:
+      start: 429
+      end: 429
+    code: '    })(req, res, next)'
+    description: '})(req, res, next) 是 passport 认证策略以 IIFE 模式构建后的终止调用，将 req、res、next 注入已组装的认证处理器，从 index.ts
+      全局中间件的鉴权分支（caller）流向 passport 模块的认证执行层（callee）。随后在 x-request-from 值为 internal 的场景下，该认证层仅核验 JWT 令牌有效性后便调用
+      next() 向后传递，跳过许可证检查与 API Key 验证，是绕过多项授权后请求得以继续传播的中转节点。'
+    roles:
+    - trace
+  - file: /packages/server/src/routes/index.ts
+    lines:
+      start: 94
+      end: 94
+    code: router.use('/internal-prediction', internalPredictionRouter)
+    description: router.use('/internal-prediction', internalPredictionRouter) 将路径前缀 /internal-prediction
+      绑定至专属子路由器，从 passport 认证层放行后的请求分发层（caller）流向内部预测路由处理器（callee）。在调用栈下游，经由伪造头绕过全部鉴权的请求在此被定向至 internalPredictionRouter，该子路由未部署任何
+      checkPermission 中间件，是漏洞利用链中从通用鉴权域过渡至无守卫执行域的关键衔接点。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/internal-predictions/index.ts
+    lines:
+      start: 49
+      end: 49
+    code: '        const apiResponse = await utilBuildChatflow(req, true)'
+    description: utilBuildChatflow(req, true) 在 createAndStreamInternalPrediction 完成 SSE 流式初始化后被调用，从 internalPredictionRouter
+      路由分发层（caller）流向 chatflow 核心构建与推理层（callee）。在调用栈下游，该语句承接 routes/index.ts 注册的子路由分发，以内部模式将完整请求转发至业务执行层。这是整条漏洞利用链的终点，chatflow
+      在无任何权限校验的条件下被触发，与 critical_operation 节点重合，确认了授权绕过的实际危害落点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/server/src/controllers/internal-predictions/index.ts
+    lines:
+      start: 49
+      end: 49
+    code: '        const apiResponse = await utilBuildChatflow(req, true)'
+    description: utilBuildChatflow(req, true) 是内部预测控制器的核心执行调用，第二个参数 true 以内部模式触发完整的 chatflow 构建与推理流程。该语句位于整条漏洞利用链的末端：请求在到达此处之前已通过伪造
+      x-request-from 头绕过了工作区隔离与所有权限门控，chatflow 在无 API Key 校验、无 RBAC 检查的条件下被直接执行，是未授权跨工作区 AI 推理得以落地的最终节点。
+  vulnerability:
+    title: 'Flowise x-request-from: internal 请求头授权绕过 (CVE-2026-30820) - index.ts'
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-30820
+    source_link: https://github.com/advisories/GHSA-wvhq-wp8g-c7vq
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 55b6913c03f0dba37cc207975f0c0d0786e0f3c7
+    entry_ids:
+    - entry-00258
+    - entry-00259
+    - entry-00260
+    - entry-00261
+    num_entries: 4
+    origin: GitHub Advisory Database (reviewed)
+    project: Flowise
+    repo_url: https://github.com/FlowiseAI/Flowise
+    report_id: GHSA-WVHQ-WP8G-C7VQ
+    source_link: https://github.com/advisories/GHSA-wvhq-wp8g-c7vq
+    vuln_ids:
+    - CVE-2026-30820
+    vuln_title: 'Flowise x-request-from: internal 请求头授权绕过 (CVE-2026-30820)'
+  filter: verify == 1

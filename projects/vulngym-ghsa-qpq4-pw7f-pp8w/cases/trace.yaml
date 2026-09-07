@@ -1,0 +1,203 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00110
+  intent: Trace externally influenced data beginning at /packages/frontend/@n8n/design-system/src/components/N8nMarkdown/Markdown.vue:109
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/frontend/@n8n/design-system/src/components/N8nMarkdown/Markdown.vue
+    lines:
+      start: 109
+      end: 109
+    code: "\tlet contentToRender = props.content;"
+  expected_trace:
+  - file: /packages/frontend/@n8n/design-system/src/components/N8nMarkdown/Markdown.vue
+    lines:
+      start: 109
+      end: 109
+    code: "\tlet contentToRender = props.content;"
+    description: htmlContent 计算属性从 props.content 获取外部输入并赋给 contentToRender，是整条污点链路的起始节点；攻击者可控的 Sticky
+      Note 内容自此未经过滤流入 md.render 下游渲染逻辑。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/frontend/@n8n/design-system/src/components/N8nMarkdown/Markdown.vue
+    lines:
+      start: 113
+      end: 113
+    code: "\tconst html = md.render(contentToRender);"
+    description: 随后，htmlContent 计算属性（caller）将 contentToRender 传入 md.render（callee），触发 markdown-it 完整解析管线；若输入携带
+      YouTube 语法标记，此调用触发 youtube.ts 中注册的自定义 parser 函数，污点数据流入插件层下游处理逻辑。
+    roles:
+    - trace
+  - file: /packages/frontend/@n8n/design-system/src/components/N8nMarkdown/youtube.ts
+    lines:
+      start: 32
+      end: 32
+    code: "\t\tconst match = YOUTUBE_TAG_REGEX.exec(src.slice(pos));"
+    description: 在调用栈下游，markdown-it（caller）进入 youtube.ts 的 parser 函数（callee）；YOUTUBE_TAG_REGEX 对源文本执行匹配，正则允许视频
+      ID 后跟任意字符串，携带注入 payload 的完整输入被捕获进入 match，污点从原始字符串转为正则匹配结果。
+    roles:
+    - trace
+  - file: /packages/frontend/@n8n/design-system/src/components/N8nMarkdown/youtube.ts
+    lines:
+      start: 37
+      end: 37
+    code: "\t\t\ttoken.meta = { videoId: match[1] };"
+    description: 仍在 parser 函数内，match[1]（含攻击者注入字符串，可包含空格与事件处理器片段）未经清洗直接写入 token.meta.videoId；污点从正则匹配结果转为结构化
+      token 元数据，待 renderer.rules.youtube_embed（callee）调用时被插入 HTML 属性字符串。
+    roles:
+    - trace
+  - file: /packages/frontend/@n8n/design-system/src/components/N8nMarkdown/youtube.ts
+    lines:
+      start: 55
+      end: 55
+    code: "\t\t\t`src=\"${youtubeUrl}${videoId}\"`,"
+    description: 在 renderer.rules.youtube_embed（由 markdown-it 作为 caller 调用）中，token.meta.videoId 被直接内插到模板字符串，构造含注入内容的
+      iframe src 属性；该 HTML 片段返回给 md.render，随后进入 Markdown.vue 的 xss 净化回调，为无引号属性注入埋下隐患。
+    roles:
+    - trace
+  - file: /packages/frontend/@n8n/design-system/src/components/N8nMarkdown/Markdown.vue
+    lines:
+      start: 134
+      end: 134
+    code: "\t\t\t\t\tif (YOUTUBE_EMBED_SRC_REGEX.test(value)) {"
+    description: 控制流返回 Markdown.vue 的 onTagAttr 净化回调（caller），YOUTUBE_EMBED_SRC_REGEX 对 iframe src 属性值执行合法性校验；该正则允许查询字符串后缀，携带注入
+      payload 的 src 值顺利通过检测，分支进入 friendlyAttrValue（callee）调用路径，注入内容未被拦截。
+    roles:
+    - trace
+  - file: /packages/frontend/@n8n/design-system/src/components/N8nMarkdown/Markdown.vue
+    lines:
+      start: 135
+      end: 135
+    code: "\t\t\t\t\t\treturn `src=${friendlyAttrValue(value)}`;"
+    description: onTagAttr 回调（caller）调用 friendlyAttrValue（callee）处理 src 属性值，是链路中 XSS 触发的核心节点；该函数仅做基本实体转义而不添加引号，返回无引号
+      src=VALUE；浏览器将值中的空格视为属性分隔符，注入的 onload 等片段成为独立 HTML 属性被执行。
+    roles:
+    - trace
+  - file: /packages/frontend/@n8n/design-system/src/components/N8nMarkdown/Markdown.vue
+    lines:
+      start: 163
+      end: 163
+    code: "\treturn safeHtml;"
+    description: trace 链路终止端（与 critical_operation 坐标重合）：htmlContent 计算属性（caller）将携带无引号属性注入的 safeHtml 返回给
+      Vue 模板层，v-html 指令（callee）将其写入 DOM；浏览器解析时把注入片段识别为独立属性，攻击者植入的事件处理器随即执行。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/frontend/@n8n/design-system/src/components/N8nMarkdown/Markdown.vue
+    lines:
+      start: 163
+      end: 163
+    code: "\treturn safeHtml;"
+    description: return safeHtml 是 htmlContent 计算属性的出口，将经 xss 净化处理后的 HTML 字符串从计算属性层（caller）移交给 Vue 模板层的
+      v-html 指令（callee）；尽管变量名为 safeHtml，此时字符串已携带因无引号 src 属性产生的注入片段，v-html 将其写入 DOM 后攻击者代码得以在浏览器中执行。
+  vulnerability:
+    title: n8n Markdown.vue Stored XSS via unquoted HTML attribute injection - Markdown.vue
+    category_l1: XSS
+    category_l2: Stored XSS
+    ids:
+    - CVE-2026-25054
+    - GHSA-QPQ4-PW7F-PP8W
+    source_link: https://github.com/advisories/GHSA-qpq4-pw7f-pp8w
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: false
+  min_recall: 0.5
+- id: entry-00111
+  intent: Trace externally influenced data beginning at /packages/frontend/@n8n/design-system/src/components/N8nMarkdown/Markdown.vue:104
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/frontend/@n8n/design-system/src/components/N8nMarkdown/Markdown.vue
+    lines:
+      start: 104
+      end: 104
+    code: imageUrls[image.id] = image.url;
+  expected_trace:
+  - file: /packages/frontend/@n8n/design-system/src/components/N8nMarkdown/Markdown.vue
+    lines:
+      start: 104
+      end: 104
+    code: imageUrls[image.id] = image.url;
+    description: imageUrls 以 image.id 为键写入 image.url，将 Markdown 渲染阶段收集到的图片 URL 暂存至组件级查找表。在漏洞链路中，这一步是受控
+      URL 值进入内存映射的起点：后续 fileId 解析路径将从此表读取原始 URL，最终经无引号属性拼接输出，导致属性注入风险。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/frontend/@n8n/design-system/src/components/N8nMarkdown/Markdown.vue
+    lines:
+      start: 118
+      end: 118
+    code: if (value.match(fileIdRegex)) {
+    description: '随后在 xss 库 onTagAttr 回调中，value.match(fileIdRegex) 对属性原始字符串执行正则判断，检测是否携带 fileId: 前缀标记。此分支条件将控制流引入
+      fileId 解析子路径，是连接属性原始输入与后续 URL 查找的关键调度节点，决定漏洞链路是否进入有效触发区间。'
+    roles:
+    - trace
+  - file: /packages/frontend/@n8n/design-system/src/components/N8nMarkdown/Markdown.vue
+    lines:
+      start: 119
+      end: 119
+    code: const id = value.split('fileId:')[1];
+    description: 在调用栈下游，value.split('fileId:')[1] 将通过分支检测的属性字符串按前缀切割，提取冒号后的 id 部分。此 id 将作为键在 imageUrls
+      映射中查找对应 URL，是将字符串解析结果与内存数据直接对接的中间步骤，id 的取值直接影响后续读取到的 URL 内容。
+    roles:
+    - trace
+  - file: /packages/frontend/@n8n/design-system/src/components/N8nMarkdown/Markdown.vue
+    lines:
+      start: 120
+      end: 120
+    code: const attributeValue = friendlyAttrValue(imageUrls[id]);
+    description: 随后 imageUrls[id] 以提取的 id 为键取出原始 URL，再经 friendlyAttrValue() 做 HTML 实体转义，结果赋给 attributeValue。friendlyAttrValue
+      仅转义特殊字符，不在值两端补充双引号，含空格的 URL 经此处理后仍保留可被浏览器拆分的结构，为末尾的无引号拼接埋下直接成因。
+    roles:
+    - trace
+  - file: /packages/frontend/@n8n/design-system/src/components/N8nMarkdown/Markdown.vue
+    lines:
+      start: 121
+      end: 121
+    code: 'return attributeValue ? `src=${attributeValue}` : '''';'
+    description: 在调用栈最下游，模板字符串将 attributeValue 拼入 src= 后不附引号地返回给 xss 净化回调，数据流在此完全闭合。从 imageUrls 写入（trace[0]）、fileId
+      匹配（trace[1]）、id 提取（trace[2]）到实体转义（trace[3]），最终在此步生成无引号属性输出，触发浏览器侧的属性注入缺陷。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/frontend/@n8n/design-system/src/components/N8nMarkdown/Markdown.vue
+    lines:
+      start: 121
+      end: 121
+    code: 'return attributeValue ? `src=${attributeValue}` : '''';'
+    description: 反引号模板将 attributeValue 不加引号地嵌入 src= 后构成属性片段并返回，是漏洞的直接输出点。若 attributeValue 含空格，浏览器 HTML
+      解析器会将空格后内容拆解为独立属性，注入的事件处理器随之执行，这一步直接决定了属性注入型 XSS 能否最终触发。
+  vulnerability:
+    title: n8n Markdown.vue Stored XSS via unquoted HTML attribute injection - Markdown.vue
+    category_l1: XSS
+    category_l2: Stored XSS
+    ids:
+    - CVE-2026-25054
+    - GHSA-QPQ4-PW7F-PP8W
+    source_link: https://github.com/advisories/GHSA-qpq4-pw7f-pp8w
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: false
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 8a5d4d5746f55a2fbb1566508bccfa729a304b60
+    entry_ids:
+    - entry-00110
+    - entry-00111
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: n8n
+    repo_url: https://github.com/n8n-io/n8n
+    report_id: GHSA-QPQ4-PW7F-PP8W
+    source_link: https://github.com/advisories/GHSA-qpq4-pw7f-pp8w
+    vuln_ids:
+    - CVE-2026-25054
+    - GHSA-QPQ4-PW7F-PP8W
+    vuln_title: n8n Markdown.vue Stored XSS via unquoted HTML attribute injection
+  filter: verify == 1

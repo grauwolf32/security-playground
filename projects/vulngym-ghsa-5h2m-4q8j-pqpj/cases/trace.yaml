@@ -1,0 +1,174 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00310
+  intent: Trace externally influenced data beginning at /src/fastmcp/server/auth/oauth_proxy.py:992 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/fastmcp/server/auth/oauth_proxy.py
+    lines:
+      start: 992
+      end: 992
+    code: '    @override'
+  expected_trace:
+  - file: /src/fastmcp/server/auth/oauth_proxy.py
+    lines:
+      start: 992
+      end: 992
+    code: '    @override'
+    description: OAuthProxy.authorize() 上的 @override 标记表明该方法覆盖基类授权入口，是整条 OAuth 链路的起点。方法接收携带 RFC 8707 resource
+      指示符的 params，在此应当比对 params.resource 与本服务器 URL，但实现中缺失该校验；这一入口的疏漏使后续链路无论面向哪台 MCP 服务器，均以静态绑定的 audience
+      完成 JWT 签发，token 跨服务器复用的漏洞链路由此开始。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/fastmcp/server/auth/oauth_proxy.py
+    lines:
+      start: 1036
+      end: 1036
+    code: '            resource=getattr(params, "resource", None),'
+    description: 随后，authorize() 在构造 OAuthTransaction 时提取 params 的 resource 字段（若缺失则取 None）并存入事务对象，完成从外部请求参数到内部事务状态的数据流转。然而此处仅做透传，未将
+      resource 与本服务器实际 URL 比对；在调用栈下游，_jwt_issuer 签发 JWT 时将忽略这一字段，resource 的语义在此彻底失效，audience 仍由 __init__
+      阶段静态绑定的值决定。
+    roles:
+    - trace
+  - file: /src/fastmcp/server/auth/oauth_proxy.py
+    lines:
+      start: 810
+      end: 810
+    code: '            audience=f"{str(self.base_url).rstrip(''/'')}/mcp",'
+    description: OAuthProxy.__init__ 作为 caller 调用 JWTIssuer 构造函数（callee），将 base_url 派生值硬编码为 audience 传入，完成
+      _jwt_issuer 的静态初始化——这一 caller→callee 传参段早于整个 authorize() 流程执行，预先锁定了所有 JWT 的受众范围。授权流程入口处收到的 resource
+      参数经事务存储后始终无法影响此处已固化的 audience，使得任意 MCP 服务器的 token 验证均通过同一 _jwt_issuer，漏洞的结构性根因在此段最终确立。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/fastmcp/server/auth/oauth_proxy.py
+    lines:
+      start: 810
+      end: 810
+    code: '            audience=f"{str(self.base_url).rstrip(''/'')}/mcp",'
+    description: JWTIssuer 在 __init__ 阶段使用以 base_url 派生的静态字符串作为 audience 完成实例化，该值在 OAuthProxy 对象生命周期内不再改变。随后所有经由
+      _jwt_issuer 签发的 JWT 均携带这一固定 audience，而非客户端请求中 resource 参数指向的目标服务器 URL；这是漏洞链路的核心操作——audience 与具体
+      MCP 服务器 URL 的绑定在此固化为静态，令共享同一代理实例的全部服务器均能通过 verify_token() 验证，token 跨服务器重放在此获得技术支撑。
+  vulnerability:
+    title: fastmcp OAuthProxy Incorrect Authorization — JWT audience 静态绑定导致 Token 跨服务器复用（CVE-2025-69196）
+      - oauth_proxy.py
+    category_l1: 业务逻辑
+    category_l2: BL-ORIGIN-INTEGRITY(来源/签名/完整性校验缺失)
+    ids:
+    - CVE-2025-69196
+    - GHSA-5H2M-4Q8J-PQPJ
+    source_link: https://github.com/advisories/GHSA-5h2m-4q8j-pqpj
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00311
+  intent: Trace externally influenced data beginning at /src/fastmcp/server/auth/oauth_proxy.py:625 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/fastmcp/server/auth/oauth_proxy.py
+    lines:
+      start: 625
+      end: 625
+    code: "def __init__(\n    self,\n    *,\n    upstream_authorization_endpoint: str,\n    upstream_token_endpoint:\
+      \ str,\n    upstream_client_id: str,\n    upstream_client_secret: str,\n    upstream_revocation_endpoint:\
+      \ str | None = None,\n    token_verifier: TokenVerifier,\n    base_url: AnyHttpUrl | str,\n    redirect_path:\
+      \ str | None = None,\n    ..."
+  expected_trace:
+  - file: /src/fastmcp/server/auth/oauth_proxy.py
+    lines:
+      start: 625
+      end: 625
+    code: "def __init__(\n    self,\n    *,\n    upstream_authorization_endpoint: str,\n    upstream_token_endpoint:\
+      \ str,\n    upstream_client_id: str,\n    upstream_client_secret: str,\n    upstream_revocation_endpoint:\
+      \ str | None = None,\n    token_verifier: TokenVerifier,\n    base_url: AnyHttpUrl | str,\n    redirect_path:\
+      \ str | None = None,\n    ..."
+    description: OAuthProxy.__init__ 接收 base_url 参数并将其保存为实例属性，作为后续所有 JWT 签发操作的基础 URL。这是漏洞链的起点：base_url
+      在初始化阶段被静态捕获，随后被直接用于构造 JWTIssuer 的 audience 字段，而非等待运行时各 MCP server 实际注册时所提供的资源地址。
+    roles:
+    - entrypoint
+  - file: /src/fastmcp/server/auth/auth.py
+    lines:
+      start: 131
+      end: 131
+    code: "def get_routes(\n    self,\n    mcp_path: str | None = None,\n) -> list[Route]:"
+    description: AuthProvider.get_routes() 是父类定义的路由注册入口，接受 mcp_path 参数以指示当前 MCP server 的挂载路径。此方法充当框架层向鉴权层传递
+      mcp_path 的接口；随后子类 OAuthProxy.get_routes() 将覆盖并调用它，但在此版本中 mcp_path 并未被用于更新 _jwt_issuer 的 audience
+      绑定，该信息在传递链路中被丢弃。
+    roles:
+    - trace
+  - file: /src/fastmcp/server/auth/oauth_proxy.py
+    lines:
+      start: 1635
+      end: 1635
+    code: "def get_routes(\n    self,\n    mcp_path: str | None = None,\n) -> list[Route]:\n    \"\"\"\
+      Get OAuth routes with custom handlers for better error UX.\"\"\"\n    # Get standard OAuth routes\
+      \ from parent class\n    routes = super().get_routes(mcp_path)"
+    description: OAuthProxy.get_routes() 覆盖父类方法并接收 mcp_path，但函数体内仅将参数透传给 super().get_routes()，从未依据 mcp_path
+      重建或更新 _jwt_issuer 的 audience。在调用栈下游，此处是应修复漏洞的关键位置：正确实现需要在此处以 mcp_path 导出实际 resource URL 并重新绑定 audience，而该逻辑在此版本完全缺失。
+    roles:
+    - trace
+  - file: /src/fastmcp/server/auth/oauth_proxy.py
+    lines:
+      start: 1651
+      end: 1651
+    code: routes = super().get_routes(mcp_path)
+    description: super().get_routes(mcp_path) 将 mcp_path 传入父类，父类以此计算 resource_url 并写入 OAuth 元数据端点供客户端发现；然而此调用仅影响路由元数据的广播，OAuthProxy
+      自身 _jwt_issuer 持有的 audience 依然是初始化时静态固化的 base_url+/mcp。这一分叉造成元数据声明的 resource 与 JWT 实际签发所用 audience
+      的不一致，是漏洞在调用链末端的直接表现。
+    roles:
+    - trace
+  - file: /src/fastmcp/server/auth/oauth_proxy.py
+    lines:
+      start: 808
+      end: 808
+    code: "self._jwt_issuer: JWTIssuer = JWTIssuer(\n    issuer=str(self.base_url),\n    audience=f\"\
+      {str(self.base_url).rstrip(\"/\")}/mcp\",\n    signing_key=jwt_signing_key,\n)"
+    description: self._jwt_issuer 在 __init__ 内被构造，audience 固定为 base_url 末尾拼接 /mcp 的字符串。此静态绑定使得同一 OAuthProxy
+      代理下所有 MCP server 共享相同的 JWT audience，令 token 可在不同 server 间重放。在漏洞链中，这是核心缺陷所在：audience 应在各 MCP server
+      注册并提供实际 resource URL 之后动态设定，而非在代理实例化阶段一次性固化。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/fastmcp/server/auth/oauth_proxy.py
+    lines:
+      start: 808
+      end: 808
+    code: "self._jwt_issuer: JWTIssuer = JWTIssuer(\n    issuer=str(self.base_url),\n    audience=f\"\
+      {str(self.base_url).rstrip(\"/\")}/mcp\",\n    signing_key=jwt_signing_key,\n)"
+    description: self._jwt_issuer 在 __init__ 内被构造，audience 固定为 base_url 末尾拼接 /mcp 的字符串。此静态绑定使得同一 OAuthProxy
+      代理下所有 MCP server 共享相同的 JWT audience，令 token 可在不同 server 间重放。在漏洞链中，这是核心缺陷所在：audience 应在各 MCP server
+      注册并提供实际 resource URL 之后动态设定，而非在代理实例化阶段一次性固化。
+  vulnerability:
+    title: fastmcp OAuthProxy Incorrect Authorization — JWT audience 静态绑定导致 Token 跨服务器复用（CVE-2025-69196）
+      - oauth_proxy.py
+    category_l1: 业务逻辑
+    category_l2: BL-ORIGIN-INTEGRITY(来源/签名/完整性校验缺失)
+    ids:
+    - CVE-2025-69196
+    - GHSA-5H2M-4Q8J-PQPJ
+    source_link: https://github.com/advisories/GHSA-5h2m-4q8j-pqpj
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 6bade1cbd973cbbbca26a84ed7c4cc58ecfda5b3
+    entry_ids:
+    - entry-00310
+    - entry-00311
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: fastmcp
+    repo_url: https://github.com/jlowin/fastmcp
+    report_id: GHSA-5H2M-4Q8J-PQPJ
+    source_link: https://github.com/advisories/GHSA-5h2m-4q8j-pqpj
+    vuln_ids:
+    - CVE-2025-69196
+    - GHSA-5H2M-4Q8J-PQPJ
+    vuln_title: fastmcp OAuthProxy Incorrect Authorization — JWT audience 静态绑定导致 Token 跨服务器复用（CVE-2025-69196）
+  filter: verify == 1

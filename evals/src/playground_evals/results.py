@@ -28,6 +28,8 @@ class EvaluationResult:
     outcome: str
     score: float
     contractor_run_id: str | None = None
+    contractor_audit_id: str | None = None
+    contractor_run_ids: list[str] = field(default_factory=list)
     metrics: dict[str, float | int | bool | str | None] = field(default_factory=dict)
     failures: list[dict[str, str]] = field(default_factory=list)
     details: dict[str, Any] = field(default_factory=dict)
@@ -42,8 +44,10 @@ class EvaluationResult:
         suite: str,
         subject: str,
         started_at: str,
-        contractor_run_id: str,
+        contractor_run_id: str | None,
         score: Score,
+        contractor_audit_id: str | None = None,
+        contractor_run_ids: list[str] | None = None,
         meta: dict[str, Any] | None = None,
     ) -> EvaluationResult:
         return cls(
@@ -55,6 +59,8 @@ class EvaluationResult:
             outcome="passed" if score.passed else "failed",
             score=score.value,
             contractor_run_id=contractor_run_id,
+            contractor_audit_id=contractor_audit_id,
+            contractor_run_ids=sorted(set(contractor_run_ids or [])),
             metrics=score.metrics,
             failures=[failure.as_dict() for failure in score.failures],
             details=score.details,
@@ -65,6 +71,10 @@ class EvaluationResult:
         result = asdict(self)
         if self.contractor_run_id is None:
             result.pop("contractor_run_id")
+        if self.contractor_audit_id is None:
+            result.pop("contractor_audit_id")
+        if not self.contractor_run_ids:
+            result.pop("contractor_run_ids")
         return result
 
 

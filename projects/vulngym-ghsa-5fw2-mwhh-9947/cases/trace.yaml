@@ -1,0 +1,144 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00492
+  intent: Trace externally influenced data beginning at /packages/server/src/utils/constants.ts:41 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /packages/server/src/utils/constants.ts
+    lines:
+      start: 41
+      end: 41
+    code: '    ''/api/v1/text-to-speech/generate'','
+  expected_trace:
+  - file: /packages/server/src/utils/constants.ts
+    lines:
+      start: 41
+      end: 41
+    code: '    ''/api/v1/text-to-speech/generate'','
+    description: WHITELIST_URLS 数组在 constants.ts 第 41 行将字符串 '/api/v1/text-to-speech/generate' 纳入其中，在模块加载时即完成对该
+      TTS 端点的免鉴权声明。此硬编码配置项是整条越权链路的逻辑原点：正是这一条目的存在，使运行时鉴权中间件对所有到达该接口的请求执行白名单命中，进而跳过身份验证，令后续无认证请求得以流入路由与控制器层。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 221
+      end: 221
+    code: '                    const isWhitelisted = whitelistURLs.some((url) => req.path.startsWith(url))'
+    description: 随后，鉴权中间件以 whitelistURLs.some 方法遍历白名单数组，对 req.path 执行前缀比对并将结果写入布尔变量 isWhitelisted；此为从中间件函数体（caller）流向
+      Array.prototype.some 回调（callee）这一段——数组元素已在 trace[0] 注入，指向 TTS 接口的请求在此必然命中，布尔结果随即传入下游条件分支以驱动放行决策。
+    roles:
+    - trace
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 222
+      end: 222
+    code: '                    if (isWhitelisted) {'
+    description: 在调用栈下游，中间件消费 isWhitelisted 布尔值，条件成立时立即调用 next() 将请求移交给后续 Express 路由层，整个 token 校验与权限核查代码块均被跳过；此为从中间件条件分支（caller
+      侧）流向 next()（callee，下游路由链）的控制权移交段，鉴权绕过在此完成，请求以无认证状态进入 TTS 路由匹配流程。
+    roles:
+    - trace
+  - file: /packages/server/src/routes/text-to-speech/index.ts
+    lines:
+      start: 6
+      end: 6
+    code: router.post('/generate', textToSpeechController.generateTextToSpeech)
+    description: 随后，TTS 路由模块通过 router.post 将 POST /generate 端点与 generateTextToSpeech 控制器函数绑定；此为从 Express
+      路由注册层（caller）流向控制器函数（callee）的分发段——当无认证请求命中该路径时，Express 依据此绑定将请求交给 generateTextToSpeech，请求体中携带的 credentialId
+      随之进入控制器的参数处理上下文。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/text-to-speech/index.ts
+    lines:
+      start: 18
+      end: 18
+    code: '            credentialId: bodyCredentialId,'
+    description: 在调用栈下游，generateTextToSpeech 控制器对 req.body 执行对象解构，将 credentialId 字段绑定到局部变量 bodyCredentialId；此为从
+      HTTP 请求层（caller，Express 框架传入 req 对象）流向控制器函数体（callee）的输入解析段，外部可控字段在此完成类型绑定，后续整个处理流程不再对其归属权执行任何验证。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/text-to-speech/index.ts
+    lines:
+      start: 58
+      end: 58
+    code: '        } else {'
+    description: 随后，控制器判断 req.body.chatflowId 是否存在，字段缺失时执行 else 块，直接采用 bodyCredentialId 等请求体参数而非从关联 chatflow
+      数据库记录中读取授权凭证；此为从 chatflowId 存在性检查（caller 侧条件逻辑）流向无关联校验的直接参数使用路径（callee 侧 else 块）的分支段，可控 credentialId
+      延续其无校验状态流向下游。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/text-to-speech/index.ts
+    lines:
+      start: 95
+      end: 95
+    code: '        const textToSpeechConfig = {'
+    description: 在调用栈下游的 else 块内，控制器将 bodyCredentialId 与 provider、voice、model 等字段打包为结构化对象 textToSpeechConfig；此为从请求体各参数字段（caller
+      侧输入）流向组件层调用入参（callee 侧 convertTextToSpeechStream 期望接收的配置对象）的封装段，可控 credentialId 被合法化包装后准备跨层传递。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/text-to-speech/index.ts
+    lines:
+      start: 108
+      end: 108
+    code: '            await convertTextToSpeechStream('
+    description: 控制器以 await 形式调用 convertTextToSpeechStream，将封装好的 textToSpeechConfig 作为入参传入；此为从 packages/server
+      控制器层（caller，generateTextToSpeech）流向 packages/components 组件层（callee，convertTextToSpeechStream）的跨包跃迁段，含有可控
+      credentialId 的配置对象随此调用帧越过模块边界，进入凭证加载逻辑。
+    roles:
+    - trace
+  - file: /packages/components/src/textToSpeech.ts
+    lines:
+      start: 33
+      end: 33
+    code: '                    const credentialId = textToSpeechConfig.credentialId as string'
+    description: 在调用栈下游，convertTextToSpeechStream 函数体从接收到的 textToSpeechConfig 提取 credentialId 字段，以 as
+      string 转型后赋给同名局部变量；此为从控制器传入的配置对象（caller 侧数据）流向 getCredentialData 查询参数（callee 侧预期输入）的最终变量绑定段，可控值在此完成最后一次赋值，为紧随其后的数据库查询直接提供输入。
+    roles:
+    - trace
+  - file: /packages/components/src/textToSpeech.ts
+    lines:
+      start: 34
+      end: 34
+    code: '                    const credentialData = await getCredentialData(credentialId ?? '''', options)'
+    description: 随后 convertTextToSpeechStream 以 trace[8] 赋值的 credentialId 调用 getCredentialData，异步查询数据库并解密目标凭证内容赋给
+      credentialData；此为从 convertTextToSpeechStream 函数体（caller）流向 getCredentialData 数据库层（callee）的最终执行段——自
+      trace[0] 白名单配置起始，经 trace[1-2] 鉴权跳过与 trace[3-8] 层层参数传递，越权凭证读取在此完成闭合。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/components/src/textToSpeech.ts
+    lines:
+      start: 34
+      end: 34
+    code: '                    const credentialData = await getCredentialData(credentialId ?? '''', options)'
+    description: getCredentialData 以 credentialId 为参数异步查询数据库，获取并解密目标凭证内容后赋值给 credentialData；该调用是整条利用链的终端执行节点——从
+      WHITELIST_URLS 配置起始、经中间件放行与控制器参数组装，caller（convertTextToSpeechStream 函数体）在此触发对任意凭证的无归属权校验读取，越权访问在此完成闭合。
+  vulnerability:
+    title: Flowise TTS 接口认证白名单绕过 + IDOR 越权调用他人 API 凭证
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - GHSA-5FW2-MWHH-9947
+    source_link: https://github.com/advisories/GHSA-5fw2-mwhh-9947
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: f0c1294173a55f26e0b972c39c0c16917f5ca9e7
+    entry_ids:
+    - entry-00492
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: FlowiseAI/Flowise
+    repo_url: https://github.com/FlowiseAI/Flowise
+    report_id: GHSA-5FW2-MWHH-9947
+    source_link: https://github.com/advisories/GHSA-5fw2-mwhh-9947
+    vuln_ids:
+    - GHSA-5FW2-MWHH-9947
+    vuln_title: Flowise TTS 接口认证白名单绕过 + IDOR 越权调用他人 API 凭证
+  filter: verify == 1

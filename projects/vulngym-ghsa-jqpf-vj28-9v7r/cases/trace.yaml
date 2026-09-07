@@ -1,0 +1,134 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00318
+  intent: Trace externally influenced data beginning at /extensions/synology-chat/src/webhook-handler.ts:46
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /extensions/synology-chat/src/webhook-handler.ts
+    lines:
+      start: 46
+      end: 46
+    code: 'function parsePayload(body: string): SynologyWebhookPayload | null {'
+  expected_trace:
+  - file: /extensions/synology-chat/src/webhook-handler.ts
+    lines:
+      start: 46
+      end: 46
+    code: 'function parsePayload(body: string): SynologyWebhookPayload | null {'
+    description: parsePayload 函数接收来自 HTTP POST body 的 URL 编码字符串，通过 querystring.parse 解析后提取 user_id 字段并转为字符串类型。该函数是攻击者可控数据进入系统的边界入口——外部
+      POST body 中的 user_id 未经任何验证即被接受，为后续授权绕过提供了可控的污点源。
+    roles:
+    - entrypoint
+  - file: /extensions/synology-chat/src/webhook-handler.ts
+    lines:
+      start: 109
+      end: 109
+    code: '  return async (req: IncomingMessage, res: ServerResponse) => {'
+    description: createWebhookHandler 返回的异步请求处理函数在此行开始接收每一个入站 HTTP 请求。该闭包是整条漏洞调用链的起点，后续的 body 解析、token
+      校验与授权检查均在此上下文中顺序执行。
+    roles:
+    - trace
+  - file: /extensions/synology-chat/src/webhook-handler.ts
+    lines:
+      start: 127
+      end: 127
+    code: '    const payload = parsePayload(body);'
+    description: 随后 parsePayload(body) 被调用，将原始请求体解析为 SynologyWebhookPayload 结构，payload.user_id 字段此时已承载攻击者在
+      POST body 中注入的任意字符串值，并将流向下游的 token 校验与授权检查步骤。
+    roles:
+    - trace
+  - file: /extensions/synology-chat/src/webhook-handler.ts
+    lines:
+      start: 134
+      end: 134
+    code: '    if (!validateToken(payload.token, account.token)) {'
+    description: validateToken 对 payload.token 与 account.token 进行时序安全的哈希比较。攻击者持有合法的 Synology 账户 token，该校验通过，执行流继续向下——token
+      校验本身是正确的，但它不阻止 allowedUserIds 为空时的授权绕过。
+    roles:
+    - trace
+  - file: /extensions/synology-chat/src/webhook-handler.ts
+    lines:
+      start: 141
+      end: 141
+    code: '    if ('
+    description: 在调用栈下游，条件判断检查 account.dmPolicy 是否为 allowlist 并调用 checkUserAllowed。当 account.allowedUserIds
+      为空数组时，checkUserAllowed 直接返回 true，导致整个条件表达式为 false，拒绝分支被跳过，授权检查名存实亡。
+    roles:
+    - trace
+  - file: /extensions/synology-chat/src/security.ts
+    lines:
+      start: 27
+      end: 27
+    code: 'export function checkUserAllowed(userId: string, allowedUserIds: string[]): boolean {'
+    description: checkUserAllowed 函数接收调用方传入的 userId 与 allowedUserIds 数组，负责判断指定用户是否在白名单内。由前一步传入的 allowedUserIds=[]
+      将触发函数内部的 fail-open 路径，使该函数在语义上变为恒真检查。
+    roles:
+    - trace
+  - file: /extensions/synology-chat/src/security.ts
+    lines:
+      start: 28
+      end: 28
+    code: '  if (allowedUserIds.length === 0) return true;'
+    description: allowedUserIds 长度为零时函数立即返回 true，宣告用户被允许。该分支的注释写明设计意图为空名单允许所有用户，但这与 allowlist 语义相悖——授权绕过在此行完成，后续的
+      includes 检查永远不会执行。
+    roles:
+    - trace
+    - critical_operation
+  - file: /extensions/synology-chat/src/webhook-handler.ts
+    lines:
+      start: 183
+      end: 183
+    code: '      const sessionKey = `synology-chat-${payload.user_id}`;'
+    description: 授权检查通过后，以 payload.user_id 为组成部分构造 sessionKey，随即调用 deliver 将攻击者消息以合法用户身份投递给 agent 调度层。此步骤标志着绕过完成——攻击者的请求已被系统视为授权消息并进入投递队列。
+    roles:
+    - trace
+  - file: /extensions/synology-chat/src/channel.ts
+    lines:
+      start: 249
+      end: 249
+    code: '            await rt.channel.reply.dispatchReplyWithBufferedBlockDispatcher({'
+    description: dispatchReplyWithBufferedBlockDispatcher 将消息上下文交由 SDK 的缓冲块派发器处理，触发 AI agent 响应并执行所有已注册工具。这是漏洞链路的终点——未授权用户的消息在此引发完整的
+      agent dispatch，工具执行权限被无条件授予。
+    roles:
+    - trace
+  critical_operation:
+    file: /extensions/synology-chat/src/security.ts
+    lines:
+      start: 28
+      end: 28
+    code: '  if (allowedUserIds.length === 0) return true;'
+    description: checkUserAllowed 函数在 allowedUserIds 为空数组时直接返回 true，而非拒绝访问。当 dmPolicy 被设置为 allowlist 但管理员尚未填入任何用户时，空列表触发此
+      fail-open 分支，使本应拒绝所有请求的授权检查完全失效——这是漏洞的根因所在，缺失的约束应为空名单等同于拒绝所有人。
+  vulnerability:
+    title: openclaw Synology Chat dmPolicy allowlist fail-open 授权绕过 (CVE-2026-31998)
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-31998
+    - GHSA-GW85-XP4Q-5GP9
+    - GHSA-JQPF-VJ28-9V7R
+    source_link: https://github.com/advisories/GHSA-jqpf-vj28-9v7r
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 270ab03e379f9653e15f7033c9830399b66b7e51
+    entry_ids:
+    - entry-00318
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-JQPF-VJ28-9V7R
+    source_link: https://github.com/advisories/GHSA-jqpf-vj28-9v7r
+    vuln_ids:
+    - CVE-2026-31998
+    - GHSA-GW85-XP4Q-5GP9
+    - GHSA-JQPF-VJ28-9V7R
+    vuln_title: openclaw Synology Chat dmPolicy allowlist fail-open 授权绕过 (CVE-2026-31998)
+  filter: verify == 1

@@ -1,0 +1,547 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00402
+  intent: Trace externally influenced data beginning at /src/agents/bash-tools.exec-host-gateway.ts:77
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/agents/bash-tools.exec-host-gateway.ts
+    lines:
+      start: 77
+      end: 77
+    code: "export async function processGatewayAllowlist(\n  params: ProcessGatewayAllowlistParams,\n\
+      ): Promise<ProcessGatewayAllowlistResult> {\n  const { approvals, hostSecurity, hostAsk, askFallback\
+      \ } = resolveExecHostApprovalContext({\n    agentId: params.agentId,\n    security: params.security,\n\
+      \    ask: params.ask,\n    host: \"gateway\",\n  });\n  const allowlistEval = evaluateShellAllowlist({\n\
+      \    command: params.command,\n    allowlist: approvals.allowlist,\n    safeBins: params.safeBins,\n\
+      \    safeBinProfiles: params.safeBinProfiles,"
+  expected_trace:
+  - file: /src/agents/bash-tools.exec-host-gateway.ts
+    lines:
+      start: 77
+      end: 77
+    code: "export async function processGatewayAllowlist(\n  params: ProcessGatewayAllowlistParams,\n\
+      ): Promise<ProcessGatewayAllowlistResult> {\n  const { approvals, hostSecurity, hostAsk, askFallback\
+      \ } = resolveExecHostApprovalContext({\n    agentId: params.agentId,\n    security: params.security,\n\
+      \    ask: params.ask,\n    host: \"gateway\",\n  });\n  const allowlistEval = evaluateShellAllowlist({\n\
+      \    command: params.command,\n    allowlist: approvals.allowlist,\n    safeBins: params.safeBins,\n\
+      \    safeBinProfiles: params.safeBinProfiles,"
+    description: processGatewayAllowlist 是 Gateway exec 工具的命令审批处理入口，接收外部传入的 params.command 字符串，随即通过 resolveExecHostApprovalContext
+      初始化审批上下文（approvals/hostSecurity/hostAsk），并调用 evaluateShellAllowlist 对命令进行初步许可名单匹配。在漏洞链路中，该函数是受污染命令字符串进入审批决策路径的第一个消费者，其后续的
+      allow-always 分支将把格式化不当的 patterns 传播至持久化层。
+    roles:
+    - entrypoint
+  - file: /src/agents/bash-tools.exec-host-gateway.ts
+    lines:
+      start: 256
+      end: 256
+    code: "} else if (decision === \"allow-always\") {\n        approvedByAsk = true;\n        if (hostSecurity\
+      \ === \"allowlist\" && !requiresInlineEvalApproval) {\n          const patterns = resolveAllowAlwaysPatterns({\n\
+      \            segments: allowlistEval.segments,\n            cwd: params.workdir,\n            env:\
+      \ params.env,\n            platform: process.platform,\n          });\n          for (const pattern\
+      \ of patterns) {\n            if (pattern) {\n              addAllowlistEntry(approvals.file, params.agentId,\
+      \ pattern);\n            }\n          }\n        }\n      }"
+    description: 当审批询问返回 allow-always 决策时，processGatewayAllowlist 进入此分支：在 hostSecurity 为 allowlist 且无需内联二次评估的前提下，以
+      allowlistEval.segments、工作目录及环境变量为参数调用 resolveAllowAlwaysPatterns，从而将审批决策从 caller 侧向 callee 传递。在漏洞链路中，该分支是将操作员决策转化为持久化
+      pattern 映射关系的起点，决策语义的精确性从此开始向下游扩散。
+    roles:
+    - trace
+  - file: /src/agents/bash-tools.exec-host-gateway.ts
+    lines:
+      start: 265
+      end: 265
+    code: "for (const pattern of patterns) {\n            if (pattern) {\n              addAllowlistEntry(approvals.file,\
+      \ params.agentId, pattern);\n            }\n          }"
+    description: resolveAllowAlwaysPatterns 返回的 patterns 集合在此处被逐一迭代：对每个非空字符串调用 addAllowlistEntry(approvals.file,
+      params.agentId, pattern)，将 pattern 直接转发至持久化层。在调用栈下游，该循环是漏洞触发的最后一个传递节点——若上游错误地返回了 wrapper 路径，此处无任何额外过滤，直接将其传入
+      addAllowlistEntry，是 wrapper 路径进入 allowlist 的最终跳板。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 567
+      end: 567
+    code: "export function resolveAllowAlwaysPatterns(params: {\n  segments: ExecCommandSegment[];\n \
+      \ cwd?: string;\n  env?: NodeJS.ProcessEnv;\n  platform?: string | null;\n}): string[] {\n  const\
+      \ patterns = new Set<string>();\n  for (const segment of params.segments) {\n    collectAllowAlwaysPatterns({\n\
+      \      segment,\n      cwd: params.cwd,\n      env: params.env,\n      platform: params.platform,\n\
+      \      depth: 0,\n      out: patterns,\n    });"
+    description: resolveAllowAlwaysPatterns 从 caller processGatewayAllowlist 接收 segments 数组，通过迭代每个 ExecCommandSegment
+      调用 collectAllowAlwaysPatterns，将结果汇总至 Set<string> 后返回数组。随后该结果将被直接写入 allowlist，因此此函数是将命令结构分析结果转化为持久化候选路径集合的中间枢纽；内部对
+      shellWrapperExecutable 的判断逻辑一旦存在缺失，错误路径便可在此阶段进入输出集合并向 caller 回流。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 516
+      end: 516
+    code: "if (!trustPlan.shellWrapperExecutable) {\n    params.out.add(candidatePath);\n    return;\n\
+      \  }\n  const positionalArgvPath = resolveShellWrapperPositionalArgvCandidatePath({\n    segment,\n\
+      \    cwd: params.cwd,\n    env: params.env,\n  });\n  if (positionalArgvPath) {\n    params.out.add(positionalArgvPath);\n\
+      \    return;\n  }"
+    description: collectAllowAlwaysPatterns 在调用 resolveShellWrapperPositionalArgvCandidatePath 获得 positionalArgvPath
+      后，仅做非空判断即将其加入 params.out 并提前返回。在调用栈下游，此处是决定哪个路径写入 pattern 集合的关键分叉：当 trustPlan.shellWrapperExecutable
+      为真时转而使用 positional argv 的解析结果，但对 wrapper 身份的校验已在被调用的 resolveShellWrapperPositionalArgvCandidatePath
+      中缺失，导致 wrapper 路径无阻拦地流入输出集合。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 454
+      end: 454
+    code: "if (!isDirectShellPositionalCarrierInvocation(inlineMatch.command)) {\n    return undefined;\n\
+      \  }\n\n  const carriedExecutable = argv\n    .slice(inlineMatch.valueTokenIndex + 1)\n    .map((token)\
+      \ => token.trim())\n    .find((token) => token.length > 0);\n  if (!carriedExecutable) {\n    return\
+      \ undefined;\n  }\n\n  const resolution = resolveCommandResolutionFromArgv([carriedExecutable],\
+      \ params.cwd, params.env);\n  return resolveExecutionTargetCandidatePath(resolution, params.cwd);\n\
+      }"
+    description: resolveShellWrapperPositionalArgvCandidatePath 在验证 isDirectShellPositionalCarrierInvocation
+      返回 true 后，从 argv 提取 $0 位置实参作为 carriedExecutable，经 resolveCommandResolutionFromArgv 与 resolveExecutionTargetCandidatePath
+      解析为候选绝对路径后返回给 caller collectAllowAlwaysPatterns。该函数处于从 caller 流向 critical_operation 的中间段：完成了位置参数模式识别到具体路径提取的转换，但返回前未对
+      wrapper 类型加以拒绝，使错误路径得以回流至 pattern 集合。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals.ts
+    lines:
+      start: 525
+      end: 525
+    code: "export function addAllowlistEntry(\n  approvals: ExecApprovalsFile,\n  agentId: string | undefined,\n\
+      \  pattern: string,\n) {\n  const target = agentId ?? DEFAULT_AGENT_ID;\n  const agents = approvals.agents\
+      \ ?? {};\n  const existing = agents[target] ?? {};\n  const allowlist = Array.isArray(existing.allowlist)\
+      \ ? existing.allowlist : [];\n  const trimmed = pattern.trim();\n  if (!trimmed) {\n    return;\n\
+      \  }\n  if (allowlist.some((entry) => entry.pattern === trimmed)) {"
+    description: addAllowlistEntry 是整条漏洞链路的最终 sink：接收来自 caller 循环传入的 pattern 字符串，经去除首尾空白、去重检查后，将 { id,
+      pattern, lastUsedAt } 条目追加至指定 agentId 的 allowlist 数组，并通过 saveExecApprovals 持久化写入磁盘。在调用栈下游，若 pattern
+      为 wrapper 可执行文件路径，该条目跨会话永久生效，后续所有以此 wrapper 为首的命令均将自动通过执行审批，完成权限边界逃逸的闭环。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 458
+      end: 458
+    code: "const carriedExecutable = argv\n    .slice(inlineMatch.valueTokenIndex + 1)\n    .map((token)\
+      \ => token.trim())\n    .find((token) => token.length > 0);\n  if (!carriedExecutable) {\n    return\
+      \ undefined;\n  }\n\n  const resolution = resolveCommandResolutionFromArgv([carriedExecutable],\
+      \ params.cwd, params.env);\n  return resolveExecutionTargetCandidatePath(resolution, params.cwd);\n\
+      }\n\nfunction isDirectShellPositionalCarrierInvocation(command: string): boolean {"
+    description: resolveShellWrapperPositionalArgvCandidatePath 在确认命令符合 shell 位置参数载体调用模式后，从 argv 截取 valueTokenIndex+1
+      之后的首个非空 token 赋值给 carriedExecutable，随后直接经 resolveCommandResolutionFromArgv 解析路径并返回。此处缺失对 carriedExecutable
+      是否属于 dispatch wrapper 或 shell wrapper 的判断：若 $0 位置绑定的是 nice、sudo、bash 等程序，其路径将无阻拦地沿调用栈向上传递，成为 allow-always
+      写入错误 pattern 的直接根源。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 458
+      end: 458
+    code: "const carriedExecutable = argv\n    .slice(inlineMatch.valueTokenIndex + 1)\n    .map((token)\
+      \ => token.trim())\n    .find((token) => token.length > 0);\n  if (!carriedExecutable) {\n    return\
+      \ undefined;\n  }\n\n  const resolution = resolveCommandResolutionFromArgv([carriedExecutable],\
+      \ params.cwd, params.env);\n  return resolveExecutionTargetCandidatePath(resolution, params.cwd);\n\
+      }\n\nfunction isDirectShellPositionalCarrierInvocation(command: string): boolean {"
+    description: resolveShellWrapperPositionalArgvCandidatePath 在确认命令符合 shell 位置参数载体调用模式后，从 argv 截取 valueTokenIndex+1
+      之后的首个非空 token 赋值给 carriedExecutable，随后直接经 resolveCommandResolutionFromArgv 解析路径并返回。此处缺失对 carriedExecutable
+      是否属于 dispatch wrapper 或 shell wrapper 的判断：若 $0 位置绑定的是 nice、sudo、bash 等程序，其路径将无阻拦地沿调用栈向上传递，成为 allow-always
+      写入错误 pattern 的直接根源。
+  vulnerability:
+    title: openclaw Incorrect Authorization via allow-always wrapper carrier dispatch - exec-approvals-allowlist.ts
+    category_l1: 业务逻辑
+    category_l2: BL-TRUST-BOUNDARY(隐式信任内部输入)
+    ids:
+    - GHSA-P4X4-2R7F-WJXG
+    source_link: https://github.com/advisories/GHSA-p4x4-2r7f-wjxg
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00403
+  intent: Trace externally influenced data beginning at /src/node-host/invoke-system-run.ts:619 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 619
+      end: 619
+    code: "export async function handleSystemRunInvoke(opts: HandleSystemRunInvokeOptions): Promise<void>\
+      \ {\n  const parsed = await parseSystemRunPhase(opts);\n  if (!parsed) {"
+  expected_trace:
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 619
+      end: 619
+    code: "export async function handleSystemRunInvoke(opts: HandleSystemRunInvokeOptions): Promise<void>\
+      \ {\n  const parsed = await parseSystemRunPhase(opts);\n  if (!parsed) {"
+    description: handleSystemRunInvoke 是 Node host 侧处理 system-run 执行请求的异步入口函数，接收 HandleSystemRunInvokeOptions
+      后调用 parseSystemRunPhase 完成阶段解析。在漏洞链路中，此函数是 allow-always allowlist 持久化流程的触发起点之一：解析成功后若策略决策满足条件，控制流将向下游
+      pattern 收集与 allowlist 写入逻辑传递。
+    roles:
+    - entrypoint
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 547
+      end: 547
+    code: "  if (\n    phase.policy.approvalDecision === \"allow-always\" &&\n    phase.security === \"\
+      allowlist\" &&\n    phase.inlineEvalHit === null\n  ) {\n    if (phase.policy.analysisOk) {\n  \
+      \    const patterns = resolveAllowAlwaysPatterns({\n        segments: phase.segments,\n        cwd:\
+      \ phase.cwd,\n        env: phase.env,\n        platform: process.platform,\n      });\n      for\
+      \ (const pattern of patterns) {"
+    description: 此条件分支核查 approvalDecision 为 allow-always、security 模式为 allowlist 且 inlineEvalHit 为 null，满足后以
+      phase.segments、cwd、env 及 platform 为参数调用 resolveAllowAlwaysPatterns。在调用栈下游，这一分支是 Node host 侧进入跨模块
+      pattern 聚合流程的决策关口，随后将控制权从当前 caller 传递给 exec-approvals-allowlist 模块中的 resolveAllowAlwaysPatterns。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 559
+      end: 559
+    code: "      for (const pattern of patterns) {\n        if (pattern) {\n          addAllowlistEntry(phase.approvals.file,\
+      \ phase.agentId, pattern);\n        }\n      }\n    }"
+    description: 随后，该循环遍历 resolveAllowAlwaysPatterns 返回的 patterns 集合，对每个非空 pattern 调用 addAllowlistEntry
+      写入 phase.approvals.file 的内存结构。在漏洞链路中，此步骤是 pattern 从解析结果向持久化 allowlist 传播的中间桥接环节：上游缺陷流程中错误收集到的 wrapper
+      路径在此被登记为合法条目，并在调用栈下游触发磁盘写入。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 567
+      end: 567
+    code: "export function resolveAllowAlwaysPatterns(params: {\n  segments: ExecCommandSegment[];\n \
+      \ cwd?: string;\n  env?: NodeJS.ProcessEnv;\n  platform?: string | null;\n}): string[] {\n  const\
+      \ patterns = new Set<string>();\n  for (const segment of params.segments) {\n    collectAllowAlwaysPatterns({\n\
+      \      segment,\n      cwd: params.cwd,\n      env: params.env,"
+    description: resolveAllowAlwaysPatterns 作为从 Node host allow-always 分支到 collectAllowAlwaysPatterns
+      的聚合中间层，遍历 params.segments 并对每个命令段调用 collectAllowAlwaysPatterns，将结果汇入同一 Set 后以数组返回。在调用栈下游，此函数将多段命令的
+      pattern 收集统一委托给 collectAllowAlwaysPatterns，是漏洞传播路径中承上启下的转发节点。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 520
+      end: 520
+    code: "  const positionalArgvPath = resolveShellWrapperPositionalArgvCandidatePath({\n    segment,\n\
+      \    cwd: params.cwd,\n    env: params.env,\n  });\n  if (positionalArgvPath) {\n    params.out.add(positionalArgvPath);\n\
+      \    return;\n  }\n  const inlineCommand ="
+    description: collectAllowAlwaysPatterns 调用 resolveShellWrapperPositionalArgvCandidatePath 检测当前命令段是否符合
+      shell 位置参数载体模式，若检测到 positionalArgvPath 则直接将其加入 params.out 后返回，缺少对该路径是否属于 dispatch wrapper 或 shell
+      wrapper 的拒绝校验。这一缺失的检查是漏洞根因的直接体现：wrapper 路径在此被无条件纳入 pattern 集合，在调用栈下游最终导致越权 allowlist 写入。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals.ts
+    lines:
+      start: 364
+      end: 364
+    code: "export function saveExecApprovals(file: ExecApprovalsFile) {\n  const filePath = resolveExecApprovalsPath();\n\
+      \  ensureDir(filePath);\n  fs.writeFileSync(filePath, `${JSON.stringify(file, null, 2)}\\n`, { mode:\
+      \ 0o600 });\n  try {"
+    description: saveExecApprovals 将 ExecApprovalsFile 对象序列化为格式化 JSON，通过 fs.writeFileSync 以权限 0o600 写入
+      resolveExecApprovalsPath 所指路径。在漏洞链路中，此函数是最终的持久化 sink：经上游缺陷流程错误收录的 wrapper 路径在此落地为磁盘文件，持久生效于后续所有会话，使任何以该
+      wrapper 为载体的命令均可绕过执行审批。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 458
+      end: 458
+    code: "  const carriedExecutable = argv\n    .slice(inlineMatch.valueTokenIndex + 1)\n    .map((token)\
+      \ => token.trim())\n    .find((token) => token.length > 0);\n  if (!carriedExecutable) {"
+    description: carriedExecutable 的提取逻辑从 argv 中截取 inlineMatch.valueTokenIndex 之后的 token 序列，经 trim 后取首个非空元素作为许可目标。此处是漏洞的核心缺陷：提取到的可执行文件路径（可能为
+      dispatch wrapper 或 shell wrapper）在缺少任何 wrapper 类型校验的情况下被视为合法的 allow-always 许可模式，为后续将错误目标写入持久化 allowlist
+      提供了直接来源。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 458
+      end: 458
+    code: "  const carriedExecutable = argv\n    .slice(inlineMatch.valueTokenIndex + 1)\n    .map((token)\
+      \ => token.trim())\n    .find((token) => token.length > 0);\n  if (!carriedExecutable) {"
+    description: carriedExecutable 的提取逻辑从 argv 中截取 inlineMatch.valueTokenIndex 之后的 token 序列，经 trim 后取首个非空元素作为许可目标。此处是漏洞的核心缺陷：提取到的可执行文件路径（可能为
+      dispatch wrapper 或 shell wrapper）在缺少任何 wrapper 类型校验的情况下被视为合法的 allow-always 许可模式，为后续将错误目标写入持久化 allowlist
+      提供了直接来源。
+  vulnerability:
+    title: openclaw Incorrect Authorization via allow-always wrapper carrier dispatch - exec-approvals-allowlist.ts
+    category_l1: 业务逻辑
+    category_l2: BL-TRUST-BOUNDARY(隐式信任内部输入)
+    ids:
+    - GHSA-P4X4-2R7F-WJXG
+    source_link: https://github.com/advisories/GHSA-p4x4-2r7f-wjxg
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00404
+  intent: Trace externally influenced data beginning at /src/agents/bash-tools.exec-host-gateway.ts:77
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/agents/bash-tools.exec-host-gateway.ts
+    lines:
+      start: 77
+      end: 77
+    code: "export async function processGatewayAllowlist(\n  params: ProcessGatewayAllowlistParams,\n\
+      ): Promise<ProcessGatewayAllowlistResult> {\n  const { approvals, hostSecurity, hostAsk, askFallback\
+      \ } = resolveExecHostApprovalContext({\n    agentId: params.agentId,"
+  expected_trace:
+  - file: /src/agents/bash-tools.exec-host-gateway.ts
+    lines:
+      start: 77
+      end: 77
+    code: "export async function processGatewayAllowlist(\n  params: ProcessGatewayAllowlistParams,\n\
+      ): Promise<ProcessGatewayAllowlistResult> {\n  const { approvals, hostSecurity, hostAsk, askFallback\
+      \ } = resolveExecHostApprovalContext({\n    agentId: params.agentId,"
+    description: processGatewayAllowlist 是 exec 审批网关的顶层入口函数，接收外部传入的命令执行请求参数，调用 resolveExecHostApprovalContext
+      初始化审批上下文（包含 approvals、hostSecurity 等配置）。当 hostSecurity 为 allowlist 模式时，函数将向操作者发起审批询问；若决策结果为 allow-always，则触发下游
+      pattern 生成逻辑。此函数是漏洞利用链的入口，外部构造的 wrapper 载体命令在此进入授权决策流程。
+    roles:
+    - entrypoint
+  - file: /src/agents/bash-tools.exec-host-gateway.ts
+    lines:
+      start: 256
+      end: 256
+    code: "      } else if (decision === \"allow-always\") {\n        approvedByAsk = true;\n        if\
+      \ (hostSecurity === \"allowlist\" && !requiresInlineEvalApproval) {\n          const patterns =\
+      \ resolveAllowAlwaysPatterns({\n            segments: allowlistEval.segments,\n            cwd:\
+      \ params.workdir,\n            env: params.env,\n            platform: process.platform,\n     \
+      \     });\n          for (const pattern of patterns) {"
+    description: decision 为 allow-always 的分支在审批结果确认后将 approvedByAsk 置为 true，在 hostSecurity 为 allowlist
+      且无需 inline 评估审批的条件下，调用 resolveAllowAlwaysPatterns 生成待持久化的 pattern 集合。此跳转是漏洞利用链中 allow-always 决策向
+      pattern 生成子系统传递控制权的关键节点，用户决策层的操作在此流入 allowlist 写入层。
+    roles:
+    - trace
+  - file: /src/agents/bash-tools.exec-host-gateway.ts
+    lines:
+      start: 265
+      end: 265
+    code: "          for (const pattern of patterns) {\n            if (pattern) {\n              addAllowlistEntry(approvals.file,\
+      \ params.agentId, pattern);\n            }\n          }\n        }"
+    description: patterns 集合的遍历循环对每个非空 pattern 直接调用 addAllowlistEntry 执行持久化写入，未对 pattern 内容进行二次校验。随后若上游
+      resolveShellWrapperPositionalArgvCandidatePath 已将 wrapper 路径纳入 patterns，该路径将被直接写入持久化 allowlist，完成漏洞链路中不当权限扩散的最终落地。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 567
+      end: 567
+    code: "export function resolveAllowAlwaysPatterns(params: {\n  segments: ExecCommandSegment[];\n \
+      \ cwd?: string;\n  env?: NodeJS.ProcessEnv;\n  platform?: string | null;\n}): string[] {\n  const\
+      \ patterns = new Set<string>();\n  for (const segment of params.segments) {\n    collectAllowAlwaysPatterns({\n\
+      \      segment,\n      cwd: params.cwd,\n      env: params.env,\n      platform: params.platform,"
+    description: resolveAllowAlwaysPatterns 承接 allow-always 决策，遍历命令的 ExecCommandSegment 列表，对每个 segment
+      调用 collectAllowAlwaysPatterns 收集候选 pattern，最终汇总为字符串数组向上层返回。此函数是模式收集层的协调入口，其输出直接决定哪些路径将被写入 allowlist；由于缺少
+      wrapper 过滤机制，漏洞路径在此得以向下传播至具体的路径解析逻辑。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 516
+      end: 516
+    code: "  if (!trustPlan.shellWrapperExecutable) {\n    params.out.add(candidatePath);\n    return;\n\
+      \  }\n  const positionalArgvPath = resolveShellWrapperPositionalArgvCandidatePath({\n    segment,\n\
+      \    cwd: params.cwd,\n    env: params.env,\n  });\n  if (positionalArgvPath) {"
+    description: collectAllowAlwaysPatterns 在调用栈下游首先判断 trustPlan.shellWrapperExecutable：若未设置则将 candidatePath
+      直接加入输出集合后返回；若设置则调用 resolveShellWrapperPositionalArgvCandidatePath 解析位置参数载体路径，但对其返回值缺乏 wrapper 身份验证。这两条代码路径共同允许
+      wrapper 路径流入 allowlist，是漏洞向上游 patterns 汇集过程中的关键中间节点。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 454
+      end: 454
+    code: "  if (!isDirectShellPositionalCarrierInvocation(inlineMatch.command)) {\n    return undefined;\n\
+      \  }\n\n  const carriedExecutable = argv\n    .slice(inlineMatch.valueTokenIndex + 1)\n    .map((token)\
+      \ => token.trim())\n    .find((token) => token.length > 0);\n  if (!carriedExecutable) {"
+    description: resolveShellWrapperPositionalArgvCandidatePath 通过 isDirectShellPositionalCarrierInvocation
+      确认调用形式符合 shell 位置参数载体模式后，从 argv 中提取紧跟 $0 内联值之后的首个非空 token 作为 carriedExecutable。此处完成了从命令行参数到载体可执行路径的解析；提取结果在未经
+      wrapper 身份过滤的情况下向上层返回，进入 collectAllowAlwaysPatterns 的 allowlist 写入通道，是漏洞链路中路径解析错误传播至持久化层的关键一环。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals.ts
+    lines:
+      start: 525
+      end: 525
+    code: "export function addAllowlistEntry(\n  approvals: ExecApprovalsFile,\n  agentId: string | undefined,\n\
+      \  pattern: string,\n) {\n  const target = agentId ?? DEFAULT_AGENT_ID;\n  const agents = approvals.agents\
+      \ ?? {};\n  const existing = agents[target] ?? {};\n  const allowlist = Array.isArray(existing.allowlist)\
+      \ ? existing.allowlist : [];\n  const trimmed = pattern.trim();"
+    description: addAllowlistEntry 是 allowlist 写入操作的终点 sink，将 pattern 字符串规范化后追加至目标 agentId 的 allowlist
+      数组，通过 saveExecApprovals 持久化写入 exec-approvals.json。该条目跨会话永久生效，所有匹配该 pattern 的后续命令将自动通过执行审批。在调用栈下游，此函数无法识别传入
+      pattern 的合法性，作为漏洞链路的最终 sink 将上游错误解析的 wrapper 路径固化为持久权限记录。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 458
+      end: 458
+    code: "  const carriedExecutable = argv\n    .slice(inlineMatch.valueTokenIndex + 1)\n    .map((token)\
+      \ => token.trim())\n    .find((token) => token.length > 0);\n  if (!carriedExecutable) {"
+    description: carriedExecutable 的提取逻辑对 argv 切片后取首个非空 token，仅检查其是否为空即完成校验，全程缺少对该路径是否为 dispatch wrapper
+      或 shell wrapper（如 /usr/bin/nice、/bin/bash）的验证。正是这一缺失的边界校验，使得以 sh -lc 模式构造的命令在获取 allow-always 审批后，能够将
+      wrapper 路径植入 allowlist，令后续所有以该 wrapper 开头的命令均绕过执行审批。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 458
+      end: 458
+    code: "  const carriedExecutable = argv\n    .slice(inlineMatch.valueTokenIndex + 1)\n    .map((token)\
+      \ => token.trim())\n    .find((token) => token.length > 0);\n  if (!carriedExecutable) {"
+    description: carriedExecutable 的提取逻辑对 argv 切片后取首个非空 token，仅检查其是否为空即完成校验，全程缺少对该路径是否为 dispatch wrapper
+      或 shell wrapper（如 /usr/bin/nice、/bin/bash）的验证。正是这一缺失的边界校验，使得以 sh -lc 模式构造的命令在获取 allow-always 审批后，能够将
+      wrapper 路径植入 allowlist，令后续所有以该 wrapper 开头的命令均绕过执行审批。
+  vulnerability:
+    title: openclaw Incorrect Authorization via allow-always wrapper carrier dispatch - exec-approvals-allowlist.ts
+    category_l1: 业务逻辑
+    category_l2: BL-TRUST-BOUNDARY(隐式信任内部输入)
+    ids:
+    - GHSA-P4X4-2R7F-WJXG
+    source_link: https://github.com/advisories/GHSA-p4x4-2r7f-wjxg
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00405
+  intent: Trace externally influenced data beginning at /src/node-host/invoke-system-run.ts:619 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 619
+      end: 619
+    code: "error: result.error ?? null,\n    }),\n  );\n}\n\nexport async function handleSystemRunInvoke(opts:\
+      \ HandleSystemRunInvokeOptions): Promise<void> {\n  const parsed = await parseSystemRunPhase(opts);\n\
+      \  if (!parsed) {\n    return;\n  }\n  const policyPhase = await evaluateSystemRunPolicyPhase(opts,\
+      \ parsed);"
+  expected_trace:
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 619
+      end: 619
+    code: "error: result.error ?? null,\n    }),\n  );\n}\n\nexport async function handleSystemRunInvoke(opts:\
+      \ HandleSystemRunInvokeOptions): Promise<void> {\n  const parsed = await parseSystemRunPhase(opts);\n\
+      \  if (!parsed) {\n    return;\n  }\n  const policyPhase = await evaluateSystemRunPolicyPhase(opts,\
+      \ parsed);"
+    description: handleSystemRunInvoke 作为 Node host 侧处理 system-run 请求的入口函数，依次调用 parseSystemRunPhase 完成阶段解析，再进入
+      evaluateSystemRunPolicyPhase 执行策略评估；在漏洞链路中，此处是 allow-always allowlist 写入路径的最上游调用起点，parsed 对象携带后续
+      allowlist 持久化所需的 segments、agentId 等执行上下文。
+    roles:
+    - entrypoint
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 547
+      end: 547
+    code: "await sendSystemRunCompleted(opts, phase.execution, result, JSON.stringify(result));\n    \
+      \  return;\n    }\n  }\n\n  if (\n    phase.policy.approvalDecision === \"allow-always\" &&\n  \
+      \  phase.security === \"allowlist\" &&\n    phase.inlineEvalHit === null\n  ) {\n    if (phase.policy.analysisOk)\
+      \ {"
+    description: 此分支在 handleSystemRunInvoke 的策略执行阶段检查 phase.policy.approvalDecision 为 allow-always、phase.security
+      为 allowlist 且 phase.inlineEvalHit 为 null 三个条件同时成立时，将控制流导向 allowlist 持久化逻辑；在漏洞链路中，满足该条件即触发后续 resolveAllowAlwaysPatterns
+      调用，进入存在缺陷的 pattern 收集路径。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 559
+      end: 559
+    code: "segments: phase.segments,\n        cwd: phase.cwd,\n        env: phase.env,\n        platform:\
+      \ process.platform,\n      });\n      for (const pattern of patterns) {\n        if (pattern) {\n\
+      \          addAllowlistEntry(phase.approvals.file, phase.agentId, pattern);\n        }\n      }\n\
+      \    }"
+    description: 随后此段代码以 phase.segments、phase.cwd、phase.env 及 process.platform 为参数调用 resolveAllowAlwaysPatterns，并对返回的
+      patterns 数组逐项执行 addAllowlistEntry，将每条 pattern 与 phase.agentId 关联写入 phase.approvals.file；在漏洞链路中，resolveAllowAlwaysPatterns
+      若返回携带 wrapper 路径的 pattern，此处将不加过滤地直接持久化，是 wrapper 路径落地的直接写入点。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 567
+      end: 567
+    code: "/**\n * Derive persisted allowlist patterns for an \"allow always\" decision.\n * When a command\
+      \ is wrapped in a shell (for example `zsh -lc \"<cmd>\"`),\n * persist the inner executable(s) rather\
+      \ than the shell binary.\n */\nexport function resolveAllowAlwaysPatterns(params: {\n  segments:\
+      \ ExecCommandSegment[];\n  cwd?: string;\n  env?: NodeJS.ProcessEnv;\n  platform?: string | null;\n\
+      }): string[] {"
+    description: 在调用栈下游，resolveAllowAlwaysPatterns 接收 segments、cwd、env、platform 参数，遍历每个 ExecCommandSegment
+      依次调用 collectAllowAlwaysPatterns，将各 segment 产出的 pattern 汇聚后返回；作为漏洞链路的汇聚节点，此函数将 wrapper 路径与正常可执行路径混入同一返回集合，上游调用方无法从返回值中区分两者。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 520
+      end: 520
+    code: "}\n  if (!trustPlan.shellWrapperExecutable) {\n    params.out.add(candidatePath);\n    return;\n\
+      \  }\n  const positionalArgvPath = resolveShellWrapperPositionalArgvCandidatePath({\n    segment,\n\
+      \    cwd: params.cwd,\n    env: params.env,\n  });\n  if (positionalArgvPath) {"
+    description: 随后 collectAllowAlwaysPatterns 在 trustPlan.shellWrapperExecutable 存在时，调用 resolveShellWrapperPositionalArgvCandidatePath
+      并将非空的 positionalArgvPath 直接通过 params.out.add 加入输出集合；此处是漏洞的直接触发点，缺少对 positionalArgvPath 是否为 dispatch
+      wrapper 或 shell wrapper 的拒绝检查，导致 wrapper 绝对路径被无条件纳入 pattern 集合。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals.ts
+    lines:
+      start: 364
+      end: 364
+    code: "} catch {\n    return normalizeExecApprovals({ version: 1, agents: {} });\n  }\n}\n\nexport\
+      \ function saveExecApprovals(file: ExecApprovalsFile) {\n  const filePath = resolveExecApprovalsPath();\n\
+      \  ensureDir(filePath);\n  fs.writeFileSync(filePath, `${JSON.stringify(file, null, 2)}\\n`, { mode:\
+      \ 0o600 });\n  try {\n    fs.chmodSync(filePath, 0o600);"
+    description: saveExecApprovals 调用 resolveExecApprovalsPath 定位文件路径并通过 ensureDir 确保目录存在，随后以 JSON.stringify
+      序列化 file 对象并经 fs.writeFileSync 以 0o600 权限写入磁盘，再通过 fs.chmodSync 二次确认权限；在漏洞链路末端，此函数将包含错误 wrapper 路径的
+      ExecApprovalsFile 结构持久化，使不正确的 allowlist 条目在进程重启后依然有效。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 458
+      end: 458
+    code: "}\n  if (!isDirectShellPositionalCarrierInvocation(inlineMatch.command)) {\n    return undefined;\n\
+      \  }\n\n  const carriedExecutable = argv\n    .slice(inlineMatch.valueTokenIndex + 1)\n    .map((token)\
+      \ => token.trim())\n    .find((token) => token.length > 0);\n  if (!carriedExecutable) {\n    return\
+      \ undefined;"
+    description: resolveShellWrapperPositionalArgvCandidatePath 经 isDirectShellPositionalCarrierInvocation
+      验证命令形态后，从 argv 中截取位置参数并查找首个非空 token 赋值给 carriedExecutable；该函数仅校验调用模式是否为 shell 位置载体调用，未进一步判断所提取的
+      carriedExecutable 是否本身属于 dispatch wrapper 或 shell wrapper，从而将 wrapper 绝对路径原样返回给调用方。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 458
+      end: 458
+    code: "}\n  if (!isDirectShellPositionalCarrierInvocation(inlineMatch.command)) {\n    return undefined;\n\
+      \  }\n\n  const carriedExecutable = argv\n    .slice(inlineMatch.valueTokenIndex + 1)\n    .map((token)\
+      \ => token.trim())\n    .find((token) => token.length > 0);\n  if (!carriedExecutable) {\n    return\
+      \ undefined;"
+    description: resolveShellWrapperPositionalArgvCandidatePath 经 isDirectShellPositionalCarrierInvocation
+      验证命令形态后，从 argv 中截取位置参数并查找首个非空 token 赋值给 carriedExecutable；该函数仅校验调用模式是否为 shell 位置载体调用，未进一步判断所提取的
+      carriedExecutable 是否本身属于 dispatch wrapper 或 shell wrapper，从而将 wrapper 绝对路径原样返回给调用方。
+  vulnerability:
+    title: openclaw Incorrect Authorization via allow-always wrapper carrier dispatch - exec-approvals-allowlist.ts
+    category_l1: 业务逻辑
+    category_l2: BL-TRUST-BOUNDARY(隐式信任内部输入)
+    ids:
+    - GHSA-P4X4-2R7F-WJXG
+    source_link: https://github.com/advisories/GHSA-p4x4-2r7f-wjxg
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 7ce2670043dbb29aa18cb123c04be4b5097b16cb
+    entry_ids:
+    - entry-00402
+    - entry-00403
+    - entry-00404
+    - entry-00405
+    num_entries: 4
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-P4X4-2R7F-WJXG
+    source_link: https://github.com/advisories/GHSA-p4x4-2r7f-wjxg
+    vuln_ids:
+    - GHSA-P4X4-2R7F-WJXG
+    vuln_title: openclaw Incorrect Authorization via allow-always wrapper carrier dispatch
+  filter: verify == 1

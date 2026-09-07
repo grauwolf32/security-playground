@@ -1,0 +1,191 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00249
+  intent: Trace externally influenced data beginning at /src/gateway/node-invoke-system-run-approval.ts:130
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/gateway/node-invoke-system-run-approval.ts
+    lines:
+      start: 130
+      end: 130
+    code: '  const cmdTextResolution = resolveSystemRunCommand({'
+  expected_trace:
+  - file: /src/gateway/node-invoke-system-run-approval.ts
+    lines:
+      start: 130
+      end: 130
+    code: '  const cmdTextResolution = resolveSystemRunCommand({'
+    description: resolveSystemRunCommand 在网关层被调用，接收外部传入的 command 数组与 rawCommand，将其封装为解析参数生成 cmdTextResolution，并传入后续
+      allowlist 校验流程。此处是整条漏洞链路的入口：以 env 为首的包装命令在此未经预过滤，直接向下游传递。
+    roles:
+    - entrypoint
+  - file: /src/infra/system-run-command.ts
+    lines:
+      start: 152
+      end: 152
+    code: '  const argv = command.map((v) => String(v));'
+    description: command.map 将传入命令数组的每个元素统一转换为字符串，生成 argv，作为流入下游解析函数的标准化输入。此步骤承接 resolveSystemRunCommand
+      对原始命令的接收，是漏洞链路中数据从网关层向命令分析层流动的首个转换节点；env 包装命令在此以 argv[0] 等于 env 的形式固化，继续向 extractShellCommandFromArgv
+      传递。
+    roles:
+    - trace
+  - file: /src/infra/system-run-command.ts
+    lines:
+      start: 101
+      end: 101
+    code: '  const shellCommand = extractShellCommandFromArgv(params.argv);'
+    description: extractShellCommandFromArgv 以上一步生成的 params.argv 为输入，提取 shellCommand 并完成命令结构的格式化，是 argv
+      构建完成后、进入 exec-approvals-analysis 分析前的中间传递环节。此处仅做结构提取，并未对 env 等调度包装前缀进行识别或剥离，包装链条完整保留并向后续 rawExecutable
+      提取步骤传递。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-analysis.ts
+    lines:
+      start: 104
+      end: 104
+    code: '  const rawExecutable = argv[0]?.trim();'
+    description: rawExecutable 直接取 argv[0] 经 trim 后的结果作为待分析的可执行文件标识，是从 extractShellCommandFromArgv 流向
+      resolveExecutablePath 的关键数据传递点。此处未对 env、nohup 等包装程序作任何前缀识别或跳过处理，当 argv[0] 为包装程序名称时，rawExecutable
+      即锁定为包装程序本身，漏洞的根因在此步骤具体化。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-analysis.ts
+    lines:
+      start: 108
+      end: 108
+    code: '  const resolvedPath = resolveExecutablePath(rawExecutable, cwd, env);'
+    description: resolveExecutablePath 以 rawExecutable 为输入，结合 cwd 与 env 将其解析为完整的文件系统路径，赋值给 resolvedPath，继而流入
+      matchAllowlist 进行 allowlist 比对。由于上一步 rawExecutable 已是包装程序名称，此处解析结果为包装程序的路径而非实际执行目标的路径，路径层面的偏差在进入最终比对前已形成。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-analysis.ts
+    lines:
+      start: 201
+      end: 201
+    code: export function matchAllowlist(
+    description: matchAllowlist 接收 entries 与 CommandResolution，将 resolvedPath 逐一与 allowlist 条目比对，返回首个命中的
+      ExecAllowlistEntry 或 null，是从 resolveExecutablePath 流向 evaluateExecAllowlist 最终放行判定的末端节点。当 resolvedPath
+      指向包装程序路径且 allowlist 存在对应规则时，此函数对实际将执行的非授权命令给出通过结论，完成 allowlist 绕过。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 146
+      end: 146
+    code: 'export function evaluateExecAllowlist(params: {'
+    description: evaluateExecAllowlist 是 exec allowlist 校验的核心入口函数，接收 ExecCommandAnalysis 与 allowlist 条目等参数，综合判定命令是否允许执行并返回
+      ExecAllowlistEvaluation。其内部依赖 matchAllowlist 对 resolvedPath 进行比对，而上游 rawExecutable 来自 argv[0] 且未剥离包装前缀，导致整个校验对
+      env 包装命令始终产生错误的放行结论。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 146
+      end: 146
+    code: 'export function evaluateExecAllowlist(params: {'
+    description: evaluateExecAllowlist 是 exec allowlist 校验的核心入口函数，接收 ExecCommandAnalysis 与 allowlist 条目等参数，综合判定命令是否允许执行并返回
+      ExecAllowlistEvaluation。其内部依赖 matchAllowlist 对 resolvedPath 进行比对，而上游 rawExecutable 来自 argv[0] 且未剥离包装前缀，导致整个校验对
+      env 包装命令始终产生错误的放行结论。
+  vulnerability:
+    title: OpenClaw exec allowlist bypass via env wrapper (CVE-2026-27566) - exec-approvals-allowlist.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - CVE-2026-27566
+    - GHSA-JJ82-76V6-933R
+    source_link: https://github.com/advisories/GHSA-jj82-76v6-933r
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00250
+  intent: Trace externally influenced data beginning at /apps/macos/Sources/OpenClaw/ExecCommandResolution.swift:56
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /apps/macos/Sources/OpenClaw/ExecCommandResolution.swift
+    lines:
+      start: 56
+      end: 56
+    code: '    static func resolve(command: [String], cwd: String?, env: [String: String]?) -> ExecCommandResolution?
+      {'
+  expected_trace:
+  - file: /apps/macos/Sources/OpenClaw/ExecCommandResolution.swift
+    lines:
+      start: 56
+      end: 56
+    code: '    static func resolve(command: [String], cwd: String?, env: [String: String]?) -> ExecCommandResolution?
+      {'
+    description: ExecCommandResolution.resolve() 是 macOS 端 exec allowlist 解析的公开入口，接收 system.run 传来的完整命令数组并开启可执行文件识别流程。以
+      env 包装的命令（如 ["env", "bash", "-lc", "<payload>"]）从此进入管道，但本函数对包装程序不做任何剥离，漏洞利用路径自此起步。
+    roles:
+    - entrypoint
+  - file: /apps/macos/Sources/OpenClaw/ExecCommandResolution.swift
+    lines:
+      start: 60
+      end: 60
+    code: '        return self.resolveExecutable(rawExecutable: raw, cwd: cwd, env: env)'
+    description: 被污染的 raw（值为 "env"）随即传入 resolveExecutable，经 PATH 查找后得到 /usr/bin/env 的完整路径并封装进 ExecCommandResolution
+      返回。随后下游的 allowlist 匹配器拿到的是 /usr/bin/env，而非被包裹的 bash，从而使比对结果仅反映 env 包装程序本身是否被允许。
+    roles:
+    - trace
+  - file: /apps/macos/Sources/OpenClaw/ExecCommandResolution.swift
+    lines:
+      start: 122
+      end: 122
+    code: '        if ["sh", "bash", "zsh", "dash", "ksh"].contains(base0) {'
+    description: extractShellCommandFromArgv 在此处识别直接的 shell 调度（sh/bash/zsh/dash/ksh），以便对内层 payload 做进一步检查。然而
+      "env" 不在该集合中，env 包装路径从不触达此分支——这意味着整个 allowlist 校验链路对 env 包装完全静默，绕过得以成立而不留任何拦截痕迹。
+    roles:
+    - trace
+  - file: /apps/macos/Sources/OpenClaw/ExecCommandResolution.swift
+    lines:
+      start: 57
+      end: 57
+    code: '        guard let raw = command.first?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty
+      else {'
+    description: guard 语句无条件取 command.first 作为待解析的可执行文件名，赋值给 raw，未先剥离 env 等调度包装程序。对于 ["env", "bash", "-lc",
+      "<payload>"] 这样的输入，raw 被设为 "env" 而非实际执行的 bash——这是绕过 allowlist 的根因：后续全部校验都将针对 env 二进制路径而非真正的危险命令。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /apps/macos/Sources/OpenClaw/ExecCommandResolution.swift
+    lines:
+      start: 57
+      end: 57
+    code: '        guard let raw = command.first?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty
+      else {'
+    description: guard 语句无条件取 command.first 作为待解析的可执行文件名，赋值给 raw，未先剥离 env 等调度包装程序。对于 ["env", "bash", "-lc",
+      "<payload>"] 这样的输入，raw 被设为 "env" 而非实际执行的 bash——这是绕过 allowlist 的根因：后续全部校验都将针对 env 二进制路径而非真正的危险命令。
+  vulnerability:
+    title: OpenClaw exec allowlist bypass via env wrapper (CVE-2026-27566) - ExecCommandResolution.swift
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - CVE-2026-27566
+    - GHSA-JJ82-76V6-933R
+    source_link: https://github.com/advisories/GHSA-jj82-76v6-933r
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 48c0acc26f177be2b508c104429ff3badb5aaec8
+    entry_ids:
+    - entry-00249
+    - entry-00250
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-JJ82-76V6-933R
+    source_link: https://github.com/advisories/GHSA-jj82-76v6-933r
+    vuln_ids:
+    - CVE-2026-27566
+    - GHSA-JJ82-76V6-933R
+    vuln_title: OpenClaw exec allowlist bypass via env wrapper (CVE-2026-27566)
+  filter: verify == 1

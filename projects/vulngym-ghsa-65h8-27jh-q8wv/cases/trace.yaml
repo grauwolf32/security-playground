@@ -1,0 +1,221 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00364
+  intent: Trace externally influenced data beginning at /extensions/nostr/src/nostr-bus.ts:494 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /extensions/nostr/src/nostr-bus.ts
+    lines:
+      start: 494
+      end: 494
+    code: '      onevent: handleEvent,'
+  expected_trace:
+  - file: /extensions/nostr/src/nostr-bus.ts
+    lines:
+      start: 494
+      end: 494
+    code: '      onevent: handleEvent,'
+    description: pool.subscribeMany 的订阅选项中，onevent 字段被赋值为 handleEvent，使 relay 推送的所有 kind:4 NIP-04 DM 事件直接进入处理管道。这是漏洞链路的起点——该配置在订阅层面不存在任何发送方身份限制，任意
+      Nostr 参与者发送的加密 DM 均可无条件触发 handleEvent 回调。
+    roles:
+    - entrypoint
+    - trace
+  - file: /extensions/nostr/src/nostr-bus.ts
+    lines:
+      start: 401
+      end: 401
+    code: '  async function handleEvent(event: Event): Promise<void> {'
+    description: handleEvent 异步函数入口接收来自 relay 的 Nostr 事件对象，随后顺序执行一系列轻量级过滤逻辑。函数签名确立了处理主体，控制流将依次通过去重、自发消息、时间戳和
+      p-tag 检查，但整个处理路径中始终不含 authorizeSender 验证环节。
+    roles:
+    - trace
+  - file: /extensions/nostr/src/nostr-bus.ts
+    lines:
+      start: 406
+      end: 406
+    code: '      if (seen.peek(event.id) || inflight.has(event.id)) {'
+    description: seen.peek 与 inflight.has 依据 event.id 执行去重检查，用于阻止 relay 重连引起的重复处理。该过滤仅基于事件唯一标识，不涉及 event.pubkey；未见过的事件
+      ID 无论来自何种发送方均可通过，控制流继续向下传递。
+    roles:
+    - trace
+  - file: /extensions/nostr/src/nostr-bus.ts
+    lines:
+      start: 413
+      end: 413
+    code: '      if (event.pubkey === pk) {'
+    description: 将 event.pubkey 与本节点公钥 pk 比较，仅用于过滤节点自身发出的事件以防止自发消息循环。该判断是循环防护逻辑而非授权机制——任意第三方公钥均不等于 pk，未经配对的发送方可无障碍通过此检查继续执行。
+    roles:
+    - trace
+  - file: /extensions/nostr/src/nostr-bus.ts
+    lines:
+      start: 419
+      end: 419
+    code: '      if (event.created_at < since) {'
+    description: 将 event.created_at 与订阅的 since 阈值比较，剔除早于订阅起始时间的过期事件。该检查只针对事件时效性，不涉及发送方身份；时间戳合规的事件无论发送方是否已授权均可通过，控制流继续向下推进。
+    roles:
+    - trace
+  - file: /extensions/nostr/src/nostr-bus.ts
+    lines:
+      start: 425
+      end: 425
+    code: '      let targetsUs = false;'
+    description: 初始化 targetsUs 为 false，随后扫描 event.tags 中的 p-tag，确认事件是否以本节点公钥 pk 为接收目标。该逻辑验证事件目标方而非发送方——只要
+      p-tag 指向 pk，任何来源的事件均被视为命中目标，不含任何发送方身份策略。
+    roles:
+    - trace
+  - file: /extensions/nostr/src/nostr-bus.ts
+    lines:
+      start: 446
+      end: 446
+    code: '      metrics.emit("memory.seen_tracker_size", seen.size());'
+    description: seen.add(event.id) 完成后，将 seen 缓存当前大小发出为监控指标，标志着去重、自发消息、时间戳、p-tag 和签名五项轻量检查已全部完成。此后 authorizeSender
+      仍未被调用，控制流即将跨过这道边界进入开销高昂的 decrypt 解密调用。
+    roles:
+    - trace
+  - file: /extensions/nostr/src/nostr-bus.ts
+    lines:
+      start: 452
+      end: 452
+    code: '        metrics.emit("decrypt.success");'
+    description: decrypt(sk, event.pubkey, event.content) 成功返回后，emit decrypt.success 指标确认本次解密完成。执行至此处意味着
+      ECDH 密钥派生与 AES-CBC 解密已消耗完毕——无论发送方是否经过授权，高代价密码学运算均已执行，所得明文随即流向下游。
+    roles:
+    - trace
+  - file: /extensions/nostr/src/nostr-bus.ts
+    lines:
+      start: 476
+      end: 476
+    code: '      await onMessage(event.pubkey, plaintext, replyTo);'
+    description: await onMessage 将解密后的 plaintext、发送方 event.pubkey 以及 replyTo 闭包一并传出 nostr-bus.ts 边界，进入外部注册的消息回调。这是
+      handleEvent 内全程未执行 authorizeSender 之后的最后一步，未经策略审核的明文由此进入上层分发逻辑。
+    roles:
+    - trace
+  - file: /extensions/nostr/src/channel.ts
+    lines:
+      start: 233
+      end: 233
+    code: '        onMessage: async (senderPubkey, text, reply) => {'
+    description: channel.ts 的 startNostrBus 调用中注册的 onMessage 回调接收来自 nostr-bus.ts 传入的 senderPubkey 与 text。在调用栈下游，text
+      流入 handleInboundMessage 进入 OpenClaw AI 推理管道，而 nostr-bus.ts 上游全程缺少 authorizeSender 校验，使该回调实质上对任意发送方开放。
+    roles:
+    - trace
+  - file: /extensions/nostr/src/nostr-bus.ts
+    lines:
+      start: 449
+      end: 449
+    code: '      let plaintext: string;'
+    description: let plaintext 声明处标志着 handleEvent 内五项前置轻量检查全部通过、解密计算即将启动。作为漏洞链路在 nostr-bus.ts 内的终端节点，此处集中体现了
+      authorizeSender 校验缺失的根因——从 onevent 回调入口到本行的完整执行路径上，任意 Nostr 参与者均可驱动后续 ECDH+AES 解密而不受任何策略限制。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /extensions/nostr/src/nostr-bus.ts
+    lines:
+      start: 449
+      end: 449
+    code: '      let plaintext: string;'
+    description: handleEvent 内声明 plaintext 变量，随即执行 decrypt(sk, event.pubkey, event.content) 完成 ECDH 密钥派生与
+      AES-CBC 解密。执行至此时，函数内仅完成去重、自发消息过滤、时间戳及 p-tag 校验，authorizeSender 策略钩子从未被调用，任意来源的密文将被无条件解密，是授权绕过漏洞的核心触发点。
+  vulnerability:
+    title: openclaw Nostr Inbound DM Incorrect Authorization Before Crypto Dispatch (CVE-2026-35627) -
+      nostr-bus.ts
+    category_l1: 业务逻辑
+    category_l2: BL-WORKFLOW-VIOLATION(业务流程/状态机违规)
+    ids:
+    - CVE-2026-35627
+    - GHSA-65H8-27JH-Q8WV
+    source_link: https://github.com/advisories/GHSA-65h8-27jh-q8wv
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00365
+  intent: Trace externally influenced data beginning at /extensions/nostr/src/nostr-bus.ts:490 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /extensions/nostr/src/nostr-bus.ts
+    lines:
+      start: 490
+      end: 490
+    code: '  const sub = pool.subscribeMany('
+  expected_trace:
+  - file: /extensions/nostr/src/nostr-bus.ts
+    lines:
+      start: 490
+      end: 490
+    code: '  const sub = pool.subscribeMany('
+    description: pool.subscribeMany( 在此处向多个 Nostr relay 注册事件订阅，将外部网络中所有符合过滤条件的入站事件接入本地处理回调。该调用未在订阅层面设置发送方白名单限制，任何能够连接到同一
+      relay 的节点所发出的 kind:4 事件均可被接收并流入 handleEvent 逻辑，构成整条未授权解密链路的流量入口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /extensions/nostr/src/nostr-bus.ts
+    lines:
+      start: 438
+      end: 438
+    code: '      if (!verifyEvent(event)) {'
+    description: verifyEvent(event) 在此处校验 Nostr 事件的密码学签名完整性；签名验证通过则继续执行，失败则提前返回丢弃事件。该检查仅确认事件签名合法，不涉及发送方身份授权或配对策略；在漏洞版本中，通过签名验证是进入下游流程的唯一门槛，随后流程将推进至去重记录与解密调用，任何持有合法
+      Nostr 密钥对的外部参与者均可借此驱动后续高成本操作。
+    roles:
+    - trace
+  - file: /extensions/nostr/src/nostr-bus.ts
+    lines:
+      start: 445
+      end: 445
+    code: '      seen.add(event.id);'
+    description: seen.add(event.id) 将已处理事件的 ID 登记至去重集合，防止同一事件被重复处理，随后流程继续向下传递至解密阶段。在调用栈下游，此步骤位于签名验证之后、decrypt
+      调用之前，但并不承担发送方授权职责；漏洞版本中本应在此附近插入的速率窗口限制与 allowFrom 白名单检查均告缺失，事件因此被直接递交至 decrypt，完成越权解密前的最后一步铺垫。
+    roles:
+    - trace
+  - file: /extensions/nostr/src/nostr-bus.ts
+    lines:
+      start: 451
+      end: 451
+    code: '        plaintext = decrypt(sk, event.pubkey, event.content);'
+    description: decrypt(sk, event.pubkey, event.content) 在调用链末端以服务端私钥执行 NIP-04 解密，将 event.content 密文转化为明文并赋值给
+      plaintext。经过上游订阅接入、签名验证与去重记录三个步骤，发送方始终未经 authorizeSender 授权钩子审核；至此任意外部节点均可无条件触发 ECDH 密钥派生与 AES-CBC
+      解密，明文随即进入 onMessage 回调与 AI 推理管道，构成越权执行与拒绝服务的实际危害终点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /extensions/nostr/src/nostr-bus.ts
+    lines:
+      start: 451
+      end: 451
+    code: '        plaintext = decrypt(sk, event.pubkey, event.content);'
+    description: decrypt(sk, event.pubkey, event.content) 调用以服务端私钥 sk 对消息密文执行 NIP-04 ECDH 密钥派生与 AES-CBC
+      解密，将结果赋值给 plaintext。在调用栈上游，发送方身份从未经过 authorizeSender 策略钩子的校验，任意外部节点均可驱动此处的高成本密码学运算；解密结果随即进入 onMessage
+      回调并推入服务端 AI 推理管道，使越权命令执行与资源耗尽成为可能，是漏洞危害的核心触发点。
+  vulnerability:
+    title: openclaw Nostr Inbound DM Incorrect Authorization Before Crypto Dispatch (CVE-2026-35627) -
+      nostr-bus.ts
+    category_l1: 业务逻辑
+    category_l2: BL-WORKFLOW-VIOLATION(业务流程/状态机违规)
+    ids:
+    - CVE-2026-35627
+    - GHSA-65H8-27JH-Q8WV
+    source_link: https://github.com/advisories/GHSA-65h8-27jh-q8wv
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: a94ec3b79be9c8ee2cfd2e7a31067e94debc1912
+    entry_ids:
+    - entry-00364
+    - entry-00365
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-65H8-27JH-Q8WV
+    source_link: https://github.com/advisories/GHSA-65h8-27jh-q8wv
+    vuln_ids:
+    - CVE-2026-35627
+    - GHSA-65H8-27JH-Q8WV
+    vuln_title: openclaw Nostr Inbound DM Incorrect Authorization Before Crypto Dispatch (CVE-2026-35627)
+  filter: verify == 1

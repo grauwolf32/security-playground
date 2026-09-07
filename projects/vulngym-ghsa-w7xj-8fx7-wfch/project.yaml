@@ -1,0 +1,38 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-w7xj-8fx7-wfch
+name: VulnGym GHSA-W7XJ-8FX7-WFCH
+description: Human-verified VulnGym trace case for open-webui at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/open-webui/open-webui
+  revision: 9942de8011d4b5a141ac507c974c061c0cdad59a
+  sparse_paths:
+  - backend/open_webui/routers/prompts.py
+  - src/lib/components/chat/MessageInput.svelte
+  - src/lib/components/chat/MessageInput/CommandSuggestionList.svelte
+  - src/lib/components/common/RichTextInput.svelte
+metadata:
+  language: svelte
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-W7XJ-8FX7-WFCH
+  vulnerability_ids:
+  - CVE-2025-64495
+  - GHSA-W7XJ-8FX7-WFCH
+  upstream_project: open-webui
+  repo_url: https://github.com/open-webui/open-webui
+  commit_sha: 9942de8011d4b5a141ac507c974c061c0cdad59a
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 9942de8011d4b5a141ac507c974c061c0cdad59a
+  source_path: data/entries.jsonl
+  report_id: GHSA-W7XJ-8FX7-WFCH
+  entry_ids:
+  - entry-00057
+  license: CC-BY-4.0

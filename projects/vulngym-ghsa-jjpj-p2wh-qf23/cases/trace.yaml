@@ -1,0 +1,206 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00174
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/Code/Code.node.ts:181
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/Code/Code.node.ts
+    lines:
+      start: 181
+      end: 181
+    code: "\t\t\tthrow new PythonDisabledError();"
+  expected_trace:
+  - file: /packages/nodes-base/nodes/Code/Code.node.ts
+    lines:
+      start: 181
+      end: 181
+    code: "\t\t\tthrow new PythonDisabledError();"
+    description: Code.node.ts 的 execute() 在此对语言类型做路由检查：若语言为 Python 且 Python 功能被禁用则抛出 PythonDisabledError
+      阻断执行；若为 JS 模式则越过此守卫继续向下。该行是 Code 节点 JS 执行路径的起始边界，也是整条沙箱逃逸链路从宿主 Code 节点流向 Task Runner 子系统的最外层入口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/nodes-base/nodes/Code/Code.node.ts
+    lines:
+      start: 186
+      end: 186
+    code: "\t\tconst codeParameterName = isPyLang ? 'pythonCode' : 'jsCode';"
+    description: 随后，execute() 根据 isPyLang 将参数名解析为 'jsCode'，从节点参数中读取用户编写的 JS 代码字符串。这是从 Code 节点 caller 侧准备有效载荷的关键一步，所提取的代码内容将原样封装进任务请求对象，沿调用链流向
+      JsTaskRunnerSandbox。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Code/JsTaskRunnerSandbox.ts
+    lines:
+      start: 33
+      end: 33
+    code: "\t\tconst executionResult = await this.executeFunctions.startJob<INodeExecutionData[]>("
+    description: 在调用栈下游，JsTaskRunnerSandbox.runCode() 通过 executeFunctions.startJob 向 Task Runner 发起异步任务请求，将封装了用户代码的任务描述符跨进程投递。此处是从
+      n8n 宿主进程流向 js-task-runner 进程的关键边界跨越点，executionResult 将在沙箱任务执行完毕后携带输出结果返回。
+    roles:
+    - trace
+  - file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 185
+      end: 185
+    code: "\t\tconst { taskId, settings } = taskParams;"
+    description: Task Runner 侧的 executeTask() 在接收到跨进程任务消息后，首先从 taskParams 中解构出 taskId 与 settings，将任务标识符与执行配置分离绑定。这是调用流从
+      startJob 越过进程边界到达 js-task-runner.ts 内部的第一个具名绑定节点，taskId 随后将贯穿整条上下文构建流程。
+    roles:
+    - trace
+  - file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 328
+      end: 328
+    code: "\t\tconst context = this.buildContext(taskId, workflow, data.node, dataProxy, {"
+    description: 随后，executeTask() 以 taskId、workflow、data.node 及 dataProxy 为入参调用 this.buildContext()，将任务执行所需的宿主侧对象汇聚为单一上下文结构。buildContext
+      的返回值将直接送入 vm.createContext()，此处是宿主对象在进入沙箱前的最后聚合中转节点，module 等危险属性在此被纳入注入路径。
+    roles:
+    - trace
+  - file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 640
+      end: 640
+    code: "\t\treturn createContext({"
+    description: 在调用栈最深处，buildContext() 通过 createContext() 将已组装的属性字典实例化为 Node.js VM 沙箱上下文对象，并将其返回给 executeTask()。此
+      createContext 调用是宿主属性与 VM 隔离边界完成绑定的临界位置，其参数对象中即包含随后声明的 module 键值对，沙箱实例化后即携带注入的宿主引用。
+    roles:
+    - trace
+  - file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 643
+      end: 643
+    code: "\t\t\tmodule: {},"
+    description: createContext() 的参数字典在此以字面量形式声明 module 键，与 critical_operation 所标注的注入点一致。宿主空对象经由此属性被绑定到
+      VM 上下文，沙箱脚本随后可沿 module.constructor 的原型链回溯至宿主 Function 构造函数，完成 VM 边界逃逸并获取宿主进程的任意执行权限。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 643
+      end: 643
+    code: "\t\t\tmodule: {},"
+    description: buildContext() 在组装传递给 vm.createContext() 的属性字典时，以字面量键值对 module:{} 将宿主进程中的空对象注入即将成为沙箱上下文的结构体。由于该对象的
+      .constructor 指向宿主级 Function 构造函数而非沙箱受限版本，沙箱内代码可借此突破 VM 隔离边界并获取宿主进程的任意执行权限，此行是漏洞链路的终态注入点。
+  vulnerability:
+    title: n8n JavaScript Task Runner 沙箱逃逸 RCE - js-task-runner.ts
+    category_l1: 沙箱逃逸
+    category_l2: 代码注入 / VM 沙箱逃逸
+    ids:
+    - CVE-2026-27495
+    - GHSA-JJPJ-P2WH-QF23
+    source_link: https://github.com/advisories/GHSA-jjpj-p2wh-qf23
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00175
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/Code/Code.node.ts:188
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/Code/Code.node.ts
+    lines:
+      start: 188
+      end: 188
+    code: "\t\tif (isJsLang && isJsRunner) {"
+  expected_trace:
+  - file: /packages/nodes-base/nodes/Code/Code.node.ts
+    lines:
+      start: 188
+      end: 188
+    code: "\t\tif (isJsLang && isJsRunner) {"
+    description: Code.node.ts checks that both the language is JavaScript and the configured runner is
+      JsTaskRunner; when both conditions hold, user-supplied workflow code is extracted and dispatched
+      to JsTaskRunnerSandbox for execution, making this branch the initial gateway through which attacker-controlled
+      code enters the Task Runner pipeline.
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 165
+      end: 165
+    code: "\t\tif (process.env.NODE_ENV !== 'test') {"
+    description: In parallel to the execution path, during JsTaskRunner startup, preventPrototypePollution
+      reaches this environment guard; it passes when NODE_ENV is not 'test', allowing the subsequent freeze
+      loop to apply its incomplete hardening in production—leaving global function objects themselves
+      unprotected despite appearing to harden prototypes.
+    roles:
+    - trace
+  - file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 653
+      end: 653
+    code: "\tprivate createVmExecutableCode(code: string) {"
+    description: Called from executeTask's secure-mode branch, createVmExecutableCode prepends prototype-restriction
+      shims to the user code string and wraps it in a module.exports assignment; however, since the VM
+      context assembled by buildContext carries the host module object, these shims cannot neutralize
+      a constructor-based sandbox escape.
+    roles:
+    - trace
+  - file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 343
+      end: 343
+    code: "\t\t\t\tif (this.mode === 'secure') {"
+    description: 'Within executeTask, this conditional selects the VM isolation path in secure mode: acting
+      as caller, it invokes createVmExecutableCode and passes the result together with a buildContext-assembled
+      context to runInContext; since that context embeds the host module reference, the sandbox is compromised
+      before user code begins executing.'
+    roles:
+    - trace
+  - file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 172
+      end: 172
+    code: "\t\t\t\t.forEach((fn) => Object.freeze(fn.prototype));"
+    description: Completing the initialization-time defense path, this forEach applies Object.freeze only
+      to fn.prototype for each global function while bypassing the function object itself; the incomplete
+      freeze fails to lock down static constructor properties, leaving them writable by VM code and forming
+      the second axis of the sandbox's defense gap.
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 172
+      end: 172
+    code: "\t\t\t\t.forEach((fn) => Object.freeze(fn.prototype));"
+    description: preventPrototypePollution iterates over all global functions and freezes each fn.prototype,
+      but omits Object.freeze for the function object itself; this gap leaves static constructor properties
+      on global functions writable within the VM, so the sandbox hardening is incomplete and constructor-based
+      escape vectors remain viable.
+  vulnerability:
+    title: n8n JavaScript Task Runner 沙箱逃逸 RCE - js-task-runner.ts
+    category_l1: 沙箱逃逸
+    category_l2: 代码注入 / VM 沙箱逃逸
+    ids:
+    - CVE-2026-27495
+    - GHSA-JJPJ-P2WH-QF23
+    source_link: https://github.com/advisories/GHSA-jjpj-p2wh-qf23
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 3af9095245be3aaad6bc16622f379f79c6c6068f
+    entry_ids:
+    - entry-00174
+    - entry-00175
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: n8n
+    repo_url: https://github.com/n8n-io/n8n
+    report_id: GHSA-JJPJ-P2WH-QF23
+    source_link: https://github.com/advisories/GHSA-jjpj-p2wh-qf23
+    vuln_ids:
+    - CVE-2026-27495
+    - GHSA-JJPJ-P2WH-QF23
+    vuln_title: n8n JavaScript Task Runner 沙箱逃逸 RCE
+  filter: verify == 1

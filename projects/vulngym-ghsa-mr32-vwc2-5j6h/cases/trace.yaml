@@ -1,0 +1,213 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00127
+  intent: Trace externally influenced data beginning at /src/browser/extension-relay.ts:426 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/browser/extension-relay.ts
+    lines:
+      start: 426
+      end: 426
+    code: '  server.on("upgrade", (req, socket, head) => {'
+  expected_trace:
+  - file: /src/browser/extension-relay.ts
+    lines:
+      start: 426
+      end: 426
+    code: '  server.on("upgrade", (req, socket, head) => {'
+    description: server.on("upgrade", ...) 在本地 HTTP 服务器实例上注册 WebSocket 协议升级监听器，将所有升级请求的 req、socket 与 head
+      三元组交由回调统一处理。这是漏洞链路的起始入口：任何能访问本地端口的 WebSocket 握手请求（无论请求来源是否合法）均在此被接收，后续能否放行完全依赖回调内的地址校验与路径路由逻辑。
+    roles:
+    - entrypoint
+  - file: /src/browser/extension-relay.ts
+    lines:
+      start: 429
+      end: 429
+    code: '    const remote = req.socket.remoteAddress;'
+    description: const remote 从 req.socket 中读取当前 TCP 连接的对端 IP 地址，为调用链下游的 isLoopbackAddress 判断提供输入。此步骤是升级处理器在
+      entry_point 接收请求后执行的首项信息采集操作，决定后续唯一一道访问控制门的输入值，本身不含任何拒绝逻辑。
+    roles:
+    - trace
+  - file: /src/browser/extension-relay.ts
+    lines:
+      start: 431
+      end: 431
+    code: "    if (!isLoopbackAddress(remote)) {\n      rejectUpgrade(socket, 403, \"Forbidden\");\n \
+      \     return;\n    }"
+    description: isLoopbackAddress(remote) 的返回值决定是否以 403 拒绝本次升级——仅当对端非回环地址时触发 rejectUpgrade，来自 127.x.x.x
+      或 ::1 的请求则直接放行进入后续路由。随后此处是整条链路唯一的访问控制屏障，但仅凭 TCP 来源 IP 无法区分合法扩展与本机恶意网页，Origin 头和共享令牌的双重缺失使该过滤形同虚设。
+    roles:
+    - trace
+  - file: /src/browser/extension-relay.ts
+    lines:
+      start: 447
+      end: 447
+    code: '    if (pathname === "/cdp") {'
+    description: if (pathname === "/cdp") 在通过回环地址检查后对请求路径进行分发，将路径为 "/cdp" 的升级请求导向 CDP 专属处理分支。随后在调用栈下游，此路由判断衔接
+      critical_operation 的完整代码块，是由「地址校验通过」过渡到「执行协议升级」的路径分叉节点，自身不含任何凭证验证逻辑。
+    roles:
+    - trace
+  - file: /src/browser/extension-relay.ts
+    lines:
+      start: 452
+      end: 452
+    code: "      wssCdp.handleUpgrade(req, socket, head, (ws) => {\n        wssCdp.emit(\"connection\"\
+      , ws, req);\n      });"
+    description: wssCdp.handleUpgrade 将 HTTP 连接正式完成 WebSocket 握手，回调中的 wssCdp.emit("connection", ws, req)
+      随即触发 wssCdp 的 connection 事件监听链。随后此调用是从「路径匹配」到「连接建立」的协议转化节点，升级一旦完成便不再有机会回退拒绝该连接，后续处理均在 WebSocket
+      层进行。
+    roles:
+    - trace
+  - file: /src/browser/extension-relay.ts
+    lines:
+      start: 592
+      end: 592
+    code: "  wssCdp.on(\"connection\", (ws) => {\n    cdpClients.add(ws);"
+    description: wssCdp.on("connection", ...) 在握手完成后被触发，通过 cdpClients.add(ws) 将新建的 ws 实例注册进活跃 CDP 客户端集合。随后此处标志着未经认证的连接完成「合法注册」——cdpClients
+      中的成员与经授权客户端地位等同，后续发来的任意 CDP 命令均会被 routeCdpCommand 无差别接受并路由处理。
+    roles:
+    - trace
+  - file: /src/browser/extension-relay.ts
+    lines:
+      start: 619
+      end: 619
+    code: '        const result = await routeCdpCommand(cmd);'
+    description: routeCdpCommand(cmd) 接收来自 cdpClients 中 ws 的 CDP 命令对象，根据 cmd.method 在调用栈下游将其分发至对应处理分支。在调用栈下游，此节点是从「连接已建立」转向「命令被执行」的关键衔接，任何经未认证路径注册的客户端所发出的命令均在此被无差别路由，无法在此阶段再行校验连接来源的合法性。
+    roles:
+    - trace
+  - file: /src/browser/extension-relay.ts
+    lines:
+      start: 297
+      end: 297
+    code: "      default: {\n        const id = nextExtensionId++;\n        return await sendToExtension({\n\
+      \          id,\n          method: \"forwardCDPCommand\",\n          params: {\n            method:\
+      \ cmd.method,\n            sessionId: cmd.sessionId,\n            params: cmd.params,\n        \
+      \  },\n        });"
+    description: sendToExtension 将 cmd.method、cmd.sessionId 与 cmd.params 封装为携带自增 id 的 forwardCDPCommand
+      消息，经 extensionWs 发送至已连接的 Chrome 扩展侧执行。这是漏洞链路的最终转发节点，与 critical_operation 中缺失认证的升级逻辑形成首尾呼应：任何通过未受保护的
+      /cdp 端点接入的连接，其发出的命令均经此处提交至浏览器扩展，可访问任意标签页数据或注入脚本。
+    roles:
+    - trace
+  - file: /src/browser/extension-relay.ts
+    lines:
+      start: 447
+      end: 447
+    code: "    if (pathname === \"/cdp\") {\n      if (!extensionWs) {\n        rejectUpgrade(socket,\
+      \ 503, \"Extension not connected\");\n        return;\n      }\n      wssCdp.handleUpgrade(req,\
+      \ socket, head, (ws) => {\n        wssCdp.emit(\"connection\", ws, req);\n      });\n      return;\n\
+      \    }"
+    description: 当 pathname 为 "/cdp" 时，此分支先核查 extensionWs 是否在线，再调用 wssCdp.handleUpgrade 完成协议握手并触发 connection
+      事件，后续命令最终会经 sendToExtension 转发至 Chrome 扩展执行。整段分支对 req.headers["origin"] 及 x-openclaw-relay-token
+      均无任何验证，是缺失认证漏洞的核心决策点：通过回环地址过滤的本机连接将在此被无条件升级为具备 CDP 命令权限的客户端。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/browser/extension-relay.ts
+    lines:
+      start: 447
+      end: 447
+    code: "    if (pathname === \"/cdp\") {\n      if (!extensionWs) {\n        rejectUpgrade(socket,\
+      \ 503, \"Extension not connected\");\n        return;\n      }\n      wssCdp.handleUpgrade(req,\
+      \ socket, head, (ws) => {\n        wssCdp.emit(\"connection\", ws, req);\n      });\n      return;\n\
+      \    }"
+    description: 当 pathname 为 "/cdp" 时，此分支先核查 extensionWs 是否在线，再调用 wssCdp.handleUpgrade 完成协议握手并触发 connection
+      事件，后续命令最终会经 sendToExtension 转发至 Chrome 扩展执行。整段分支对 req.headers["origin"] 及 x-openclaw-relay-token
+      均无任何验证，是缺失认证漏洞的核心决策点：通过回环地址过滤的本机连接将在此被无条件升级为具备 CDP 命令权限的客户端。
+  vulnerability:
+    title: OpenClaw Browser Relay /cdp WebSocket Missing Authentication (Cross-Tab Cookie Access) - extension-relay.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-28458
+    - GHSA-MR32-VWC2-5J6H
+    source_link: https://github.com/advisories/GHSA-mr32-vwc2-5j6h
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00128
+  intent: Trace externally influenced data beginning at /src/browser/extension-relay.ts:312 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/browser/extension-relay.ts
+    lines:
+      start: 312
+      end: 312
+    code: '  const server = createServer((req, res) => {'
+  expected_trace:
+  - file: /src/browser/extension-relay.ts
+    lines:
+      start: 312
+      end: 312
+    code: '  const server = createServer((req, res) => {'
+    description: createServer 的请求回调在 Browser Relay 本地 HTTP 服务器启动时注册，成为所有入站 HTTP 请求的唯一入口函数。此回调接收原始 req/res
+      对象并将控制权传递给内部路由逻辑；在漏洞版本中，回调入口处不存在任何认证前置检查，意味着凡能访问本地端口的调用方（包括本机任意网页脚本）均可直接进入后续路径分发，为整条无认证信息泄露链路提供了起始入口。
+    roles:
+    - entrypoint
+  - file: /src/browser/extension-relay.ts
+    lines:
+      start: 313
+      end: 313
+    code: '    const url = new URL(req.url ?? "/", info.baseUrl);'
+    description: 请求回调接收到 req 后，首先执行 new URL(req.url ?? "/", info.baseUrl) 解析请求的完整 URL 并提取 pathname，此步骤是从
+      createServer 回调（调用方）流向内部路由逻辑（被调用方）的第一段。路径解析本身无副作用，但由于其前后均无令牌校验插入点，解析所得路径将直接作为路由条件输入，随后驱动对 listPaths
+      的匹配判断。
+    roles:
+    - trace
+  - file: /src/browser/extension-relay.ts
+    lines:
+      start: 355
+      end: 355
+    code: '    const listPaths = new Set(["/json", "/json/", "/json/list", "/json/list/"]);'
+    description: 随后，控制流从路径解析步骤流向 listPaths.has(path) 的路由判断分支，此段是从 URL 解析逻辑流向 CDP 管理端点处理器的关键跳转。在漏洞链路中，这一跳转不经过任何认证屏障；一旦路径命中集合，控制权即转移至数据组装逻辑，攻击面从到达本地端口直接升级为获取全部标签页元数据。
+    roles:
+    - trace
+    - critical_operation
+  - file: /src/browser/extension-relay.ts
+    lines:
+      start: 362
+      end: 362
+    code: '        url: t.targetInfo.url ?? "",'
+    description: 在调用栈下游，t.targetInfo.url ?? "" 将每个已连接标签页的真实页面 URL 填入响应对象，与同批组装的 targetId、title、webSocketDebuggerUrl
+      共同构成完整的标签页暴露载荷。这是漏洞链路的数据泄露终点：敏感信息在此被序列化并经由 res.end(JSON.stringify(list)) 发送给未经认证的请求方，完成跨标签页信息枚举的最终动作。
+    roles:
+    - trace
+  critical_operation:
+    file: /src/browser/extension-relay.ts
+    lines:
+      start: 355
+      end: 355
+    code: '    const listPaths = new Set(["/json", "/json/", "/json/list", "/json/list/"]);'
+    description: listPaths 集合枚举了 /json、/json/list 等 CDP 标准管理路径，紧接着的条件分支对命中路径的 GET/PUT 请求不做任何令牌或来源校验，直接遍历
+      connectedTargets 组装包含 targetId、标题、页面 URL 及 CDP WebSocket 地址的目标列表并以 200 响应返回。这是漏洞链路的核心操作点：认证检查的缺位发生在此处，导致任意本地
+      HTTP 请求均可无障碍枚举所有已连接标签页的完整接入凭证。
+  vulnerability:
+    title: OpenClaw Browser Relay /cdp WebSocket Missing Authentication (Cross-Tab Cookie Access) - extension-relay.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-28458
+    - GHSA-MR32-VWC2-5J6H
+    source_link: https://github.com/advisories/GHSA-mr32-vwc2-5j6h
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: e4f7155369e0789a95836cd77d6452848f98f804
+    entry_ids:
+    - entry-00127
+    - entry-00128
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-MR32-VWC2-5J6H
+    source_link: https://github.com/advisories/GHSA-mr32-vwc2-5j6h
+    vuln_ids:
+    - CVE-2026-28458
+    - GHSA-MR32-VWC2-5J6H
+    vuln_title: OpenClaw Browser Relay /cdp WebSocket Missing Authentication (Cross-Tab Cookie Access)
+  filter: verify == 1

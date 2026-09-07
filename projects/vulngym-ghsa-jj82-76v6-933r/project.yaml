@@ -1,0 +1,40 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-jj82-76v6-933r
+name: VulnGym GHSA-JJ82-76V6-933R
+description: Human-verified VulnGym trace case for openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: 48c0acc26f177be2b508c104429ff3badb5aaec8
+  sparse_paths:
+  - apps/macos/Sources/OpenClaw/ExecCommandResolution.swift
+  - src/gateway/node-invoke-system-run-approval.ts
+  - src/infra/exec-approvals-allowlist.ts
+  - src/infra/exec-approvals-analysis.ts
+  - src/infra/system-run-command.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-JJ82-76V6-933R
+  vulnerability_ids:
+  - CVE-2026-27566
+  - GHSA-JJ82-76V6-933R
+  upstream_project: openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: 48c0acc26f177be2b508c104429ff3badb5aaec8
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 48c0acc26f177be2b508c104429ff3badb5aaec8
+  source_path: data/entries.jsonl
+  report_id: GHSA-JJ82-76V6-933R
+  entry_ids:
+  - entry-00249
+  - entry-00250
+  license: CC-BY-4.0

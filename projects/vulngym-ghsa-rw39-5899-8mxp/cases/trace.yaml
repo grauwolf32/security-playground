@@ -1,0 +1,166 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00295
+  intent: Trace externally influenced data beginning at /src/node-host/invoke-system-run.ts:184 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 184
+      end: 184
+    code: async function parseSystemRunPhase(
+  expected_trace:
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 184
+      end: 184
+    code: async function parseSystemRunPhase(
+    description: parseSystemRunPhase 是 node-host 处理 system.run 阶段解析的入口函数，接收调用方通过 opts.params 传入的 command
+      与 rawCommand 两个字段，随即将其转发至 resolveSystemRunCommand 进行 wrapper 识别与 payload 提取。此函数是展示-执行不一致链路的起点，外部命令意图在此进入处理流水线，其后路径将导致展示侧与执行侧取用不同的命令表示。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/infra/exec-wrapper-resolution.ts
+    lines:
+      start: 650
+      end: 650
+    code: '  const payload = extractShellWrapperPayload(argv, wrapper);'
+    description: 从 parseSystemRunPhase 向下游进入 wrapper 解析分支，extractShellWrapperPayload 以完整的 argv 数组与 wrapper
+      描述符为入参，将外层 shell wrapper 拆解并提取内层 payload 字符串赋值给 payload。随后展示侧将以此 payload 文本作为命令内容的候选来源，而完整 argv
+      单独保留供执行层使用，两条通路在此完成初始提取与分化。
+    roles:
+    - trace
+  - file: /src/infra/exec-wrapper-resolution.ts
+    lines:
+      start: 655
+      end: 655
+    code: '  return { isWrapper: true, command: rawCommand ?? payload };'
+    description: '随后，wrapper 解析函数返回 { isWrapper: true, command: rawCommand ?? payload }，command 字段在 rawCommand
+      缺失时取上一步提取的 payload 文本。此返回值是 payload 文本向调用链外传播的第一个出口，payload 以 command 字段的形式进入 resolveSystemRunCommand
+      的上层逻辑，完整 wrapper 结构则经由独立字段继续传递。'
+    roles:
+    - trace
+  - file: /src/infra/system-run-command.ts
+    lines:
+      start: 115
+      end: 115
+    code: '  const inferred ='
+    description: 在调用栈下游的 resolveSystemRunCommand 中，inferred 由 shellCommand.trim() 赋值，shellCommand 正是上游从
+      wrapper 提取的 payload 文本；当 mustBindDisplayToFullArgv 为假时此路径被激活。inferred 成为命令展示文本的候选值，代表内层 shell 内容而非完整
+      wrapper 形式，随后流向 cmdText 的赋值逻辑。
+    roles:
+    - trace
+  - file: /src/infra/system-run-command.ts
+    lines:
+      start: 143
+      end: 143
+    code: '    cmdText: raw ?? inferred,'
+    description: 随后，resolveSystemRunCommand 将 cmdText 赋值为 raw ?? inferred：在 raw 缺失时，cmdText 取上一步确立的 inferred
+      值（即 shell payload 文本）。cmdText 是命令展示文本的规范化字段，此处赋值将展示内容与执行参数的语义差异固化至返回结构，该值随后流向 buildSystemRunApprovalPlan
+      以进入审批计划的构建阶段。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 653
+      end: 653
+    code: '  const rawCommand = hardening.argvChanged'
+    description: 流程进入 buildSystemRunApprovalPlan 后，rawCommand 的赋值依赖 hardening.argvChanged 的布尔值：argvChanged
+      为假时，rawCommand 取 command.cmdText.trim()（即上游 shell payload 文本），而非 formatExecCommand(hardening.argv)
+      所代表的完整 wrapper 形式。此条件分支是展示侧偏差向审批计划传播的关键节点，决定了 plan 中携带的命令字符串。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 668
+      end: 668
+    code: '      rawCommand,'
+    description: 随后，buildSystemRunApprovalPlan 将上一步确定的 rawCommand 写入审批计划对象，plan.rawCommand 字段至此持有 shell
+      payload 文本。该计划对象随调用链向下传递至 resolveSystemRunApprovalRequestContext，plan.rawCommand 将在审批上下文构建阶段被读取，成为运营人员所见命令文本的直接来源。
+    roles:
+    - trace
+  - file: /src/infra/system-run-approval-context.ts
+    lines:
+      start: 69
+      end: 69
+    code: '    commandText: plan ? (plan.rawCommand ?? formatExecCommand(plan.argv)) : fallbackCommand,'
+    description: 在 resolveSystemRunApprovalRequestContext 中，commandText 优先取 plan.rawCommand：由于该字段持有 shell
+      payload 文本，构造出的审批上下文以此为 commandText。在调用栈下游，运营人员将基于该 commandText 做出批准决策，而 formatExecCommand(plan.argv)
+      所代表的完整 wrapper 形式从未出现于展示内容。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/exec-approval.ts
+    lines:
+      start: 77
+      end: 77
+    code: '      const effectiveCommandText = approvalContext.commandText;'
+    description: 在审批请求处理逻辑中，effectiveCommandText 直接取自 approvalContext.commandText，其值即上游传入的 shell payload
+      文本。effectiveCommandText 代表运营人员在审批通知中将看到的命令展示内容，随后流向通知发送环节；与此同时，执行侧的 execArgv 在链路的另一分支独立构造，二者互不干涉。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/exec-approval.ts
+    lines:
+      start: 124
+      end: 124
+    code: '        command: effectiveCommandText,'
+    description: 随后，exec-approval 模块将 effectiveCommandText 填入对外发出的审批通知请求体的 command 字段，运营人员收到的审批请求所呈现的命令内容至此确定为
+      shell payload 文本。批准决策将基于此字段产生，但该授权不会约束执行侧的 execArgv，两者之间的语义差距在审批完成后依然存在。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 493
+      end: 493
+    code: '  const execArgv = resolveSystemRunExecArgv({'
+    description: 调用链回到 executeSystemRunPhase 后，resolveSystemRunExecArgv 被调用以构造 execArgv，以 phase.plannedAllowlistArgv
+      等字段为输入，生成包含完整 wrapper 结构的 argv 数组。execArgv 的构造路径独立于审批上下文的展示文本，形成执行侧的独立分支；其结果将在紧接着的调用中传入 opts.runCommand，成为最终执行的命令形式。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 503
+      end: 503
+    code: '  const result = await opts.runCommand(execArgv, phase.cwd, phase.env, phase.timeoutMs);'
+    description: 作为追踪链路的终点，opts.runCommand 接收上一步构造的 execArgv 并向操作系统发起进程调用，完整的 wrapper argv 在此传入执行层。整条调用链在此收束：自
+      parseSystemRunPhase 起点流经 payload 提取、展示文本固化、审批通知，至此进程以运营人员从未审阅过的完整 wrapper 形式启动，展示与执行的差异在进程创建瞬间完全落地。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 503
+      end: 503
+    code: '  const result = await opts.runCommand(execArgv, phase.cwd, phase.env, phase.timeoutMs);'
+    description: opts.runCommand 以 resolveSystemRunExecArgv 构造的 execArgv 为参数启动进程，execArgv 包含完整的 wrapper
+      argv 结构，与审批阶段展示给运营人员的 shell payload 文本在内容与形式上均不对应。整条不一致链路在此汇合：审批侧已基于偏移的展示内容作出决策，执行侧却以 wrapper 完整形式驱动进程，展示与执行之间的差异在进程启动时最终落地。
+  vulnerability:
+    title: openclaw approval display/execution mismatch allows arbitrary command execution
+    category_l1: 业务逻辑
+    category_l2: BL-WORKFLOW-VIOLATION(业务流程/状态机违规)
+    ids:
+    - CVE-2026-32971
+    - GHSA-RW39-5899-8MXP
+    source_link: https://github.com/advisories/GHSA-rw39-5899-8mxp
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 8eac9394170e2218a55fab774c310ff9bcaad19f
+    entry_ids:
+    - entry-00295
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-RW39-5899-8MXP
+    source_link: https://github.com/advisories/GHSA-rw39-5899-8mxp
+    vuln_ids:
+    - CVE-2026-32971
+    - GHSA-RW39-5899-8MXP
+    vuln_title: openclaw approval display/execution mismatch allows arbitrary command execution
+  filter: verify == 1

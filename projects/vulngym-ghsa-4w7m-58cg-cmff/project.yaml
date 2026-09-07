@@ -1,0 +1,36 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-4w7m-58cg-cmff
+name: VulnGym GHSA-4W7M-58CG-CMFF
+description: Human-verified VulnGym trace case for openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: 3ba64916599b57978c42aafd2857d4e4fdb44d9c
+  sparse_paths:
+  - src/agents/pi-tools.policy.ts
+  - src/agents/tools/subagents-tool.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-4W7M-58CG-CMFF
+  vulnerability_ids:
+  - GHSA-4W7M-58CG-CMFF
+  upstream_project: openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: 3ba64916599b57978c42aafd2857d4e4fdb44d9c
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 3ba64916599b57978c42aafd2857d4e4fdb44d9c
+  source_path: data/entries.jsonl
+  report_id: GHSA-4W7M-58CG-CMFF
+  entry_ids:
+  - entry-00292
+  - entry-00293
+  license: CC-BY-4.0

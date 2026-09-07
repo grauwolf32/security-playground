@@ -1,0 +1,146 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00198
+  intent: Trace externally influenced data beginning at /src/agents/bash-tools.exec-host-node.ts:198 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/bash-tools.exec-host-node.ts
+    lines:
+      start: 198
+      end: 207
+    code: "      const registration = await registerExecApprovalRequestForHost({\n        approvalId,\n\
+      \        command: params.command,\n        commandArgv: argv,\n        env: nodeEnv,\n        workdir:\
+      \ params.workdir,\n        host: \"node\",\n        nodeId,\n        security: hostSecurity,\n \
+      \       ask: hostAsk,"
+  expected_trace:
+  - file: /src/agents/bash-tools.exec-host-node.ts
+    lines:
+      start: 198
+      end: 207
+    code: "      const registration = await registerExecApprovalRequestForHost({\n        approvalId,\n\
+      \        command: params.command,\n        commandArgv: argv,\n        env: nodeEnv,\n        workdir:\
+      \ params.workdir,\n        host: \"node\",\n        nodeId,\n        security: hostSecurity,\n \
+      \       ask: hostAsk,"
+    description: registerExecApprovalRequestForHost 调用将 approvalId、params.command 原始命令文本以及 commandArgv（即
+      argv 数组）封装后注册到审批系统，同时传入 env、workdir、host 等执行上下文。此处是漏洞链路的起始入口：审批阶段记录的是命令文本快照，argv[0] 中的路径令牌未经 realpath
+      固化，为审批完成后 PATH 被替换留下了时间窗口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/infra/node-shell.ts
+    lines:
+      start: 1
+      end: 9
+    code: "export function buildNodeShellCommand(command: string, platform?: string | null) {\n  const\
+      \ normalized = String(platform ?? \"\")\n    .trim()\n    .toLowerCase();\n  if (normalized.startsWith(\"\
+      win\")) {\n    return [\"cmd.exe\", \"/d\", \"/s\", \"/c\", command];\n  }\n  return [\"/bin/sh\"\
+      , \"-lc\", command];\n}"
+    description: buildNodeShellCommand 依据运行平台返回 shell 包裹数组：非 Windows 平台输出含 /bin/sh 的三元组，Windows 平台输出 cmd.exe
+      变体。该函数将原始命令字符串直接嵌入 shell 调用参数，可执行文件名始终以字面令牌形式存在，未经 which 或 realpath 解析。随后该数组被赋给外层 argv，流向审批注册与执行两条路径，路径未固化的状态由此起始。
+    roles:
+    - trace
+  - file: /src/agents/bash-tools.exec-host-node.ts
+    lines:
+      start: 97
+      end: 97
+    code: '  const argv = buildNodeShellCommand(params.command, nodeInfo?.platform);'
+    description: 此行用 buildNodeShellCommand 构造 argv 并赋值，携带 params.command 原始内容与平台分支信息。随后 argv 同时进入 registerExecApprovalRequestForHost
+      用于审批注册，以及被 buildInvokeParams 闭包捕获留待执行阶段使用。整个生命周期中 argv 未经规范路径重写，是连通审批侧与执行侧的核心载体变量。
+    roles:
+    - trace
+  - file: /src/infra/exec-command-resolution.ts
+    lines:
+      start: 9
+      end: 17
+    code: "export type CommandResolution = {\n  rawExecutable: string;\n  resolvedPath?: string;\n  executableName:\
+      \ string;\n  effectiveArgv?: string[];\n  wrapperChain?: string[];\n  policyBlocked?: boolean;\n\
+      \  blockedWrapper?: string;\n};"
+    description: CommandResolution 类型定义命令解析结果的数据结构，包含 rawExecutable、resolvedPath 及 effectiveArgv 等字段，但不含经
+      realpath 固化的绝对路径字段。调用栈下游的 resolvePlannedSegmentArgv 仅能读取此结构中已有字段；缺少 realpath 固化字段意味着审批分析阶段无法将路径令牌绑定到规范二进制身份，是漏洞成立的结构性前提。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-analysis.ts
+    lines:
+      start: 629
+      end: 638
+    code: "function resolvePlannedSegmentArgv(segment: ExecCommandSegment): string[] | null {\n  if (segment.resolution?.policyBlocked\
+      \ === true) {\n    return null;\n  }\n  const baseArgv =\n    segment.resolution?.effectiveArgv\
+      \ && segment.resolution.effectiveArgv.length > 0\n      ? segment.resolution.effectiveArgv\n   \
+      \   : segment.argv;\n  if (baseArgv.length === 0) {\n    return null;"
+    description: resolvePlannedSegmentArgv 在审批分析阶段解析目标命令段的 argv：优先使用 resolution.effectiveArgv，若为空则退回 segment.argv。由于
+      CommandResolution 缺少 realpath 固化字段，无论取哪条分支，返回的 argv 仍以 PATH 查找结果为基础。随后该输出参与审批逻辑判断，但未在此处将路径令牌绑定为规范绝对路径。
+    roles:
+    - trace
+  - file: /src/agents/bash-tools.exec-host-node.ts
+    lines:
+      start: 164
+      end: 173
+    code: "  const buildInvokeParams = (\n    approvedByAsk: boolean,\n    approvalDecision: \"allow-once\"\
+      \ | \"allow-always\" | null,\n    runId?: string,\n  ) =>\n    ({\n      nodeId,\n      command:\
+      \ \"system.run\",\n      params: {\n        command: argv,"
+    description: buildInvokeParams 闭包在函数作用域内捕获外层 argv 变量，并在调用时将其直接映射到 system.run 的 command 参数，构造传递给 callGatewayTool
+      的最终调用参数对象。该闭包仅在审批决策完成后被调用，若 TOCTOU 窗口期内宿主侧 PATH 已被替换，此处构造的参数将导致宿主执行不同的二进制。
+    roles:
+    - trace
+  - file: /src/agents/bash-tools.exec-host-node.ts
+    lines:
+      start: 254
+      end: 260
+    code: "      } else if (decision === \"allow-once\") {\n        approvedByAsk = true;\n        approvalDecision\
+      \ = \"allow-once\";\n      } else if (decision === \"allow-always\") {\n        approvedByAsk =\
+      \ true;\n        approvalDecision = \"allow-always\";\n      }"
+    description: 审批决策分支将 decision 字符串映射为 approvedByAsk 布尔标志与 approvalDecision 枚举：allow-once 与 allow-always
+      两条分支均将 approvedByAsk 置为 true，程序流随后进入执行路径。该分支仅记录操作员的批准意向，未对 argv 执行任何路径重新绑定，审批决策时刻与 callGatewayTool
+      实际执行时刻之间即为 TOCTOU 时间窗口。
+    roles:
+    - trace
+  - file: /src/agents/bash-tools.exec-host-node.ts
+    lines:
+      start: 284
+      end: 288
+    code: "        await callGatewayTool(\n          \"node.invoke\",\n          { timeoutMs: invokeTimeoutMs\
+      \ },\n          buildInvokeParams(approvedByAsk, approvalDecision, approvalId),\n        );"
+    description: callGatewayTool 将 node.invoke 请求连同 buildInvokeParams 生成的参数发往宿主网关，触发实际命令执行。此处是整个调用链的终点：argv
+      中的 shell 命令字符串将在宿主节点当时的 PATH 环境下完成可执行文件解析，若 PATH 在审批决策后已被替换，最终执行的二进制与审批记录所对应的程序不同，漏洞至此成立。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/agents/bash-tools.exec-host-node.ts
+    lines:
+      start: 284
+      end: 288
+    code: "        await callGatewayTool(\n          \"node.invoke\",\n          { timeoutMs: invokeTimeoutMs\
+      \ },\n          buildInvokeParams(approvedByAsk, approvalDecision, approvalId),\n        );"
+    description: callGatewayTool 以 node.invoke 指令向宿主节点发起最终执行请求，参数由 buildInvokeParams 按捕获的 argv 构造。此处是漏洞链路的终点：argv
+      中的命令令牌由宿主节点当时的 PATH 完成解析，若 PATH 在审批决策后已被修改，实际运行的二进制与审批记录对应的程序不同，TOCTOU 漏洞在此最终成立。
+  vulnerability:
+    title: OpenClaw system.run 审批机制 TOCTOU + 不可信搜索路径导致任意命令执行 (CVE-2026-31997)
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - CVE-2026-31997
+    - GHSA-Q399-23R3-HFX4
+    source_link: https://github.com/advisories/GHSA-q399-23r3-hfx4
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 1636f7ff5fd78afc1bd7bc80a7970478d0821138
+    entry_ids:
+    - entry-00198
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-Q399-23R3-HFX4
+    source_link: https://github.com/advisories/GHSA-q399-23r3-hfx4
+    vuln_ids:
+    - CVE-2026-31997
+    - GHSA-Q399-23R3-HFX4
+    vuln_title: OpenClaw system.run 审批机制 TOCTOU + 不可信搜索路径导致任意命令执行 (CVE-2026-31997)
+  filter: verify == 1

@@ -1,0 +1,229 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00381
+  intent: Trace externally influenced data beginning at /src/cli/plugins-install-command.ts:349 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/cli/plugins-install-command.ts
+    lines:
+      start: 349
+      end: 349
+    code: '    const result = await installPluginFromPath({'
+  expected_trace:
+  - file: /src/cli/plugins-install-command.ts
+    lines:
+      start: 349
+      end: 349
+    code: '    const result = await installPluginFromPath({'
+    description: CLI 命令层在 L349 调用 installPluginFromPath，将用户指定的本地包路径传入插件安装流程，是整条调用链的源头。调用侧未对源目录内容做任何限制，恶意构造的本地包（含伪造
+      .npmrc）得以原封不动地流向下游安装逻辑，构成漏洞链路的触发入口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/plugins/install.ts
+    lines:
+      start: 761
+      end: 761
+    code: export async function installPluginFromPath(
+    description: installPluginFromPath 函数在 install.ts L761 定义，接收来自 CLI 层的路径参数，是调用链从 CLI 流向插件安装子系统的第一个函数边界。随后该函数对传入路径不做内容校验，将调用路由至目录安装逻辑，使含恶意
+      .npmrc 的包路径继续向下传递。
+    roles:
+    - trace
+  - file: /src/plugins/install.ts
+    lines:
+      start: 775
+      end: 775
+    code: '    return await installPluginFromDir({'
+    description: installPluginFromPath 在 L775 以 return await installPluginFromDir 将控制流路由至目录安装段，携带完整的源路径继续向下传递。随后在调用栈下游，installPluginFromDir
+      进一步调用 installPluginFromSourceDir，整个过程中恶意包目录路径未经内容审查地向基础设施层推进。
+    roles:
+    - trace
+  - file: /src/plugins/install.ts
+    lines:
+      start: 407
+      end: 407
+    code: async function installPluginFromSourceDir(
+    description: installPluginFromSourceDir 函数在 install.ts L407 被进入，接收插件源目录并读取其 manifest，是调用栈从路由层流入 manifest
+      解析与依赖安装协调逻辑的节点。在调用栈下游，该函数将提取依赖信息并调用 runtime.installPackageDir，推动含恶意 .npmrc 的文件进入暂存目录。
+    roles:
+    - trace
+  - file: /src/plugins/install.ts
+    lines:
+      start: 560
+      end: 560
+    code: '  const deps = manifest.dependencies ?? {};'
+    description: manifest.dependencies ?? {} 在 L560 读取插件 manifest 的依赖字段并赋值给 deps，决定后续传入 installPackageDir
+      的 hasDeps 标志。若恶意包在 package.json 中声明了 git 依赖，deps 不为空，随后该标志触发 npm 安装分支，使同目录下已被复制的 .npmrc 中的 git 路径配置得以被
+      npm 读取并调用。
+    roles:
+    - trace
+  - file: /src/plugins/install.ts
+    lines:
+      start: 297
+      end: 297
+    code: '  const installRes = await runtime.installPackageDir({'
+    description: runtime.installPackageDir 在 L297 接收源目录路径及依赖标志，是调用链从插件逻辑层跨越到 infra 层的模块边界。随后 infra 层将对源目录执行全量文件复制并启动
+      npm 安装流程，此次跨层调用意味着恶意 .npmrc 即将随源目录文件进入 npm 执行环境，漏洞的直接触发阶段由此开始。
+    roles:
+    - trace
+  - file: /src/infra/install-package-dir.ts
+    lines:
+      start: 177
+      end: 177
+    code: '    await fs.cp(params.sourceDir, stageDir, { recursive: true });'
+    description: 'fs.cp(params.sourceDir, stageDir, { recursive: true }) 在 L177 将插件源目录全量递归复制到暂存目录，对文件类型不加区分。此步骤是漏洞链的直接成因：恶意
+      .npmrc 随源目录所有内容一同进入 stageDir，npm 随后以该目录为工作目录执行安装时将自动加载这一配置文件。'
+    roles:
+    - trace
+  - file: /src/infra/install-package-dir.ts
+    lines:
+      start: 188
+      end: 188
+    code: '  if (params.hasDeps) {'
+    description: if (params.hasDeps) 在 L188 对当前包是否携带外部依赖进行门控判断，条件为真时才进入 npm 安装分支。在调用栈下游，该分支内将依次执行清单清理与
+      npm 调用；恶意包因声明了 git 依赖使条件成立，允许 npm 进程在以 stageDir 为工作目录运行时读取到已就位的恶意 .npmrc，激活 git 可执行路径替换。
+    roles:
+    - trace
+  - file: /src/infra/install-package-dir.ts
+    lines:
+      start: 189
+      end: 189
+    code: '    await sanitizeManifestForNpmInstall(stageDir);'
+    description: 调用链末端到达 sanitizeManifestForNpmInstall(stageDir)，在 install-package-dir.ts L189 完成整条污点路径的最后一步。经由
+      fs.cp 复制到 stageDir 的恶意 .npmrc 此时已就位，该函数清理范围仅限 package.json 特定字段，未触及 .npmrc，为随后的 npm 进程留下可读取的恶意配置。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/infra/install-package-dir.ts
+    lines:
+      start: 189
+      end: 189
+    code: '    await sanitizeManifestForNpmInstall(stageDir);'
+    description: sanitizeManifestForNpmInstall(stageDir) 在 L189 对暂存目录中的 package.json 执行清理，但处理范围不涵盖 .npmrc。这是漏洞链的核心缺口：此时恶意
+      .npmrc 已就位于 stageDir，该函数将其遗漏，导致随后的 npm 安装进程直接读取到其中被篡改的 git 可执行路径配置，从而以宿主用户权限执行任意程序。
+  vulnerability:
+    title: OpenClaw .npmrc 注入导致本地插件/钩子安装时 Git 可执行路径被劫持（任意代码执行） - install-package-dir.ts
+    category_l1: 命令注入
+    category_l2: 不可信搜索路径 / 可执行文件劫持
+    ids:
+    - CVE-2026-35641
+    - GHSA-M3MH-3MPG-37HW
+    source_link: https://github.com/advisories/GHSA-m3mh-3mpg-37hw
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00382
+  intent: Trace externally influenced data beginning at /src/cli/plugins-install-command.ts:122 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/cli/plugins-install-command.ts
+    lines:
+      start: 122
+      end: 122
+    code: '  const result = await installHooksFromPath({'
+  expected_trace:
+  - file: /src/cli/plugins-install-command.ts
+    lines:
+      start: 122
+      end: 122
+    code: '  const result = await installHooksFromPath({'
+    description: CLI hooks 安装子命令在此行调用 installHooksFromPath，将用户提供的本地 hook 源路径注入安装流水线，是 hooks 安装路径漏洞链路的顶层入口；不可信目录中携带的恶意
+      .npmrc 将从此调用点起向下游基础设施传播。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/hooks/install.ts
+    lines:
+      start: 445
+      end: 445
+    code: export async function installHooksFromPath(
+    description: 随后控制流进入 installHooksFromPath 的函数定义，callee 接收来自 CLI caller 的路径参数，对 hook 目录进行路径解析与结构验证，然后将结果委托给内部的
+      installFromResolvedHookDir 继续处理；污点路径在此层完成解析但 .npmrc 仍原样保留于目录中。
+    roles:
+    - trace
+  - file: /src/hooks/install.ts
+    lines:
+      start: 151
+      end: 151
+    code: async function installFromResolvedHookDir(
+    description: 在调用栈下游，installFromResolvedHookDir 作为 callee 接收来自 installHooksFromPath 的已解析 hook 目录，枚举其中各
+      hook 包并逐一分发给单包安装函数；此函数是从目录级调度层向单包粒度过渡的节点，源目录中的 .npmrc 随包路径被继续向下传递。
+    roles:
+    - trace
+  - file: /src/hooks/install.ts
+    lines:
+      start: 206
+      end: 206
+    code: async function installHookPackageFromDir(
+    description: 随后 installHookPackageFromDir 作为 callee 接收单个 hook 包目录，读取 package.json 清单并协调运行时安装调用；该函数是
+      hooks 领域逻辑层与底层 runtime 接口之间的适配层，从 installFromResolvedHookDir 流入的污点源目录路径将在此被传递至 installPackageDirWithManifestDeps。
+    roles:
+    - trace
+  - file: /src/hooks/install.ts
+    lines:
+      start: 292
+      end: 292
+    code: '  const installRes = await runtime.installPackageDirWithManifestDeps({'
+    description: 在调用栈下游，installHookPackageFromDir 以未经 .npmrc 过滤的 sourceDir 为参数调用 runtime.installPackageDirWithManifestDeps，将控制流从
+      hooks 领域层跨越边界交付给基础设施层；这是漏洞链路中语义层与执行层之间的关键跃迁，源目录的全部内容（含恶意 .npmrc）被完整传入下游。
+    roles:
+    - trace
+  - file: /src/infra/install-package-dir.ts
+    lines:
+      start: 177
+      end: 177
+    code: '    await fs.cp(params.sourceDir, stageDir, { recursive: true });'
+    description: 随后 installPackageDir 调用 fs.cp 将 params.sourceDir 的全部内容（含 .npmrc）递归复制到 stageDir；在 hooks
+      安装路径下该步骤缺少对 .npmrc 的过滤，是漏洞的直接成因，恶意 .npmrc 在此时被原样植入 stageDir，为随后 npm 以该目录为 cwd 读取 git-path 配置触发代码执行埋下伏笔。
+    roles:
+    - trace
+  - file: /src/infra/install-package-dir.ts
+    lines:
+      start: 194
+      end: 194
+    code: '      ["npm", "install", "--omit=dev", "--silent", "--ignore-scripts"],'
+    description: 经过 fs.cp 将源目录全量复制到 stageDir 之后，npm install 以该目录为工作目录被最终调用；npm 在此自动加载已植入的 .npmrc，--ignore-scripts
+      标志对 git-path 配置注入无效，任意代码执行在依赖解析阶段完成，hooks 安装路径的漏洞链路在此收尾。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/infra/install-package-dir.ts
+    lines:
+      start: 194
+      end: 194
+    code: '      ["npm", "install", "--omit=dev", "--silent", "--ignore-scripts"],'
+    description: installPackageDir 将 npm install 传入 --ignore-scripts 以阻止生命周期脚本，但此标志无法阻止 npm 自动读取 stageDir
+      下已就位的 .npmrc 中的 git-path 配置；一旦 git 可执行路径被替换为恶意二进制，npm 在解析 git 协议依赖时即引爆任意代码执行，是整条漏洞链路的最终触发点。
+  vulnerability:
+    title: OpenClaw .npmrc 注入导致本地插件/钩子安装时 Git 可执行路径被劫持（任意代码执行） - install-package-dir.ts
+    category_l1: 命令注入
+    category_l2: 不可信搜索路径 / 可执行文件劫持
+    ids:
+    - CVE-2026-35641
+    - GHSA-M3MH-3MPG-37HW
+    source_link: https://github.com/advisories/GHSA-m3mh-3mpg-37hw
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: a0b9dc007823dff69832b16419c9511b321d8e1b
+    entry_ids:
+    - entry-00381
+    - entry-00382
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-M3MH-3MPG-37HW
+    source_link: https://github.com/advisories/GHSA-m3mh-3mpg-37hw
+    vuln_ids:
+    - CVE-2026-35641
+    - GHSA-M3MH-3MPG-37HW
+    vuln_title: OpenClaw .npmrc 注入导致本地插件/钩子安装时 Git 可执行路径被劫持（任意代码执行）
+  filter: verify == 1

@@ -1,0 +1,36 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-rf6x-r45m-xv3w
+name: VulnGym GHSA-RF6X-R45M-XV3W
+description: Human-verified VulnGym trace case for Langflow at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/langflow-ai/langflow
+  revision: 36eea7ee9db1ce6119dfd85364f870a219ea2f7c
+  sparse_paths:
+  - src/backend/base/langflow/api/v1/api_key.py
+  - src/backend/base/langflow/services/database/models/api_key/crud.py
+metadata:
+  language: python
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-RF6X-R45M-XV3W
+  vulnerability_ids:
+  - CVE-2026-33053
+  - GHSA-RF6X-R45M-XV3W
+  upstream_project: Langflow
+  repo_url: https://github.com/langflow-ai/langflow
+  commit_sha: 36eea7ee9db1ce6119dfd85364f870a219ea2f7c
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 36eea7ee9db1ce6119dfd85364f870a219ea2f7c
+  source_path: data/entries.jsonl
+  report_id: GHSA-RF6X-R45M-XV3W
+  entry_ids:
+  - entry-00317
+  license: CC-BY-4.0

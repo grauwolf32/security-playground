@@ -1,0 +1,175 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00458
+  intent: Trace externally influenced data beginning at /src/gateway/server/ws-connection/message-handler.ts:264
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 264
+      end: 264
+    code: '  socket.on("message", async (data) => {'
+  expected_trace:
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 264
+      end: 264
+    code: '  socket.on("message", async (data) => {'
+    description: socket.on("message", ...) 在 message-handler.ts 中注册 WebSocket 消息帧监听器，接收外部客户端的入站数据，包含携带
+      connectParams 的初始 connect 帧。客户端在该帧中自我声明 role 和 scopes（如 ["operator.admin"]），这些声明在此处首次进入服务端处理流程，是整条
+      scope 保留漏洞链路的入口——后续认证判断与 scope 清除逻辑均以此处接收的载荷为起点。
+    roles:
+    - entrypoint
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 393
+      end: 393
+    code: "        const roleRaw = connectParams.role ?? \"operator\";\n        const role = parseGatewayRole(roleRaw);"
+    description: message-handler.ts 第 393 行从 connectParams 中读取 role 字段（缺省 "operator"），调用 parseGatewayRole
+      将其转换为类型化的 GatewayRole。这是 socket.on 消息处理器进入握手逻辑后第一个解析客户端声明的节点；role 值将随调用链流入 isTrustedProxyControlUiOperatorAuth
+      和 evaluateMissingDeviceIdentity，影响 trustedProxyAuthOk 的计算与 scope 清除条件的最终走向。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 466
+      end: 466
+    code: "        let {\n          authResult,\n          authOk,\n          authMethod,\n          sharedAuthOk,\n\
+      \          bootstrapTokenCandidate,\n          deviceTokenCandidate,\n          deviceTokenCandidateSource,\n\
+      \        } = await resolveConnectAuthState({"
+    description: message-handler.ts 第 466 行以 await 形式调用 resolveConnectAuthState，传入 resolvedAuth、connectAuth
+      及 device 标志等，析构返回的 authResult、authOk、authMethod、sharedAuthOk 等认证状态字段。随后 authMethod 与 sharedAuthOk
+      将分别决定 scope 清除条件的方法匹配与 operator 跳过设备身份检查的资格，是 socket 层向认证状态计算层的关键跳转点。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/auth-context.ts
+    lines:
+      start: 151
+      end: 151
+    code: "  const sharedAuthOk =\n    (sharedAuthResult?.ok === true &&\n      (sharedAuthResult.method\
+      \ === \"token\" || sharedAuthResult.method === \"password\")) ||\n    (authResult.ok && authResult.method\
+      \ === \"trusted-proxy\");"
+    description: 'auth-context.ts 第 151 行在 resolveConnectAuthState 内部计算 sharedAuthOk：当 authResult.ok 为
+      true 且 authResult.method === "trusted-proxy" 时，sharedAuthOk 亦被置为 true。在调用栈下游，这一赋值使 roleCanSkipDeviceIdentity("operator",
+      true) 返回 true，进而推动 evaluateMissingDeviceIdentity 返回 {kind: "allow"}，最终使 scope 清除条件的右侧分支失去命中机会。'
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 522
+      end: 522
+    code: "        const handleMissingDeviceIdentity = (): boolean => {\n          const trustedProxyAuthOk\
+      \ = isTrustedProxyControlUiOperatorAuth({\n            isControlUi,\n            role,\n       \
+      \     authMode: resolvedAuth.mode,\n            authOk,"
+    description: message-handler.ts 第 522 行定义内部函数 handleMissingDeviceIdentity，并在函数体内调用 isTrustedProxyControlUiOperatorAuth（传入
+      isControlUi、role、resolvedAuth.mode、authOk 等）来计算 trustedProxyAuthOk。由于当前连接为非 Control-UI 类型（isControlUi===false），trustedProxyAuthOk
+      在此步已确定为 false；该值随后将被送入 evaluateMissingDeviceIdentity 和 scope 清除条件，是漏洞条件形成的关键计算节点。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/connect-policy.ts
+    lines:
+      start: 62
+      end: 62
+    code: "export function isTrustedProxyControlUiOperatorAuth(params: {\n  isControlUi: boolean;\n  role:\
+      \ GatewayRole;\n  authMode: string;\n  authOk: boolean;\n  authMethod: string | undefined;\n}):\
+      \ boolean {\n  return (\n    params.isControlUi &&\n    params.role === \"operator\" &&"
+    description: connect-policy.ts 第 62 行定义的 isTrustedProxyControlUiOperatorAuth 以 params.isControlUi
+      && ... 作为返回表达式的首条件。isControlUi===false 时逻辑短路直接返回 false，无论 role 或 authMethod 取何值。在调用栈上游，message-handler.ts
+      以非 Control-UI 客户端的 isControlUi===false 调用此函数，trustedProxyAuthOk 必然为 false，将 trusted-proxy scope
+      清除通道严格锁定在 Control-UI 场景，在非 Control-UI 的 trusted-proxy 路径上留下了 scope 未清除的漏洞缺口。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 535
+      end: 535
+    code: "          const decision = evaluateMissingDeviceIdentity({\n            hasDeviceIdentity:\
+      \ Boolean(device),\n            role,\n            isControlUi,\n            controlUiAuthPolicy,\n\
+      \            trustedProxyAuthOk,\n            sharedAuthOk,\n            authOk,\n            hasSharedAuth,\n\
+      \            isLocalClient,\n          });"
+    description: message-handler.ts 第 535 行调用 evaluateMissingDeviceIdentity，传入 hasDeviceIdentity=false、role="operator"、trustedProxyAuthOk=false、sharedAuthOk=true
+      等参数，评估无设备身份情况下的连接许可决策。随后返回的 decision 对象将流入 scope 清除条件：decision.kind === "allow" 时清除逻辑须依赖 authMethod
+      或 trustedProxyAuthOk 为真，而此路径下两者均为 false，为最终 scope 保留奠定了条件。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/connect-policy.ts
+    lines:
+      start: 119
+      end: 119
+    code: "  if (roleCanSkipDeviceIdentity(params.role, params.sharedAuthOk)) {\n    return { kind: \"\
+      allow\" };\n  }"
+    description: 'connect-policy.ts 第 119 行在 evaluateMissingDeviceIdentity 内调用 roleCanSkipDeviceIdentity；当
+      role === "operator" 且 sharedAuthOk === true 时，函数直接返回 {kind: "allow"}。在调用栈上游，trusted-proxy 认证使 sharedAuthOk=true，满足跳过设备身份的条件。该
+      allow 决策随后流回 message-handler.ts：decision.kind === "allow" 使 scope 清除条件的左半部分为 false，进一步收窄 clearUnboundScopes()
+      触发的可能性。'
+    roles:
+    - trace
+  - file: /src/gateway/role-policy.ts
+    lines:
+      start: 14
+      end: 14
+    code: "export function roleCanSkipDeviceIdentity(role: GatewayRole, sharedAuthOk: boolean): boolean\
+      \ {\n  return role === \"operator\" && sharedAuthOk;\n}"
+    description: role-policy.ts 第 14 行的 roleCanSkipDeviceIdentity 仅凭 role === "operator" && sharedAuthOk
+      两个条件决定是否跳过设备身份验证。在调用栈下游的 evaluateMissingDeviceIdentity 中，trusted-proxy 认证路径使 sharedAuthOk=true，operator
+      角色同时满足，函数返回 true，推动 decision.kind 为 "allow"。此设计未区分设备身份缺失的成因，间接使 scope 清除条件在 trusted-proxy 路径下无法命中
+      clearUnboundScopes()。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 549
+      end: 549
+    code: "          if (\n            !device &&\n            (decision.kind !== \"allow\" ||\n     \
+      \         (!controlUiAuthPolicy.allowBypass &&\n                !preserveInsecureLocalControlUiScopes\
+      \ &&\n                (authMethod === \"token\" || authMethod === \"password\" || trustedProxyAuthOk)))\n\
+      \          ) {\n            clearUnboundScopes();\n          }"
+    description: message-handler.ts 第 549 行 if 条件块作为整条调用链的收口：经 resolveConnectAuthState 确认 authMethod="trusted-proxy"、sharedAuthOk=true，经
+      evaluateMissingDeviceIdentity 返回 decision.kind="allow"，最终汇聚到此判断。由于 decision.kind === "allow"、authMethod
+      不在 token/password 白名单且 trustedProxyAuthOk===false，条件整体为 false，clearUnboundScopes() 不执行，客户端自我声明的
+      operator.admin scope 在握手结束后完整生效，权限提升链路完成闭合。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 549
+      end: 549
+    code: "          if (\n            !device &&\n            (decision.kind !== \"allow\" ||\n     \
+      \         (!controlUiAuthPolicy.allowBypass &&\n                !preserveInsecureLocalControlUiScopes\
+      \ &&\n                (authMethod === \"token\" || authMethod === \"password\" || trustedProxyAuthOk)))\n\
+      \          ) {\n            clearUnboundScopes();\n          }"
+    description: 第549行 if 条件块是 device-less 连接路径上 clearUnboundScopes() 的唯一触发门。条件右侧白名单含 token、password 与
+      trustedProxyAuthOk，但未纳入 trusted-proxy 方法。非 Control-UI 客户端经 trusted-proxy 认证时，isTrustedProxyControlUiOperatorAuth
+      因 isControlUi===false 返回 false，trustedProxyAuthOk 为 false，authMethod 亦不在白名单，整个条件为 false，clearUnboundScopes()
+      不执行，operator.admin scope 保留——这是漏洞链路的核心缺口。
+  vulnerability:
+    title: openclaw privilege escalation via incomplete scope-clearing in trusted-proxy auth mode
+    category_l1: 业务逻辑
+    category_l2: BL-PRIV-ESC(特权提升)
+    ids:
+    - GHSA-G374-MGGX-P6XC
+    source_link: https://github.com/advisories/GHSA-g374-mggx-p6xc
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 566fb73d9da2d73c0be0d9b8e5b762e4dcd8e81d
+    entry_ids:
+    - entry-00458
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-G374-MGGX-P6XC
+    source_link: https://github.com/advisories/GHSA-g374-mggx-p6xc
+    vuln_ids:
+    - GHSA-G374-MGGX-P6XC
+    vuln_title: openclaw privilege escalation via incomplete scope-clearing in trusted-proxy auth mode
+  filter: verify == 1

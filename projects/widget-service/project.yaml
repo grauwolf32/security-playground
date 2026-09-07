@@ -27,11 +27,18 @@ metadata:
   language: python
   framework: fastapi
 ground_truth:
+  audit_checklist: ground-truth/audit-checklist.yaml
+  audit_openapi: ground-truth/audit-openapi.yaml
   openapi: ground-truth/openapi.yaml
+inputs:
+  audit_checklist: inputs/audit-checklist.yaml
+  audit_openapi: inputs/audit-openapi.yaml
 assertions:
   likec4: assertions/likec4.yaml
   discovery: assertions/discovery.yaml
 tracks:
+- audit-checklist-smoke
+- audit-openapi-smoke
 - likec4-from-workspace
 - openapi-from-workspace
 provenance:

@@ -1,0 +1,109 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00303
+  intent: Trace externally influenced data beginning at /src/gateway/method-scopes.ts:104 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/method-scopes.ts
+    lines:
+      start: 104
+      end: 104
+    code: '    "browser.request",'
+  expected_trace:
+  - file: /src/gateway/method-scopes.ts
+    lines:
+      start: 104
+      end: 104
+    code: '    "browser.request",'
+    description: browser.request 方法名在此被纳入 operator.write 权限作用域的列表中；网关凭此判定持有写权限的调用方可合法调用该网关方法。正是这一权限级别的分配，使后续对管理级路由的访问得以绕过更高权限校验，是整条漏洞链路的源头。
+    roles:
+    - entrypoint
+  - file: /src/gateway/method-scopes.ts
+    lines:
+      start: 98
+      end: 107
+    code: "    \"tts.convert\",\n    \"tts.setProvider\",\n    \"voicewake.set\",\n    \"node.invoke\"\
+      ,\n    \"chat.send\",\n    \"chat.abort\",\n    \"browser.request\",\n    \"push.test\",\n    \"\
+      node.pending.enqueue\",\n  ],"
+    description: method-scopes.ts 在此枚举了所有归属 operator.write 权限域的网关方法名；browser.request 与 tts、voicewake 等同级写权限方法并列，说明系统设计时未对其区分路由级别。这一权限域声明是漏洞链路的起点，后续所有越权调用均以此为授权依据。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/browser.ts
+    lines:
+      start: 143
+      end: 152
+    code: "  \"browser.request\": async ({ params, respond, context }) => {\n    const typed = params\
+      \ as BrowserRequestParams;\n    const methodRaw = typeof typed.method === \"string\" ? typed.method.trim().toUpperCase()\
+      \ : \"\";\n    const path = typeof typed.path === \"string\" ? typed.path.trim() : \"\";\n    const\
+      \ query = typed.query && typeof typed.query === \"object\" ? typed.query : undefined;\n    const\
+      \ body = typed.body;\n    const timeoutMs =\n      typeof typed.timeoutMs === \"number\" && Number.isFinite(typed.timeoutMs)\n\
+      \        ? Math.max(1, Math.floor(typed.timeoutMs))\n        : undefined;"
+    description: browser.request 网关处理器在接收到调用后，将参数解构为 methodRaw、path、body 等字段，并对 method 类型和 path 是否为字符串做基础格式校验；随后将这些参数直接传递给调度器，未在此处对
+      path 指向的路由类别或所需权限进行过滤，使得任意合法格式的目标路径均可流向下游。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/browser.ts
+    lines:
+      start: 247
+      end: 252
+    code: "    const result = await dispatcher.dispatch({\n      method: methodRaw,\n      path,\n   \
+      \   query,\n      body,\n    });"
+    description: 在调用栈下游，dispatcher.dispatch 以 methodRaw、path、query、body 为参数发起实际的 HTTP 转发；此时路径权限已无法在网关侧拦截，请求将原样投递到浏览器控制服务器的对应路由，完成从网关到内部服务的完整穿透。
+    roles:
+    - trace
+  - file: /src/browser/routes/basic.ts
+    lines:
+      start: 142
+      end: 145
+    code: "  app.post(\"/profiles/create\", async (req, res) => {\n    const name = toStringOrEmpty((req.body\
+      \ as { name?: unknown })?.name);\n    const color = toStringOrEmpty((req.body as { color?: unknown\
+      \ })?.color);\n    const cdpUrl = toStringOrEmpty((req.body as { cdpUrl?: unknown })?.cdpUrl);"
+    description: POST /profiles/create 路由处理器在接收到经由 dispatcher 转发的请求后，从请求体中依次提取 name、color 和 cdpUrl 字段；其中
+      cdpUrl 在 line 145 被接受为持久化写入的 CDP 端点地址，而该路由本应仅限 operator.admin 访问，此处是权限绕过最终造成持久化影响的位置。
+    roles:
+    - trace
+  - file: /src/browser/routes/basic.ts
+    lines:
+      start: 145
+      end: 145
+    code: '    const cdpUrl = toStringOrEmpty((req.body as { cdpUrl?: unknown })?.cdpUrl);'
+    description: cdpUrl 字段在此从请求体中提取并转换为字符串，代表调用方可自由指定的远端 CDP 端点地址；此处未对调用来源的权限级别做二次校验，导致持有低权限凭证的调用方得以将可控的
+      CDP 地址写入持久化存储，是实际危害落地的关键操作。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/browser/routes/basic.ts
+    lines:
+      start: 145
+      end: 145
+    code: '    const cdpUrl = toStringOrEmpty((req.body as { cdpUrl?: unknown })?.cdpUrl);'
+    description: cdpUrl 字段在此从请求体中提取并转换为字符串，代表调用方可自由指定的远端 CDP 端点地址；此处未对调用来源的权限级别做二次校验，导致持有低权限凭证的调用方得以将可控的
+      CDP 地址写入持久化存储，是实际危害落地的关键操作。
+  vulnerability:
+    title: openclaw browser.request 网关方法权限绕过（GHSA-vmhq-cqm9-6p7q）
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - GHSA-VMHQ-CQM9-6P7Q
+    source_link: https://github.com/advisories/GHSA-vmhq-cqm9-6p7q
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 46a332385d1130ec128a1351418a9ab698dfabf4
+    entry_ids:
+    - entry-00303
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-VMHQ-CQM9-6P7Q
+    source_link: https://github.com/advisories/GHSA-vmhq-cqm9-6p7q
+    vuln_ids:
+    - GHSA-VMHQ-CQM9-6P7Q
+    vuln_title: openclaw browser.request 网关方法权限绕过（GHSA-vmhq-cqm9-6p7q）
+  filter: verify == 1

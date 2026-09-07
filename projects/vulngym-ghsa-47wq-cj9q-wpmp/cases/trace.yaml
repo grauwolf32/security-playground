@@ -1,0 +1,253 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00447
+  intent: Trace externally influenced data beginning at /server/src/routes/agents.ts:2218 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /server/src/routes/agents.ts
+    lines:
+      start: 2218
+      end: 2218
+    code: '  router.post("/agents/:id/keys", validate(createAgentKeySchema), async (req, res) => {'
+  expected_trace:
+  - file: /server/src/routes/agents.ts
+    lines:
+      start: 2218
+      end: 2218
+    code: '  router.post("/agents/:id/keys", validate(createAgentKeySchema), async (req, res) => {'
+    description: router.post 注册 POST /agents/:id/keys 路由，validate(createAgentKeySchema) 仅校验请求体字段格式，不核验调用方所属租户。该路由是跨租户密钥创建请求的入口；任何已认证的
+      board 类型用户均可向此端点提交包含任意 agent ID 的请求，从而进入后续处理逻辑。
+    roles:
+    - entrypoint
+  - file: /server/src/routes/agents.ts
+    lines:
+      start: 2218
+      end: 2219
+    code: "  router.post(\"/agents/:id/keys\", validate(createAgentKeySchema), async (req, res) => {\n\
+      \    assertBoard(req);"
+    description: router.post handler 进入后立即将 req 传入 assertBoard，这是调用链从路由分发层到鉴权函数的第一跳。caller 为 handler 自身，callee
+      为 authz 模块中的 assertBoard；传递参数仅含 req 对象，未携带 companyId，表明租户上下文在踏入 assertBoard 之前已被放弃传递。
+    roles:
+    - trace
+  - file: /server/src/routes/authz.ts
+    lines:
+      start: 10
+      end: 14
+    code: "export function assertBoard(req: Request) {\n  if (req.actor.type !== \"board\") {\n    throw\
+      \ forbidden(\"Board access required\");\n  }\n}"
+    description: assertBoard 是路由 handler 初入处理链时调用的鉴权 callee，其完整逻辑仅检查 req.actor.type 是否等于 'board'，满足则静默返回，将控制流归还给
+      caller handler。随后无任何跨公司归属校验被触发，companyId 层面的租户隔离在此被彻底跳过。
+    roles:
+    - trace
+  - file: /server/src/routes/agents.ts
+    lines:
+      start: 2220
+      end: 2220
+    code: '    const id = req.params.id as string;'
+    description: 随后 handler 从 req.params.id 提取路径参数 id，此步骤处于 assertBoard 向 handler 返回控制流之后、handler 向 svc.createApiKey
+      传递调用之前，是两段 callee 之间的 handler 内部过渡。id 此时未绑定任何所有权校验，调用方可填入任意租户名下的 agent ID。
+    roles:
+    - trace
+  - file: /server/src/routes/agents.ts
+    lines:
+      start: 2225
+      end: 2225
+    code: '    const key = await svc.createApiKey(id, req.body.name);'
+    description: 在调用栈下游，handler 以 id 与 req.body.name 为实参触发 svc.createApiKey，此节点与 critical_operation 锚点重合，标志着控制流从路由层最终落入服务层密钥写入逻辑。该调用紧接
+      id 提取之后执行，是整条漏洞链路中唯一产生持久化 API 凭证的操作。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /server/src/routes/agents.ts
+    lines:
+      start: 2225
+      end: 2225
+    code: '    const key = await svc.createApiKey(id, req.body.name);'
+    description: svc.createApiKey(id, req.body.name) 是处理链终点：assertBoard 放行后，handler 直接以路径参数 id 调用服务层生成密钥，不再核验
+      id 对应 agent 的 companyId 是否归属请求方。缺失的租户验证使该调用成为跨租户 API 密钥铸造的最终执行点。
+  vulnerability:
+    title: paperclip agent API key endpoints 跨租户 IDOR (GHSA-47wq-cj9q-wpmp) - agents.ts
+    category_l1: 业务逻辑
+    category_l2: BL-MULTI-TENANT(多租户/隔离失效)
+    ids:
+    - GHSA-47WQ-CJ9Q-WPMP
+    source_link: https://github.com/advisories/GHSA-47wq-cj9q-wpmp
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00448
+  intent: Trace externally influenced data beginning at /server/src/routes/agents.ts:2207 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /server/src/routes/agents.ts
+    lines:
+      start: 2207
+      end: 2207
+    code: '  router.get("/agents/:id/keys", async (req, res) => {'
+  expected_trace:
+  - file: /server/src/routes/agents.ts
+    lines:
+      start: 2207
+      end: 2207
+    code: '  router.get("/agents/:id/keys", async (req, res) => {'
+    description: router.get 将 /agents/:id/keys 端点注册为 GET 路由处理函数，接受路径参数 :id 作为目标 agent 标识。此处是漏洞链路的入口：处理函数内部仅做身份类型检查，未对
+      :id 所属租户进行归属校验，导致任意已认证用户可传入他人 agent 的 ID，进入后续未受租户隔离保护的操作流程。
+    roles:
+    - entrypoint
+  - file: /server/src/routes/agents.ts
+    lines:
+      start: 2207
+      end: 2208
+    code: "  router.get(\"/agents/:id/keys\", async (req, res) => {\n    assertBoard(req);"
+    description: 路由处理函数在请求进入时首先调用 assertBoard(req)，仅验证请求者 actor 类型为 board（任意已认证人类用户）即放行，未检查请求者与目标 agent
+      的公司归属关系。这是漏洞链路中鉴权缺口的直接所在：以过弱的身份类型断言替代了必要的租户隔离检查，使后续 id 提取和密钥查询操作对跨租户请求完全开放。
+    roles:
+    - trace
+  - file: /server/src/routes/agents.ts
+    lines:
+      start: 50
+      end: 50
+    code: import { assertBoard, assertCompanyAccess, assertInstanceAdmin, getActorInfo } from "./authz.js";
+    description: 文件顶部的导入语句将 agents.ts 与 authz.js 鉴权模块连接，assertCompanyAccess 与 assertBoard 同时引入同一作用域。作为调用链的依赖层背景，该导入证明更严格的租户校验函数在技术上随时可用；然而在
+      /agents/:id/keys 端点的处理函数中，assertCompanyAccess 从未出现在实际调用路径上，形成授权链路中已具备却缺失的关键一环。
+    roles:
+    - trace
+  - file: /server/src/routes/agents.ts
+    lines:
+      start: 2209
+      end: 2209
+    code: '    const id = req.params.id as string;'
+    description: const id 从 req.params.id 中提取调用方指定的 agent 标识字符串，作为后续服务层调用的核心参数。随后该值未经归属验证即被传入 svc.listKeys，在调用栈下游直接决定了哪个租户的密钥被查询。此步骤是越权路径中外部可控输入进入内部查询逻辑的传导节点。
+    roles:
+    - trace
+  - file: /server/src/routes/agents.ts
+    lines:
+      start: 2214
+      end: 2215
+    code: "    const keys = await svc.listKeys(id);\n    res.json(keys);"
+    description: 在调用栈下游，svc.listKeys(id) 将路径参数 id 传入底层查询以获取目标 agent 的密钥列表，随后 res.json(keys) 将结果序列化直接写入
+      HTTP 响应体。这是漏洞链路的终结操作：因前置鉴权仅做类型断言而跳过租户隔离，此处完成了跨租户密钥元数据的无条件返回，是信息泄露的最终落点。
+    roles:
+    - trace
+  - file: /server/src/routes/agents.ts
+    lines:
+      start: 2214
+      end: 2214
+    code: '    const keys = await svc.listKeys(id);'
+    description: svc.listKeys(id) 直接以路径参数传入的 id 查询该 agent 的全部 API 密钥列表，是漏洞链路中暴露敏感数据的核心操作。由于调用前缺失租户归属校验，任意已认证用户可使该函数以目标租户的
+      agent ID 运行，将属于其他公司的密钥元数据完整暴露给请求方。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /server/src/routes/agents.ts
+    lines:
+      start: 2214
+      end: 2214
+    code: '    const keys = await svc.listKeys(id);'
+    description: svc.listKeys(id) 直接以路径参数传入的 id 查询该 agent 的全部 API 密钥列表，是漏洞链路中暴露敏感数据的核心操作。由于调用前缺失租户归属校验，任意已认证用户可使该函数以目标租户的
+      agent ID 运行，将属于其他公司的密钥元数据完整暴露给请求方。
+  vulnerability:
+    title: paperclip agent API key endpoints 跨租户 IDOR (GHSA-47wq-cj9q-wpmp) - agents.ts
+    category_l1: 业务逻辑
+    category_l2: BL-MULTI-TENANT(多租户/隔离失效)
+    ids:
+    - GHSA-47WQ-CJ9Q-WPMP
+    source_link: https://github.com/advisories/GHSA-47wq-cj9q-wpmp
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00449
+  intent: Trace externally influenced data beginning at /server/src/routes/agents.ts:2240 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /server/src/routes/agents.ts
+    lines:
+      start: 2240
+      end: 2240
+    code: '  router.delete("/agents/:id/keys/:keyId", async (req, res) => {'
+  expected_trace:
+  - file: /server/src/routes/agents.ts
+    lines:
+      start: 2240
+      end: 2240
+    code: '  router.delete("/agents/:id/keys/:keyId", async (req, res) => {'
+    description: router.delete 在 L2240 注册 DELETE /agents/:id/keys/:keyId 处理器，是跨租户 key 撤销漏洞链路的入口点。路由注册时未绑定公司归属校验，仅依赖后续
+      assertBoard 验证用户类型，任意已认证请求均可抵达此路由。
+    roles:
+    - entrypoint
+  - file: /server/src/routes/agents.ts
+    lines:
+      start: 2240
+      end: 2241
+    code: "  router.delete(\"/agents/:id/keys/:keyId\", async (req, res) => {\n    assertBoard(req);"
+    description: 路由处理器在收到 DELETE 请求后被调用，assertBoard(req) 作为首个也是唯一的权限检查，仅验证 req.actor.type === 'board'
+      确认请求方是人类用户。该检查不包含公司归属判断，公司归属验证缺口从此处引入，是整条漏洞调用链的起点。
+    roles:
+    - trace
+  - file: /server/src/routes/agents.ts
+    lines:
+      start: 2243
+      end: 2243
+    code: '    const keyId = req.params.keyId as string;'
+    description: 随后，keyId 从 req.params.keyId 提取并赋值为 string 类型；此时调用链中仍无任何公司归属校验，keyId 与上游同样未经归属验证的 agent.id
+      组合，向下游持久层操作传递，为跨租户 key 撤销提供操作目标。
+    roles:
+    - trace
+  - file: /server/src/routes/agents.ts
+    lines:
+      start: 2255
+      end: 2259
+    code: "    const revoked = await svc.revokeKey(agent.id, keyId);\n    if (!revoked) {\n      res.status(404).json({\
+      \ error: \"Key not found\" });\n      return;\n    }"
+    description: 在调用栈下游，svc.revokeKey(agent.id, keyId) 执行实际 key 撤销并将结果赋给 revoked；随即对返回值判空，若 revoked 为假则以
+      404 响应并提前返回，否则撤销成功继续执行。公司归属检查的缺失使此处成为任意租户 API key 均可被跨界删除的最终操作点。
+    roles:
+    - trace
+  - file: /server/src/routes/agents.ts
+    lines:
+      start: 2255
+      end: 2255
+    code: '    const revoked = await svc.revokeKey(agent.id, keyId);'
+    description: svc.revokeKey(agent.id, keyId) 向持久层发起 key 撤销操作，将目标 API key 从数据库中删除。由于上游调用链中 assertBoard
+      仅验证用户类型而未校验 agent 所属公司，此处可对跨租户 agent 的 key 执行不可逆删除，是漏洞链路的持久化执行终点。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /server/src/routes/agents.ts
+    lines:
+      start: 2255
+      end: 2255
+    code: '    const revoked = await svc.revokeKey(agent.id, keyId);'
+    description: svc.revokeKey(agent.id, keyId) 向持久层发起 key 撤销操作，将目标 API key 从数据库中删除。由于上游调用链中 assertBoard
+      仅验证用户类型而未校验 agent 所属公司，此处可对跨租户 agent 的 key 执行不可逆删除，是漏洞链路的持久化执行终点。
+  vulnerability:
+    title: paperclip agent API key endpoints 跨租户 IDOR (GHSA-47wq-cj9q-wpmp) - agents.ts
+    category_l1: 业务逻辑
+    category_l2: BL-MULTI-TENANT(多租户/隔离失效)
+    ids:
+    - GHSA-47WQ-CJ9Q-WPMP
+    source_link: https://github.com/advisories/GHSA-47wq-cj9q-wpmp
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 549ef11c14b2b05f89220e80cecc41e78be95439
+    entry_ids:
+    - entry-00447
+    - entry-00448
+    - entry-00449
+    num_entries: 3
+    origin: GitHub Advisory Database (reviewed)
+    project: paperclip
+    repo_url: https://github.com/paperclipai/paperclip
+    report_id: GHSA-47WQ-CJ9Q-WPMP
+    source_link: https://github.com/advisories/GHSA-47wq-cj9q-wpmp
+    vuln_ids:
+    - GHSA-47WQ-CJ9Q-WPMP
+    vuln_title: paperclip agent API key endpoints 跨租户 IDOR (GHSA-47wq-cj9q-wpmp)
+  filter: verify == 1

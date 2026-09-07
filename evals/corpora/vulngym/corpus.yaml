@@ -1,0 +1,19 @@
+schema_version: playground.vulngym-corpus/v1
+id: vulngym
+source: vulngym
+entries: data/entries.jsonl
+reports: data/reports.jsonl
+filter:
+  field: verify
+  equals: 1
+project_key: report_id
+case_key: entry_id
+expected_inventory:
+  upstream_reports: 184
+  upstream_entries: 408
+  verified_reports: 178
+  verified_entries: 393
+  repositories: 23
+source_projection:
+  mode: trace-files
+  rationale: Keep immutable source inputs within the Contractor v2 16 MiB artifact limit.

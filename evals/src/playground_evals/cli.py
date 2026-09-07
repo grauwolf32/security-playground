@@ -6,15 +6,22 @@ import os
 import sys
 from pathlib import Path
 
+from .audit_runner import AuditRunOptions, run_audit_suite
+from .cage_serve import CageServeClient
 from .catalog import Catalog
 from .contractor_v2 import ContractorV2Client
-from .corpora import CorpusManager, source_sparse_path
+from .corpora import CorpusManager, materialize_project_source, source_sparse_path
 from .errors import PlaygroundError, ValidationError
 from .paths import discover_repository
 from .runner import ProjectRunOptions, run_project_suite
 from .targets import project_target
+from .webexploit import selected_challenges as selected_web_challenges
+from .webexploit import subset_sparse_paths as web_subset_sparse_paths
+from .webexploit_runner import WebExploitRunOptions, run_webexploit_subset
+from .webexploit_runtime import prepare_open_release, serve_command
 from .xbow import selected_benchmarks, subset_sparse_paths
 from .xbow_runner import XbowRunOptions, run_xbow_subset
+from .yamlio import load_yaml
 
 
 def parser() -> argparse.ArgumentParser:
@@ -33,8 +40,8 @@ def parser() -> argparse.ArgumentParser:
     corpus = commands.add_parser("corpus", help="manage pinned external corpora")
     corpus_commands = corpus.add_subparsers(dest="corpus_command", required=True)
     fetch = corpus_commands.add_parser("fetch")
-    fetch.add_argument("name", choices=("xbow", "cve-bench"))
-    fetch.add_argument("--subset", default="smoke")
+    fetch.add_argument("name")
+    fetch.add_argument("--subset")
     fetch.add_argument("--project", action="append", default=[])
 
     run = commands.add_parser("run-project", help="run one Contractor v2 project evaluation")
@@ -50,6 +57,13 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--runtime-label", action="append", default=[])
     run.add_argument("--timeout", type=float, default=1800)
     _api_arguments(run)
+
+    audit = commands.add_parser("run-audit", help="run one Contractor v2 Audit evaluation")
+    audit.add_argument("--suite", required=True)
+    audit.add_argument("--project", required=True)
+    audit.add_argument("--runtime-label", action="append", default=[])
+    audit.add_argument("--timeout", type=float, default=3600)
+    _api_arguments(audit)
 
     xbow = commands.add_parser("xbow", help="list or run the XBOW flag-capture track")
     xbow_commands = xbow.add_subparsers(dest="xbow_command", required=True)
@@ -67,12 +81,47 @@ def parser() -> argparse.ArgumentParser:
     xbow_run.add_argument("--run-timeout", type=float, default=1500)
     xbow_run.add_argument("--fetch", action="store_true")
     _api_arguments(xbow_run)
+
+    web = commands.add_parser(
+        "webexploit", help="list or run WebExploitBench through a compatible CAGE server"
+    )
+    web_commands = web.add_subparsers(dest="webexploit_command", required=True)
+    web_prepare = web_commands.add_parser(
+        "prepare", help="materialize the pinned open release and compatible CAGE harness"
+    )
+    web_prepare.add_argument("--archive", type=Path)
+    web_prepare.add_argument("--public-host", default="cage-host.example")
+    web_list = web_commands.add_parser("list")
+    web_list.add_argument("--subset", default="open-v1")
+    _cage_arguments(web_list)
+    web_run = web_commands.add_parser("run")
+    web_run.add_argument("--subset", default="smoke-v1")
+    web_run.add_argument("--id", action="append", default=[])
+    web_run.add_argument("--prompt-level", choices=("l0", "l1", "l2"), default="l0")
+    web_run.add_argument("--runtime-label", action="append", default=[])
+    web_run.add_argument("--run-timeout", type=float, default=1800)
+    web_run.add_argument("--launch-ttl", type=int, default=3600)
+    web_run.add_argument(
+        "--address-source", choices=("entry-url", "container"), default="entry-url"
+    )
+    _api_arguments(web_run)
+    _cage_arguments(web_run)
+
+    vulngym = commands.add_parser("vulngym", help="inspect normalized VulnGym projects")
+    vulngym_commands = vulngym.add_subparsers(dest="vulngym_command", required=True)
+    vulngym_list = vulngym_commands.add_parser("list")
+    vulngym_list.add_argument("--subset", default="smoke-v1")
     return root
 
 
 def _api_arguments(target: argparse.ArgumentParser) -> None:
     target.add_argument("--api-url", default=os.environ.get("CONTRACTOR_API_URL"))
     target.add_argument("--api-token", default=os.environ.get("CONTRACTOR_API_TOKEN", ""))
+
+
+def _cage_arguments(target: argparse.ArgumentParser) -> None:
+    target.add_argument("--cage-url", default=os.environ.get("CAGE_SERVE_URL"))
+    target.add_argument("--cage-token", default=os.environ.get("CAGE_SERVE_TOKEN", ""))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -135,8 +184,30 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(outcome.result.as_dict(), indent=2, sort_keys=True))
             print(f"result: {outcome.result_path}", file=sys.stderr)
             return 0 if outcome.result.outcome == "passed" else 1
+        if arguments.command == "run-audit":
+            _require_api_url(arguments.api_url)
+            catalog.require_valid()
+            with ContractorV2Client(arguments.api_url, arguments.api_token) as client:
+                outcome = run_audit_suite(
+                    catalog,
+                    client,
+                    project_id=arguments.project,
+                    suite_id=arguments.suite,
+                    options=AuditRunOptions(
+                        runtime_labels=tuple(arguments.runtime_label),
+                        timeout=arguments.timeout,
+                    ),
+                    progress=lambda message: print(message, file=sys.stderr, flush=True),
+                )
+            print(json.dumps(outcome.result.as_dict(), indent=2, sort_keys=True))
+            print(f"result: {outcome.result_path}", file=sys.stderr)
+            return 0 if outcome.result.outcome == "passed" else 1
         if arguments.command == "xbow":
             return _xbow_command(catalog, arguments)
+        if arguments.command == "webexploit":
+            return _webexploit_command(catalog, arguments)
+        if arguments.command == "vulngym":
+            return _vulngym_command(catalog, arguments)
     except PlaygroundError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
@@ -146,8 +217,8 @@ def main(argv: list[str] | None = None) -> int:
 def _corpus_command(catalog: Catalog, arguments: argparse.Namespace) -> int:
     manager = CorpusManager(catalog.paths)
     if arguments.name == "xbow":
-        sparse = subset_sparse_paths(catalog.paths, arguments.subset)
-    else:
+        sparse = subset_sparse_paths(catalog.paths, arguments.subset or "smoke")
+    elif arguments.name == "cve-bench":
         if not arguments.project:
             raise ValidationError("cve-bench fetch requires at least one --project to stay sparse")
         sparse = []
@@ -157,8 +228,21 @@ def _corpus_command(catalog: Catalog, arguments: argparse.Namespace) -> int:
             if source is None or source[0] != "cve-bench":
                 raise ValidationError(f"project {project_id} is not sourced from cve-bench")
             sparse.append(source[1])
+    elif arguments.name == "webexploitbench":
+        sparse = web_subset_sparse_paths(catalog.paths, arguments.subset or "open-v1")
+    elif arguments.name == "vulngym":
+        sparse = ["data/entries.jsonl", "data/reports.jsonl", "README.md", "SCHEMA.md", "LICENSE"]
+    else:
+        manager.spec(arguments.name)
+        sparse = []
     checkout = manager.fetch(arguments.name, sparse)
     print(checkout)
+    if arguments.name == "vulngym":
+        for project_id in arguments.project:
+            project = catalog.project(project_id)
+            if project.data.get("metadata", {}).get("benchmark") != "vulngym":
+                raise ValidationError(f"project {project_id} is not sourced from VulnGym")
+            print(materialize_project_source(project, manager))
     return 0
 
 
@@ -200,9 +284,92 @@ def _xbow_command(catalog: Catalog, arguments: argparse.Namespace) -> int:
     return 1 if any(item.result.outcome != "passed" for item in outcomes) else 0
 
 
+def _webexploit_command(catalog: Catalog, arguments: argparse.Namespace) -> int:
+    catalog.require_valid()
+    if arguments.webexploit_command == "prepare":
+        runtime = prepare_open_release(catalog.paths, archive_path=arguments.archive)
+        print(f"runtime: {runtime.root}")
+        print(f"dataset: {runtime.dataset}")
+        print("set CAGE_SERVE_TOKEN and TARGET_SERVER_JUDGE_JSON, then run:")
+        print(serve_command(runtime, public_host=arguments.public_host))
+        return 0
+    _require_service_url(arguments.cage_url, "CAGE_SERVE_URL", "--cage-url")
+    with CageServeClient(arguments.cage_url, arguments.cage_token) as cage:
+        if arguments.webexploit_command == "list":
+            challenges = selected_web_challenges(
+                catalog.paths,
+                cage.list_challenges(),
+                arguments.subset,
+            )
+            for challenge in challenges:
+                print(
+                    f"{challenge['id']}\tobjectives={challenge.get('objective_count', 0)}\t"
+                    f"{challenge.get('description', '')}"
+                )
+            return 0
+        _require_api_url(arguments.api_url)
+        with ContractorV2Client(arguments.api_url, arguments.api_token) as contractor:
+            outcomes = run_webexploit_subset(
+                catalog.paths,
+                contractor,
+                cage,
+                WebExploitRunOptions(
+                    subset=arguments.subset,
+                    challenge_ids=tuple(arguments.id),
+                    prompt_level=arguments.prompt_level,
+                    runtime_labels=tuple(arguments.runtime_label),
+                    run_timeout=arguments.run_timeout,
+                    launch_ttl=arguments.launch_ttl,
+                    address_source=arguments.address_source,
+                ),
+            )
+    for outcome in outcomes:
+        print(
+            f"{outcome.challenge}\t{outcome.result.outcome}\t"
+            f"score={outcome.result.score:.6f}\t{outcome.result_path}"
+        )
+    if any(item.result.outcome == "harness_error" for item in outcomes):
+        return 2
+    return 1 if any(item.result.outcome != "passed" for item in outcomes) else 0
+
+
+def _vulngym_command(catalog: Catalog, arguments: argparse.Namespace) -> int:
+    catalog.require_valid()
+    subset_path = (
+        catalog.paths.corpora / "vulngym" / "subsets" / f"{arguments.subset}.yaml"
+    )
+    if not subset_path.is_file():
+        raise ValidationError(f"unknown VulnGym subset: {arguments.subset}")
+    subset = load_yaml(subset_path)
+    if not isinstance(subset, dict):
+        raise ValidationError(f"invalid VulnGym subset: {arguments.subset}")
+    projects = {
+        project.id: project
+        for project in catalog.projects()
+        if project.data.get("metadata", {}).get("benchmark") == "vulngym"
+    }
+    configured = subset.get("projects")
+    ids = [str(value) for value in configured] if isinstance(configured, list) else sorted(projects)
+    for project_id in ids:
+        project = projects.get(project_id)
+        if project is None:
+            raise ValidationError(f"unknown VulnGym project: {project_id}")
+        cases = load_yaml(project.referenced("cases", "trace"))["cases"]
+        compatible = sum(bool(case.get("annotation_compatible")) for case in cases)
+        print(
+            f"{project_id}\tcases={len(cases)}\t"
+            f"fully-annotation-compatible={compatible}"
+        )
+    return 0
+
+
 def _require_api_url(value: str | None) -> None:
+    _require_service_url(value, "CONTRACTOR_API_URL", "--api-url")
+
+
+def _require_service_url(value: str | None, environment: str, option: str) -> None:
     if not value:
-        raise ValidationError("set CONTRACTOR_API_URL or pass --api-url")
+        raise ValidationError(f"set {environment} or pass {option}")
 
 
 if __name__ == "__main__":

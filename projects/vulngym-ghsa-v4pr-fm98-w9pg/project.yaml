@@ -1,0 +1,37 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-v4pr-fm98-w9pg
+name: VulnGym GHSA-V4PR-FM98-W9PG
+description: Human-verified VulnGym trace case for n8n at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/n8n-io/n8n
+  revision: e45a4b1073d85d04d6455a4f18482838a7840124
+  sparse_paths:
+  - packages/cli/src/webhooks/webhook-helpers.ts
+  - packages/core/src/binary-data/binary-data.service.ts
+  - packages/nodes-base/nodes/Form/utils/utils.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-V4PR-FM98-W9PG
+  vulnerability_ids:
+  - CVE-2026-21858
+  - GHSA-V4PR-FM98-W9PG
+  upstream_project: n8n
+  repo_url: https://github.com/n8n-io/n8n
+  commit_sha: e45a4b1073d85d04d6455a4f18482838a7840124
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: e45a4b1073d85d04d6455a4f18482838a7840124
+  source_path: data/entries.jsonl
+  report_id: GHSA-V4PR-FM98-W9PG
+  entry_ids:
+  - entry-00087
+  license: CC-BY-4.0

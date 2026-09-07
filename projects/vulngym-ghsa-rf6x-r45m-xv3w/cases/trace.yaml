@@ -1,0 +1,99 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00317
+  intent: Trace externally influenced data beginning at /src/backend/base/langflow/api/v1/api_key.py:44
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/backend/base/langflow/api/v1/api_key.py
+    lines:
+      start: 44
+      end: 44
+    code: '@router.delete("/{api_key_id}", dependencies=[Depends(auth_utils.get_current_active_user)])'
+  expected_trace:
+  - file: /src/backend/base/langflow/api/v1/api_key.py
+    lines:
+      start: 44
+      end: 44
+    code: '@router.delete("/{api_key_id}", dependencies=[Depends(auth_utils.get_current_active_user)])'
+    description: '@router.delete 装饰器将 HTTP DELETE 方法绑定至路径 /{api_key_id}，并通过 dependencies 参数注入 get_current_active_user
+      完成调用者登录态验证。装饰器未将当前用户对象传入函数签名，仅确认已登录即放行请求，构成漏洞链路的网络层入口，使任意已认证用户的删除请求得以在无归属约束的情况下向下流转。'
+    roles:
+    - entrypoint
+  - file: /src/backend/base/langflow/api/v1/api_key.py
+    lines:
+      start: 44
+      end: 48
+    code: "@router.delete(\"/{api_key_id}\", dependencies=[Depends(auth_utils.get_current_active_user)])\n\
+      async def delete_api_key_route(\n    api_key_id: UUID,\n    db: DbSession,\n):"
+    description: delete_api_key_route 函数以 @router.delete 装饰器为起点，接收 api_key_id（UUID）与数据库会话 db 作为参数，但函数签名中未声明
+      current_user，仅由装饰器的 dependencies 在外围完成登录验证。这是调用链从 HTTP 接入层流向业务处理层的起始段，调用者身份信息在此处未被捕获，成为漏洞链路中权限校验缺失的第一节点。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/api/v1/api_key.py
+    lines:
+      start: 50
+      end: 50
+    code: '        await delete_api_key(db, api_key_id)'
+    description: await delete_api_key(db, api_key_id) 是路由层（caller）向 CRUD 层（callee）发起的跨层调用，仅将数据库会话与目标键值作为参数传递，调用者的
+      current_user 身份在此处被彻底丢弃。随后，在调用栈下游的 delete_api_key 将基于不含所有权信息的入参完成全部数据库操作，这次跨层调用使越权删除路径在链路中得以最终贯通。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/services/database/models/api_key/crud.py
+    lines:
+      start: 44
+      end: 49
+    code: "async def delete_api_key(session: AsyncSession, api_key_id: UUID) -> None:\n    api_key = await\
+      \ session.get(ApiKey, api_key_id)\n    if api_key is None:\n        msg = \"API Key not found\"\n\
+      \        raise ValueError(msg)\n    await session.delete(api_key)"
+    description: delete_api_key 作为来自路由层 caller 的被调用方，接收 session 与 api_key_id 后以主键查询加载目标 ApiKey 对象，随后仅检查对象是否为空，若记录存在则直接调用
+      session.delete 执行删除。函数体全程未将 ApiKey.user_id 与任何调用者标识进行比对；作为调用栈的最终 callee，这里是所有权校验缺失兑现为实际数据修改的位置。
+    roles:
+    - trace
+  - file: /src/backend/base/langflow/services/database/models/api_key/crud.py
+    lines:
+      start: 45
+      end: 45
+    code: '    api_key = await session.get(ApiKey, api_key_id)'
+    description: session.get(ApiKey, api_key_id) 以调用方传入的 api_key_id 为唯一查询键，直接从数据库加载对应的 ApiKey 对象，查询过程中不附加任何归属过滤条件。在调用栈下游，这行代码是
+      IDOR 漏洞的核心操作点：只要记录存在便返回成功，后续的 session.delete 随即无条件执行，最终使跨用户删除得以实现。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/backend/base/langflow/services/database/models/api_key/crud.py
+    lines:
+      start: 45
+      end: 45
+    code: '    api_key = await session.get(ApiKey, api_key_id)'
+    description: session.get(ApiKey, api_key_id) 以调用方传入的 api_key_id 为唯一查询键，直接从数据库加载对应的 ApiKey 对象，查询过程中不附加任何归属过滤条件。在调用栈下游，这行代码是
+      IDOR 漏洞的核心操作点：只要记录存在便返回成功，后续的 session.delete 随即无条件执行，最终使跨用户删除得以实现。
+  vulnerability:
+    title: Langflow API Key 删除接口 IDOR 越权漏洞 (CVE-2026-33053)
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-33053
+    - GHSA-RF6X-R45M-XV3W
+    source_link: https://github.com/advisories/GHSA-rf6x-r45m-xv3w
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 36eea7ee9db1ce6119dfd85364f870a219ea2f7c
+    entry_ids:
+    - entry-00317
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: Langflow
+    repo_url: https://github.com/langflow-ai/langflow
+    report_id: GHSA-RF6X-R45M-XV3W
+    source_link: https://github.com/advisories/GHSA-rf6x-r45m-xv3w
+    vuln_ids:
+    - CVE-2026-33053
+    - GHSA-RF6X-R45M-XV3W
+    vuln_title: Langflow API Key 删除接口 IDOR 越权漏洞 (CVE-2026-33053)
+  filter: verify == 1

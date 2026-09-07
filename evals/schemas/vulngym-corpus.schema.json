@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "playground.vulngym-corpus/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "source",
+    "entries",
+    "reports",
+    "filter",
+    "project_key",
+    "case_key",
+    "expected_inventory",
+    "source_projection"
+  ],
+  "properties": {
+    "schema_version": {"const": "playground.vulngym-corpus/v1"},
+    "id": {"const": "vulngym"},
+    "source": {"const": "vulngym"},
+    "entries": {"type": "string", "minLength": 1},
+    "reports": {"type": "string", "minLength": 1},
+    "filter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field", "equals"],
+      "properties": {"field": {"const": "verify"}, "equals": {"const": 1}}
+    },
+    "project_key": {"const": "report_id"},
+    "case_key": {"const": "entry_id"},
+    "expected_inventory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "upstream_reports",
+        "upstream_entries",
+        "verified_reports",
+        "verified_entries",
+        "repositories"
+      ],
+      "properties": {
+        "upstream_reports": {"const": 184},
+        "upstream_entries": {"const": 408},
+        "verified_reports": {"const": 178},
+        "verified_entries": {"const": 393},
+        "repositories": {"const": 23}
+      }
+    },
+    "source_projection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "rationale"],
+      "properties": {
+        "mode": {"const": "trace-files"},
+        "rationale": {"type": "string", "minLength": 1}
+      }
+    }
+  }
+}

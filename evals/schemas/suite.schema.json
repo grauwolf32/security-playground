@@ -3,12 +3,21 @@
   "$id": "playground.suite/v1",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "id", "adapter", "workflow", "run", "scoring"],
+  "required": ["schema_version", "id", "adapter", "scoring"],
   "properties": {
     "schema_version": {"const": "playground.suite/v1"},
     "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"},
-    "adapter": {"const": "contractor-v2"},
+    "adapter": {"enum": ["contractor-v2", "contractor-v2-audit"]},
     "workflow": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*@[1-9][0-9]*$"},
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"},
+        "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}
+      }
+    },
     "corpus": {"type": "string"},
     "exposure": {"enum": ["source", "description_only"]},
     "requires": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
@@ -22,11 +31,92 @@
         "outputs": {"type": "object", "additionalProperties": {"type": "string"}}
       }
     },
+    "audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["inputs"],
+      "properties": {
+        "inputs": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 32,
+          "propertyNames": {"pattern": "^[a-z][a-z0-9_-]{0,63}$"},
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "namespace", "media_type"],
+            "properties": {
+              "from": {
+                "type": "string",
+                "pattern": "^project\\.(source|inputs\\.[a-zA-Z0-9_-]+)$"
+              },
+              "namespace": {
+                "type": "string",
+                "pattern": "^(?!audit-)[a-z][a-z0-9_-]{0,63}$"
+              },
+              "media_type": {"type": "string", "minLength": 1, "maxLength": 255}
+            }
+          }
+        },
+        "scope": {
+          "type": "object",
+          "additionalProperties": false,
+          "maxProperties": 3,
+          "properties": {
+            "objective": {"type": "string", "maxLength": 4096},
+            "target": {"type": "string", "maxLength": 4096},
+            "authorizationScope": {"type": "string", "maxLength": 4096}
+          }
+        }
+      }
+    },
     "scoring": {
       "type": "object",
       "additionalProperties": true,
       "required": ["scorer"],
-      "properties": {"scorer": {"type": "string", "minLength": 1}}
+      "properties": {
+        "scorer": {"type": "string", "minLength": 1},
+        "expected": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"adapter": {"const": "contractor-v2"}}},
+      "then": {
+        "required": ["workflow", "run"],
+        "not": {"anyOf": [{"required": ["profile"]}, {"required": ["audit"]}]}
+      }
+    },
+    {
+      "if": {"properties": {"adapter": {"const": "contractor-v2-audit"}}},
+      "then": {
+        "required": ["profile", "audit"],
+        "not": {"anyOf": [{"required": ["workflow"]}, {"required": ["run"]}]},
+        "properties": {
+          "scoring": {
+            "required": ["expected"],
+            "properties": {
+              "scorer": {"const": "audit-coverage@1"},
+              "expected": {"pattern": "^project\\.ground_truth\\.[a-zA-Z0-9_-]+$"},
+              "thresholds": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "item_precision": {"type": "number", "minimum": 0, "maximum": 1},
+                  "item_recall": {"type": "number", "minimum": 0, "maximum": 1},
+                  "verdict_accuracy": {"type": "number", "minimum": 0, "maximum": 1},
+                  "evidence_recall": {"type": "number", "minimum": 0, "maximum": 1},
+                  "expected_gap_recall": {"type": "number", "minimum": 0, "maximum": 1}
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

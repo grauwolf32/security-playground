@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "playground.project-subset/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "description"],
+  "properties": {
+    "schema_version": {"const": "playground.project-subset/v1"},
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"},
+    "description": {"type": "string", "minLength": 1},
+    "projects": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "^vulngym-[a-z0-9-]+$"},
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "discover": {"const": true}
+  },
+  "oneOf": [
+    {"required": ["projects"], "not": {"required": ["discover"]}},
+    {"required": ["discover"], "not": {"required": ["projects"]}}
+  ]
+}

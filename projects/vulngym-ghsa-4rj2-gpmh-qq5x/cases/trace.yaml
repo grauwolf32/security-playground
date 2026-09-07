@@ -1,0 +1,167 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00143
+  intent: Trace externally influenced data beginning at /extensions/voice-call/src/providers/twilio.ts:239
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /extensions/voice-call/src/providers/twilio.ts
+    lines:
+      start: 239
+      end: 239
+    code: '      from: params.get("From") || undefined,'
+  expected_trace:
+  - file: /extensions/voice-call/src/providers/twilio.ts
+    lines:
+      start: 239
+      end: 239
+    code: '      from: params.get("From") || undefined,'
+    description: normalizeEvent 函数从入站 Twilio 请求体中读取 From 参数作为主叫号码；当 From 字段缺失时，|| undefined 表达式将空值静默转为
+      undefined，而非拒绝该呼叫。NormalizedEvent 的 from 字段由此持有 undefined，成为未受校验的污点注入起点，奠定了后续白名单绕过链路的初始条件。
+    roles:
+    - entrypoint
+    - trace
+  - file: /extensions/voice-call/src/webhook.ts
+    lines:
+      start: 240
+      end: 240
+    code: '    const verification = this.provider.verifyWebhook(ctx);'
+    description: verifyWebhook 对 Twilio 请求执行 HMAC 签名校验，确认请求来自 Twilio 平台，但校验范围仅限于签名合法性，不涵盖 From 字段的存在性或有效性。随后，携带
+      undefined from 的 NormalizedEvent 在通过签名验证后被视为合法请求继续流转；这一步骤是污点路径上的漏检节点，平台层验证的通过并不等同于主叫号码的有效性确认。
+    roles:
+    - trace
+  - file: /extensions/voice-call/src/webhook.ts
+    lines:
+      start: 254
+      end: 254
+    code: '        this.manager.processEvent(event);'
+    description: processEvent 将携带 undefined from 字段的 NormalizedEvent 跨模块传递给 CallManager，完成污点从 webhook
+      处理层向业务逻辑层的边界穿越。在调用栈下游，事件对象被原样交付，整个传递过程中没有任何环节对 from 执行非空校验；这一步骤是污点传播路径的模块间跳转节点，使漏洞从入口层蔓延至权限判断逻辑。
+    roles:
+    - trace
+  - file: /extensions/voice-call/src/manager.ts
+    lines:
+      start: 477
+      end: 477
+    code: '        const normalized = from?.replace(/\D/g, "") || "";'
+    description: 跨模块传递后，from?.replace 以可选链方式处理 from 字段：当 from 为 undefined 时整个替换表达式求值为 undefined，紧跟的逻辑或操作符将其最终固化为空字符串并赋给
+      normalized。此步骤是污点物化的直接触发点——上游注入的 undefined 在此转变为触发认证绕过的具体值，使后续白名单比较逻辑失效。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /extensions/voice-call/src/manager.ts
+    lines:
+      start: 477
+      end: 477
+    code: '        const normalized = from?.replace(/\D/g, "") || "";'
+    description: from?.replace 与逻辑或的组合在 from 为 undefined 时将主叫号码规范化为空字符串 normalized，白名单绕过在此处实际发生：normalized
+      为空时，endsWith 检查对白名单中任意条目恒成立，shouldAcceptInbound 因此无条件放行入站呼叫。缺失的非空前置检查是漏洞根因，这一步骤是整条链路中访问控制实质失效的核心锚点。
+  vulnerability:
+    title: openclaw voice-call extension inbound allowlist authentication bypass (CVE-2026-28446) - manager.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTH-BYPASS(身份认证绕过)
+    ids:
+    - CVE-2026-28446
+    - GHSA-4RJ2-GPMH-QQ5X
+    source_link: https://github.com/advisories/GHSA-4rj2-gpmh-qq5x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00144
+  intent: Trace externally influenced data beginning at /extensions/voice-call/src/manager.ts:463 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /extensions/voice-call/src/manager.ts
+    lines:
+      start: 463
+      end: 463
+    code: '  private shouldAcceptInbound(from: string | undefined): boolean {'
+  expected_trace:
+  - file: /extensions/voice-call/src/manager.ts
+    lines:
+      start: 463
+      end: 463
+    code: '  private shouldAcceptInbound(from: string | undefined): boolean {'
+    description: shouldAcceptInbound 是 processEvent 调用链上负责入站鉴权的私有方法，接受来电方号码作为 from 参数（类型允许 undefined）。方法签名层面未对
+      undefined 做任何限制，为后续空值规范化绕过漏洞的触发提供了前提条件，是整条白名单鉴权链路的入口——两处缺陷（空 caller ID 绕过与号码后缀欺骗）均在该方法体内激活。
+    roles:
+    - entrypoint
+    - trace
+  - file: /extensions/voice-call/src/manager.ts
+    lines:
+      start: 464
+      end: 464
+    code: '    const { inboundPolicy: policy, allowFrom } = this.config;'
+    description: 从 this.config 解构出 inboundPolicy（记为 policy）与 allowFrom，分别确定后续策略分支走向与白名单号码列表。随后进入 switch(policy)
+      判断：此时 from 参数尚未经过任何空值或格式校验，若 policy 匹配 allowlist 或 pairing，将立即进入含两处缺陷的核心鉴权块。
+    roles:
+    - trace
+  - file: /extensions/voice-call/src/manager.ts
+    lines:
+      start: 475
+      end: 475
+    code: '      case "allowlist":'
+    description: case allowlist 与 case pairing 共用同一代码块，是两处鉴权缺陷的激活路径。进入该分支后，from 经 replace 去除非数字字符赋值给 normalized，若
+      from 为 undefined 则 normalized 为空字符串，随后 endsWith 空字符串对 allowFrom 中任意非空条目恒为 true；双向后缀匹配还允许末位数字与白名单号码相同的来电方通过校验。
+    roles:
+    - trace
+  - file: /extensions/voice-call/src/manager.ts
+    lines:
+      start: 482
+      end: 482
+    code: '        const status = allowed ? "accepted" : "rejected";'
+    description: const status 将 allowed 的布尔值格式化为日志字符串，标记本次鉴权决策结果。若空 caller ID 或号码后缀欺骗导致 allowed 错误为 true，status
+      被赋值为 accepted 并写入 console.log；此时鉴权结果已确定且不可逆，在调用栈下游 return allowed 将把该错误决策传回调用方。
+    roles:
+    - trace
+  - file: /extensions/voice-call/src/manager.ts
+    lines:
+      start: 486
+      end: 486
+    code: '        return allowed;'
+    description: return allowed 将最终鉴权决策从 shouldAcceptInbound 返回至 processEvent，结束本次鉴权子调用。若来电方利用空 caller
+      ID 使 normalized.endsWith 恒为 true 或利用号码后缀欺骗命中白名单条目，allowed 为 true，processEvent 随后调用 createInboundCall
+      建立未授权入站通话，漏洞利用在此完成闭环。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /extensions/voice-call/src/manager.ts
+    lines:
+      start: 486
+      end: 486
+    code: '        return allowed;'
+    description: return allowed 是 shouldAcceptInbound 方法的最终返回语句，将鉴权布尔值从该方法传回 processEvent。若上游的空值规范化或后缀匹配逻辑将
+      allowed 错误置为 true，processEvent 将据此调用 createInboundCall 为未授权来电者建立通话记录——这是错误鉴权决策离开本方法并产生实际危害的出口节点。
+  vulnerability:
+    title: openclaw voice-call extension inbound allowlist authentication bypass (CVE-2026-28446) - manager.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTH-BYPASS(身份认证绕过)
+    ids:
+    - CVE-2026-28446
+    - GHSA-4RJ2-GPMH-QQ5X
+    source_link: https://github.com/advisories/GHSA-4rj2-gpmh-qq5x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: fc40ba8e7eb1345afdb1c8d274219cd702b73354
+    entry_ids:
+    - entry-00143
+    - entry-00144
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-4RJ2-GPMH-QQ5X
+    source_link: https://github.com/advisories/GHSA-4rj2-gpmh-qq5x
+    vuln_ids:
+    - CVE-2026-28446
+    - GHSA-4RJ2-GPMH-QQ5X
+    vuln_title: openclaw voice-call extension inbound allowlist authentication bypass (CVE-2026-28446)
+  filter: verify == 1

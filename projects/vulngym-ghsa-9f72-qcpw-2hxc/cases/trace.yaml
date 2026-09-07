@@ -1,0 +1,96 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00215
+  intent: Trace externally influenced data beginning at /src/agents/pi-embedded-runner/run/attempt.ts:1082
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/agents/pi-embedded-runner/run/attempt.ts
+    lines:
+      start: 1082
+      end: 1082
+    code: '          const imageResult = await detectAndLoadPromptImages({'
+  expected_trace:
+  - file: /src/agents/pi-embedded-runner/run/attempt.ts
+    lines:
+      start: 1082
+      end: 1082
+    code: '          const imageResult = await detectAndLoadPromptImages({'
+    description: 漏洞入口点。attempt.ts 在执行代理任务时调用 detectAndLoadPromptImages，发起 prompt 图片自动加载流程；当 tools.fs.workspaceOnly=true
+      已启用时，此处未向下游传递任何工作区范围约束，导致后续路径解析阶段对沙箱外路径不设防。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/agents/pi-embedded-runner/run/images.ts
+    lines:
+      start: 78
+      end: 78
+    code: 'export function detectImageReferences(prompt: string): DetectedImageRef[] {'
+    description: 从 attempt.ts 流入 detectImageReferences：该函数扫描 prompt 字符串，用正则提取所有图片路径引用并返回 DetectedImageRef
+      列表；攻击者构造的工作区外路径在此被正常识别为合法引用，继续向下传递。
+    roles:
+    - trace
+  - file: /src/agents/pi-embedded-runner/run/images.ts
+    lines:
+      start: 356
+      end: 356
+    code: 'export async function detectAndLoadPromptImages(params: {'
+    description: detectImageReferences 返回引用列表后，控制流回到 detectAndLoadPromptImages：该函数作为总协调器，遍历提取到的引用并逐一调用
+      loadImageFromRef；其中 sandbox bridge 被透传而不附加 workspaceOnly 约束，越界路径得以继续深入。
+    roles:
+    - trace
+  - file: /src/agents/pi-embedded-runner/run/images.ts
+    lines:
+      start: 179
+      end: 179
+    code: export async function loadImageFromRef(
+    description: 从 detectAndLoadPromptImages 流入 loadImageFromRef：该函数负责单个图片引用的实际加载，接收 ref 与 sandbox options
+      后直接进入路径解析阶段；既不检查 workspaceOnly 标志，也不断言目标路径是否在工作区内，为下一步 resolvePath 调用开放了越界通道。
+    roles:
+    - trace
+  - file: /src/agents/pi-embedded-runner/run/images.ts
+    lines:
+      start: 200
+      end: 200
+    code: '          const resolved = options.sandbox.bridge.resolvePath({'
+    description: 调用链终点。loadImageFromRef 在此调用 sandbox.bridge.resolvePath 将图片引用解析为宿主机路径；缺少工作区范围断言导致沙箱外路径被正常解析，后续读取操作直接获取文件内容并以
+      base64 形式送入视觉模型，完成漏洞利用闭环。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/agents/pi-embedded-runner/run/images.ts
+    lines:
+      start: 200
+      end: 200
+    code: '          const resolved = options.sandbox.bridge.resolvePath({'
+    description: 关键缺陷处。sandbox bridge 的 resolvePath 仅将引用路径映射为宿主机绝对路径，不执行工作区边界校验；在 tools.fs.workspaceOnly=true
+      场景下，此处缺失对解析结果是否位于 workspace root 以内的断言，工作区外文件路径因此被顺利解析并在后续步骤中读取为 base64。
+  vulnerability:
+    title: OpenClaw 原生 Prompt 图片自动加载绕过 workspaceOnly 沙箱限制
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - GHSA-9F72-QCPW-2HXC
+    source_link: https://github.com/advisories/GHSA-9f72-qcpw-2hxc
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: c3680c227798263fea3a8178ee53d9d388e19d94
+    entry_ids:
+    - entry-00215
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw/openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-9F72-QCPW-2HXC
+    source_link: https://github.com/advisories/GHSA-9f72-qcpw-2hxc
+    vuln_ids:
+    - GHSA-9F72-QCPW-2HXC
+    vuln_title: OpenClaw 原生 Prompt 图片自动加载绕过 workspaceOnly 沙箱限制
+  filter: verify == 1

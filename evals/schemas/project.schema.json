@@ -40,6 +40,18 @@
             },
             "exclude": {"$ref": "#/$defs/stringArray"}
           }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "url", "revision"],
+          "properties": {
+            "kind": {"const": "git-repository"},
+            "url": {"type": "string", "pattern": "^https://"},
+            "revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+            "sparse_paths": {"$ref": "#/$defs/stringArray"},
+            "exclude": {"$ref": "#/$defs/stringArray"}
+          }
         }
       ]
     },

@@ -1,0 +1,120 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00291
+  intent: Trace externally influenced data beginning at /src/gateway/server-methods/devices.ts:149 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-methods/devices.ts
+    lines:
+      start: 149
+      end: 149
+    code: '  "device.token.rotate": async ({ params, respond, context }) => {'
+  expected_trace:
+  - file: /src/gateway/server-methods/devices.ts
+    lines:
+      start: 149
+      end: 149
+    code: '  "device.token.rotate": async ({ params, respond, context }) => {'
+    description: device.token.rotate handler 在此声明入口；解构参数中仅含 params、respond、context，未引入 client 对象，导致调用方的连接会话权限集（client.connect.scopes）在整个
+      handler 作用域内不可见，权限上界约束在此层先天缺失。
+    roles:
+    - entrypoint
+  - file: /src/gateway/server-methods.ts
+    lines:
+      start: 51
+      end: 51
+    code: '  const scopes = client.connect.scopes ?? [];'
+    description: 调度层首先从 client.connect.scopes 读取调用方的真实权限集，赋值给局部变量 scopes；这是整条链路中唯一持有调用方权限上界的位置，但该变量仅在调度函数内部使用，未作为参数向下传递给
+      handler。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods.ts
+    lines:
+      start: 61
+      end: 61
+    code: '  const scopeAuth = authorizeOperatorScopesForMethod(method, scopes);'
+    description: 随后调度层调用 authorizeOperatorScopesForMethod，以 scopes 与方法名做准入校验，确认调用方持有触达 device.token.rotate
+      所需的最低 scope 即放行；此处仅验证调用方能否调用该方法，并不约束 handler 在铸造新令牌时目标 scopes 的上界。
+    roles:
+    - trace
+  - file: /src/gateway/method-scopes.ts
+    lines:
+      start: 48
+      end: 48
+    code: '    "device.token.rotate",'
+    description: method-scopes.ts 将 device.token.rotate 注册在 PAIRING_SCOPE 分组下，意味着持有 operator.pairing 这一低权限
+      scope 的调用方即可通过上一步的准入检查，从而进入 handler 执行路径。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/devices.ts
+    lines:
+      start: 163
+      end: 163
+    code: '    const { deviceId, role, scopes } = params as {'
+    description: handler 内部紧接着对 params 做类型断言并解构，其中 scopes 字段直接取自调用方提交的请求体，类型为可选字符串数组；由于 handler 签名不含 client，此处无任何外部约束，调用方可将
+      scopes 填写为任意权限值。
+    roles:
+    - trace
+  - file: /src/infra/device-pairing.ts
+    lines:
+      start: 592
+      end: 592
+    code: '    const approvedScopes = normalizeDeviceAuthScopes('
+    description: rotateDeviceToken 内部对 requestedScopes 与 device.approvedScopes 分别规范化后执行子集校验（scopesAllowWithImplications），只要所请求的
+      scopes 不超过目标设备已批准范围即通过；全程没有引入调用方权限集做第二重上界比较，校验逻辑在此出现结构性缺口。
+    roles:
+    - trace
+  - file: /src/infra/device-pairing.ts
+    lines:
+      start: 599
+      end: 599
+    code: '    const next = buildDeviceAuthToken({'
+    description: 通过子集校验后，buildDeviceAuthToken 以 requestedScopes 作为 scopes 字段直接构造新设备认证令牌；调用方指定的高权限 scopes
+      在此被无条件铸入令牌，权限提升最终在此落地生效。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/devices.ts
+    lines:
+      start: 168
+      end: 168
+    code: '    const entry = await rotateDeviceToken({ deviceId, role, scopes });'
+    description: rotateDeviceToken 以调用方经 params 注入的 scopes 为直接入参触发令牌铸造，此时既无调用方权限集作为上界传入，亦无任何截断，最终导致提权
+      scopes 被写入新令牌。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/server-methods/devices.ts
+    lines:
+      start: 168
+      end: 168
+    code: '    const entry = await rotateDeviceToken({ deviceId, role, scopes });'
+    description: rotateDeviceToken 以调用方经 params 注入的 scopes 为直接入参触发令牌铸造，此时既无调用方权限集作为上界传入，亦无任何截断，最终导致提权
+      scopes 被写入新令牌。
+  vulnerability:
+    title: openclaw device.token.rotate 缺少调用方权限范围约束导致 operator.pairing -> operator.admin 权限提升
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - GHSA-4JPW-HJ22-2XMC
+    source_link: https://github.com/advisories/GHSA-4jpw-hj22-2xmc
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 04e103d10ef7601b05fe1e253a1576d093dfdcf2
+    entry_ids:
+    - entry-00291
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-4JPW-HJ22-2XMC
+    source_link: https://github.com/advisories/GHSA-4jpw-hj22-2xmc
+    vuln_ids:
+    - GHSA-4JPW-HJ22-2XMC
+    vuln_title: openclaw device.token.rotate 缺少调用方权限范围约束导致 operator.pairing -> operator.admin 权限提升
+  filter: verify == 1

@@ -1,0 +1,36 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-hv53-3329-vmrm
+name: VulnGym GHSA-HV53-3329-VMRM
+description: Human-verified VulnGym trace case for n8n at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/n8n-io/n8n
+  revision: 24af748fd3c809920afddfe58bf99c7fce6063d9
+  sparse_paths:
+  - packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-HV53-3329-VMRM
+  vulnerability_ids:
+  - CVE-2026-25056
+  - GHSA-HV53-3329-VMRM
+  upstream_project: n8n
+  repo_url: https://github.com/n8n-io/n8n
+  commit_sha: 24af748fd3c809920afddfe58bf99c7fce6063d9
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 24af748fd3c809920afddfe58bf99c7fce6063d9
+  source_path: data/entries.jsonl
+  report_id: GHSA-HV53-3329-VMRM
+  entry_ids:
+  - entry-00112
+  - entry-00113
+  license: CC-BY-4.0

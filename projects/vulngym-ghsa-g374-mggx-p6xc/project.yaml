@@ -1,0 +1,37 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-g374-mggx-p6xc
+name: VulnGym GHSA-G374-MGGX-P6XC
+description: Human-verified VulnGym trace case for openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: 566fb73d9da2d73c0be0d9b8e5b762e4dcd8e81d
+  sparse_paths:
+  - src/gateway/role-policy.ts
+  - src/gateway/server/ws-connection/auth-context.ts
+  - src/gateway/server/ws-connection/connect-policy.ts
+  - src/gateway/server/ws-connection/message-handler.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-G374-MGGX-P6XC
+  vulnerability_ids:
+  - GHSA-G374-MGGX-P6XC
+  upstream_project: openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: 566fb73d9da2d73c0be0d9b8e5b762e4dcd8e81d
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 566fb73d9da2d73c0be0d9b8e5b762e4dcd8e81d
+  source_path: data/entries.jsonl
+  report_id: GHSA-G374-MGGX-P6XC
+  entry_ids:
+  - entry-00458
+  license: CC-BY-4.0

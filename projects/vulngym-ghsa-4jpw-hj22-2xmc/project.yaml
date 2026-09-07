@@ -1,0 +1,37 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-4jpw-hj22-2xmc
+name: VulnGym GHSA-4JPW-HJ22-2XMC
+description: Human-verified VulnGym trace case for openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: 04e103d10ef7601b05fe1e253a1576d093dfdcf2
+  sparse_paths:
+  - src/gateway/method-scopes.ts
+  - src/gateway/server-methods.ts
+  - src/gateway/server-methods/devices.ts
+  - src/infra/device-pairing.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-4JPW-HJ22-2XMC
+  vulnerability_ids:
+  - GHSA-4JPW-HJ22-2XMC
+  upstream_project: openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: 04e103d10ef7601b05fe1e253a1576d093dfdcf2
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 04e103d10ef7601b05fe1e253a1576d093dfdcf2
+  source_path: data/entries.jsonl
+  report_id: GHSA-4JPW-HJ22-2XMC
+  entry_ids:
+  - entry-00291
+  license: CC-BY-4.0

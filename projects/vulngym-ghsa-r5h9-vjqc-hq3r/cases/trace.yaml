@@ -1,0 +1,213 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00140
+  intent: Trace externally influenced data beginning at /extensions/nextcloud-talk/src/monitor.ts:81 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /extensions/nextcloud-talk/src/monitor.ts
+    lines:
+      start: 81
+      end: 81
+    code: '  const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {'
+  expected_trace:
+  - file: /extensions/nextcloud-talk/src/monitor.ts
+    lines:
+      start: 81
+      end: 81
+    code: '  const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {'
+    description: createServer 异步回调在 monitor.ts 中注册为插件对外暴露的 HTTP 端点处理函数，负责接收 Nextcloud Talk 服务端推送的 webhook
+      请求。原始请求体在此处进入系统，其中包含 payload.actor.name 所承载的可变显示名称，整条从外部输入到白名单校验的数据流由此起始，后续所有解析与策略判断均以该回调内获取的请求数据为源头。
+    roles:
+    - entrypoint
+    - trace
+  - file: /extensions/nextcloud-talk/src/monitor.ts
+    lines:
+      start: 52
+      end: 61
+    code: "  return {\n    messageId: String(payload.object.id),\n    roomToken: payload.target.id,\n\
+      \    roomName: payload.target.name,\n    senderId: payload.actor.id,\n    senderName: payload.actor.name,\n\
+      \    text: payload.object.content || payload.object.name || \"\",\n    mediaType: payload.object.mediaType\
+      \ || \"text/plain\",\n    timestamp: Date.now(),\n    isGroupChat,"
+    description: 'parseWebhookPayload 内部返回值构造段，承接 createServer 回调（caller）对该函数的调用，将原始 payload 字段转化为结构化消息对象（callee
+      产出）。其中 senderName: payload.actor.name 将 Nextcloud 提供的可变显示名称直接写入返回结构，使其经由 message.senderName 向下游传播；该步骤是
+      actor.name 从原始 payload 首次映射为结构化身份字段的关键转化节点。'
+    roles:
+    - trace
+  - file: /extensions/nextcloud-talk/src/inbound.ts
+    lines:
+      start: 79
+      end: 79
+    code: '  const senderName = message.senderName;'
+    description: inbound.ts 消息处理函数从 caller 侧传入的 message 对象中取出 senderName 字段，赋予局部变量，完成从上层消息容器（caller 视角）到
+      inbound 处理逻辑内部（callee 视角）的字段提取段。经 parseWebhookPayload 写入的 actor.name 派生值此刻落入局部变量 senderName，此后该变量将作为
+      DM 和群组准入检查中实际传递给策略函数的身份凭据。
+    roles:
+    - trace
+  - file: /extensions/nextcloud-talk/src/inbound.ts
+    lines:
+      start: 158
+      end: 162
+    code: "      const dmAllowed = resolveNextcloudTalkAllowlistMatch({\n        allowFrom: effectiveAllowFrom,\n\
+      \        senderId,\n        senderName,\n      }).allowed;"
+    description: inbound.ts DM 分支中，inbound 处理函数（caller）向 resolveNextcloudTalkAllowlistMatch（callee）发起调用，将
+      effectiveAllowFrom、senderId 与局部变量 senderName 一并传入，完成从消息处理层到策略层的参数移交段。dmAllowed 绑定返回值的 allowed 字段；未经身份不变性约束的
+      senderName 在此处作为参数注入策略函数，成为最终触发白名单误判的直接输入来源。
+    roles:
+    - trace
+  - file: /extensions/nextcloud-talk/src/policy.ts
+    lines:
+      start: 29
+      end: 33
+    code: "export function resolveNextcloudTalkAllowlistMatch(params: {\n  allowFrom: Array<string | number>\
+      \ | undefined;\n  senderId: string;\n  senderName?: string | null;\n}): AllowlistMatch<\"wildcard\"\
+      \ | \"id\" | \"name\"> {"
+    description: 'resolveNextcloudTalkAllowlistMatch 函数签名是从 inbound.ts 调用方（caller）到 policy.ts 策略函数入口（callee）的接受端，标志着参数从消息处理层流入策略层。形参
+      senderName?: string | null 以可选类型声明接收显示名称，allowFrom 数组与 senderId 字符串同时进入；函数在此取得对输入数据的控制权，后续名称匹配逻辑是否引发授权误判由此展开。'
+    roles:
+    - trace
+  - file: /extensions/nextcloud-talk/src/policy.ts
+    lines:
+      start: 45
+      end: 48
+    code: "  const senderName = params.senderName ? normalizeAllowEntry(params.senderName) : \"\";\n \
+      \ if (senderName && allowFrom.includes(senderName)) {\n    return { allowed: true, matchKey: senderName,\
+      \ matchSource: \"name\" };\n  }"
+    description: resolveNextcloudTalkAllowlistMatch 函数体内的名称匹配终端段，承接签名处收到的 params.senderName；normalizeAllowEntry
+      对其规范化后赋给局部 senderName，随即由 allowFrom.includes(senderName) 执行白名单包含检查，即 critical_operation 所在行。从 inbound.ts
+      caller 传入的显示名称值在此处被直接用于访问控制判断，名称命中白名单时返回 allowed 为 true，传播链在此终结并触发绕过。
+    roles:
+    - trace
+  - file: /extensions/nextcloud-talk/src/policy.ts
+    lines:
+      start: 46
+      end: 46
+    code: '  if (senderName && allowFrom.includes(senderName)) {'
+    description: allowFrom.includes(senderName) 在 policy.ts 中执行白名单包含检查，senderName 非空且命中列表时分支为真，函数随即返回
+      allowed 为 true 并将 matchSource 标记为 name。该条件判断以可变显示名称作为唯一依据完成准入决策，在 senderId 未能匹配后无需任何附加验证即可放行，是整条伪造链路中缺少不变性约束的精确触发点。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /extensions/nextcloud-talk/src/policy.ts
+    lines:
+      start: 46
+      end: 46
+    code: '  if (senderName && allowFrom.includes(senderName)) {'
+    description: allowFrom.includes(senderName) 在 policy.ts 中执行白名单包含检查，senderName 非空且命中列表时分支为真，函数随即返回
+      allowed 为 true 并将 matchSource 标记为 name。该条件判断以可变显示名称作为唯一依据完成准入决策，在 senderId 未能匹配后无需任何附加验证即可放行，是整条伪造链路中缺少不变性约束的精确触发点。
+  vulnerability:
+    title: '@openclaw/nextcloud-talk 白名单校验接受可变显示名称导致认证绕过 (CVE-2026-28474) - policy.ts'
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-28474
+    - GHSA-R5H9-VJQC-HQ3R
+    source_link: https://github.com/advisories/GHSA-r5h9-vjqc-hq3r
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00141
+  intent: Trace externally influenced data beginning at /extensions/nextcloud-talk/src/inbound.ts:57 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /extensions/nextcloud-talk/src/inbound.ts
+    lines:
+      start: 57
+      end: 57
+    code: 'export async function handleNextcloudTalkInbound(params: {'
+  expected_trace:
+  - file: /extensions/nextcloud-talk/src/inbound.ts
+    lines:
+      start: 57
+      end: 57
+    code: 'export async function handleNextcloudTalkInbound(params: {'
+    description: handleNextcloudTalkInbound 是 Nextcloud Talk webhook 请求的入口函数，负责解析来自 Nextcloud 服务器的消息载荷，将
+      actor.id 提取为 senderId、actor.name 提取为 senderName，并将二者向下游策略层传递。这是漏洞利用链的起点——可变的 senderName 字段从此处进入调用链，后续策略代码将其与不可变的
+      senderId 同等对待用于白名单校验。
+    roles:
+    - entrypoint
+    - trace
+  - file: /extensions/nextcloud-talk/src/inbound.ts
+    lines:
+      start: 140
+      end: 140
+    code: '  if (isGroup) {'
+    description: 控制流在 handleNextcloudTalkInbound 内部推进至分支判断节点，通过检查 isGroup 标志决定进入群组策略评估分支。由此调用链从入口层转向群组专用路径，senderId
+      和 senderName 连同 groupPolicy 等上下文参数即将被传递给群组策略校验函数。
+    roles:
+    - trace
+  - file: /extensions/nextcloud-talk/src/inbound.ts
+    lines:
+      start: 141
+      end: 147
+    code: "    const groupAllow = resolveNextcloudTalkGroupAllow({\n      groupPolicy,\n      outerAllowFrom:\
+      \ effectiveGroupAllowFrom,\n      innerAllowFrom: roomAllowFrom,\n      senderId,\n      senderName,\n\
+      \    });"
+    description: 调用链由 inbound.ts 的群组分支发起跨文件调用，将控制权和 outerAllowFrom、innerAllowFrom、senderId、senderName
+      等参数一并交给 policy.ts 中的 resolveNextcloudTalkGroupAllow。这是 caller 到 callee 的第一次文件间跳转，senderName 随此次调用进入策略模块，脱离入口层的掌控。
+    roles:
+    - trace
+  - file: /extensions/nextcloud-talk/src/policy.ts
+    lines:
+      start: 130
+      end: 136
+    code: "export function resolveNextcloudTalkGroupAllow(params: {\n  groupPolicy: GroupPolicy;\n  outerAllowFrom:\
+      \ Array<string | number> | undefined;\n  innerAllowFrom: Array<string | number> | undefined;\n \
+      \ senderId: string;\n  senderName?: string | null;\n}): { allowed: boolean; outerMatch: AllowlistMatch;\
+      \ innerMatch: AllowlistMatch } {"
+    description: resolveNextcloudTalkGroupAllow 在 policy.ts 侧接收来自 inbound.ts 的群组策略调用，其函数签名同时声明不可变的 senderId
+      与可选的 senderName，返回包含 outerMatch 和 innerMatch 的复合判定结果。控制流在此完全交由策略层处理，函数内部随即对 outerAllowFrom 和 innerAllowFrom
+      分别执行匹配运算，senderName 的存在使两次匹配均面临身份误判风险。
+    roles:
+    - trace
+  - file: /extensions/nextcloud-talk/src/policy.ts
+    lines:
+      start: 150
+      end: 154
+    code: "  const outerMatch = resolveNextcloudTalkAllowlistMatch({\n    allowFrom: params.outerAllowFrom,\n\
+      \    senderId: params.senderId,\n    senderName: params.senderName,\n  });"
+    description: 调用链在 resolveNextcloudTalkGroupAllow 内部到达终态操作节点，以对 outerAllowFrom 的匹配调用形式体现：resolveNextcloudTalkAllowlistMatch
+      被调用时同时接收 senderId 和 senderName 两个参数，将不可变用户标识与可变显示名称并列送入匹配逻辑。这是整条调用路径中访问控制绕过的直接触发点，标志着来自 inbound.ts
+      的身份数据完成向策略判定的最终交付。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /extensions/nextcloud-talk/src/policy.ts
+    lines:
+      start: 150
+      end: 154
+    code: "  const outerMatch = resolveNextcloudTalkAllowlistMatch({\n    allowFrom: params.outerAllowFrom,\n\
+      \    senderId: params.senderId,\n    senderName: params.senderName,\n  });"
+    description: resolveNextcloudTalkAllowlistMatch 在此处被调用，以 outerAllowFrom 为白名单、senderId 为主身份标识进行匹配，同时将
+      senderName 作为可选参数一并传入。这是漏洞链中最关键的决策点：两种性质不同的身份字段被并列提交给匹配逻辑，当 senderId 未命中时 senderName 可作为备用凭据，从而直接开启绕过白名单校验的路径。
+  vulnerability:
+    title: '@openclaw/nextcloud-talk 白名单校验接受可变显示名称导致认证绕过 (CVE-2026-28474) - policy.ts'
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-28474
+    - GHSA-R5H9-VJQC-HQ3R
+    source_link: https://github.com/advisories/GHSA-r5h9-vjqc-hq3r
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: bbe9cb30224af989782d42d6de8e8053abaee51b
+    entry_ids:
+    - entry-00140
+    - entry-00141
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: '@openclaw/nextcloud-talk'
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-R5H9-VJQC-HQ3R
+    source_link: https://github.com/advisories/GHSA-r5h9-vjqc-hq3r
+    vuln_ids:
+    - CVE-2026-28474
+    - GHSA-R5H9-VJQC-HQ3R
+    vuln_title: '@openclaw/nextcloud-talk 白名单校验接受可变显示名称导致认证绕过 (CVE-2026-28474)'
+  filter: verify == 1

@@ -1,0 +1,41 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-2p9h-rqjw-gm92
+name: VulnGym GHSA-2P9H-RQJW-GM92
+description: Human-verified VulnGym trace case for n8n at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/n8n-io/n8n
+  revision: 3af9095245be3aaad6bc16622f379f79c6c6068f
+  sparse_paths:
+  - packages/@n8n/nodes-langchain/nodes/trigger/ChatTrigger/ChatTrigger.node.ts
+  - packages/@n8n/nodes-langchain/nodes/trigger/ChatTrigger/templates.ts
+  - packages/cli/src/webhooks/webhook-helpers.ts
+  - packages/cli/src/webhooks/webhook-request-handler.ts
+  - packages/nodes-base/nodes/Form/utils/utils.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-2P9H-RQJW-GM92
+  vulnerability_ids:
+  - CVE-2026-27578
+  - GHSA-2P9H-RQJW-GM92
+  upstream_project: n8n
+  repo_url: https://github.com/n8n-io/n8n
+  commit_sha: 3af9095245be3aaad6bc16622f379f79c6c6068f
+  verified_entries: 3
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 3af9095245be3aaad6bc16622f379f79c6c6068f
+  source_path: data/entries.jsonl
+  report_id: GHSA-2P9H-RQJW-GM92
+  entry_ids:
+  - entry-00189
+  - entry-00190
+  - entry-00191
+  license: CC-BY-4.0

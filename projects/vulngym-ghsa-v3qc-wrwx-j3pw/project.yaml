@@ -1,0 +1,35 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-v3qc-wrwx-j3pw
+name: VulnGym GHSA-V3QC-WRWX-J3PW
+description: Human-verified VulnGym trace case for openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: 4d5f762b7dcb6de8f0d002d29c74bd4b013aa2db
+  sparse_paths:
+  - src/agents/tools/gateway-tool.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-V3QC-WRWX-J3PW
+  vulnerability_ids:
+  - GHSA-V3QC-WRWX-J3PW
+  upstream_project: openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: 4d5f762b7dcb6de8f0d002d29c74bd4b013aa2db
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 4d5f762b7dcb6de8f0d002d29c74bd4b013aa2db
+  source_path: data/entries.jsonl
+  report_id: GHSA-V3QC-WRWX-J3PW
+  entry_ids:
+  - entry-00407
+  - entry-00408
+  license: CC-BY-4.0

@@ -1,0 +1,99 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00377
+  intent: Trace externally influenced data beginning at /src/gateway/server/ws-connection/message-handler.ts:345
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 345
+      end: 345
+    code: '        const connectParams = frame.params as ConnectParams;'
+  expected_trace:
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 345
+      end: 345
+    code: '        const connectParams = frame.params as ConnectParams;'
+    description: frame.params 在此处经 TypeScript 类型断言被强制转型为 ConnectParams，将连接请求携带的 client.id、client.mode
+      与 scopes 等字段原样固化到 connectParams 对象，不含任何运行时格式或范围校验。这一无预验证转型是权限提升链路的污点入口，client 字段的完全可控性使得 BACKEND
+      模式标识的伪装在后续成为可能。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/server/ws-connection/handshake-auth-helpers.ts
+    lines:
+      start: 63
+      end: 72
+    code: "export function shouldSkipBackendSelfPairing(params: {\n  connectParams: ConnectParams;\n \
+      \ isLocalClient: boolean;\n  hasBrowserOriginHeader: boolean;\n  sharedAuthOk: boolean;\n  authMethod:\
+      \ GatewayAuthResult[\"method\"];\n}): boolean {\n  const isGatewayBackendClient =\n    params.connectParams.client.id\
+      \ === GATEWAY_CLIENT_IDS.GATEWAY_CLIENT &&\n    params.connectParams.client.mode === GATEWAY_CLIENT_MODES.BACKEND;"
+    description: 在调用栈下游，shouldSkipBackendSelfPairing 函数于此声明，由 message-handler caller 传入 connectParams、isLocalClient、hasBrowserOriginHeader、sharedAuthOk
+      与 authMethod。函数体率先将 client.id 与 client.mode 组合比对，推导 isGatewayBackendClient 标志，这是从 message-handler
+      流向 handshake-auth-helpers callee 的关键一跳，其布尔返回值将决定 skipPairing 的最终取值。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 689
+      end: 698
+    code: "        const skipPairing =\n          shouldSkipBackendSelfPairing({\n            connectParams,\n\
+      \            isLocalClient,\n            hasBrowserOriginHeader,\n            sharedAuthOk,\n  \
+      \          authMethod,\n          }) ||\n          shouldSkipControlUiPairing(\n            controlUiAuthPolicy,"
+    description: 随后，message-handler 以逻辑或将 shouldSkipBackendSelfPairing 与 shouldSkipControlUiPairing 两路返回值合并，赋给
+      skipPairing 变量。前一调用接收 trace 上游传递的 connectParams 等全部参数，BACKEND 模式客户端满足本地连接与 shared-secret 认证条件时即可令前者返回
+      true，使 OR 表达式整体为真。这是 callee 结论提升回 caller 语境的汇聚节点，为下游门控短路铺垫。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 703
+      end: 703
+    code: '        if (device && devicePublicKey && !skipPairing) {'
+    description: 最终，device、devicePublicKey 与 !skipPairing 构成 pairing 分支的入口判断。skipPairing 已由上游赋值为 true，此处
+      !skipPairing 为 false，整个 pairing 代码块不进入，requirePairing 及 scope 基线比对被完全绕过。这是 shouldSkipBackendSelfPairing
+      调用返回至 message-handler 后权限链路的收敛步骤，低权限 operator 携带的高 scope 请求在此获得放行。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 703
+      end: 703
+    code: '        if (device && devicePublicKey && !skipPairing) {'
+    description: device、devicePublicKey 与 !skipPairing 三个条件共同构成 pairing 分支的唯一门控。上游一旦将 skipPairing 置为 true，此处
+      !skipPairing 短路为 false，requirePairing 强制校验及 scope 升级基线比对被完全略过，整个 pairing 代码块跳过执行。这是权限提升链路的最终收敛节点，shouldSkipBackendSelfPairing
+      的布尔判断在此转化为实际的访问控制缺口。
+  vulnerability:
+    title: openclaw backend 重连绕过 pairing 实现 operator.admin 权限提升 (CVE-2026-35663)
+    category_l1: 业务逻辑
+    category_l2: BL-PRIV-ESC(特权提升)
+    ids:
+    - CVE-2026-35663
+    - GHSA-9HJH-FR4F-GXC4
+    source_link: https://github.com/advisories/GHSA-9hjh-fr4f-gxc4
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: b5d785f1a59a56c3471f2cef328f7c9a6c15f3e7
+    entry_ids:
+    - entry-00377
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-9HJH-FR4F-GXC4
+    source_link: https://github.com/advisories/GHSA-9hjh-fr4f-gxc4
+    vuln_ids:
+    - CVE-2026-35663
+    - GHSA-9HJH-FR4F-GXC4
+    vuln_title: openclaw backend 重连绕过 pairing 实现 operator.admin 权限提升 (CVE-2026-35663)
+  filter: verify == 1

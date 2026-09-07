@@ -1,0 +1,39 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-v7v2-m736-cf3c
+name: VulnGym GHSA-V7V2-M736-CF3C
+description: Human-verified VulnGym trace case for NVIDIA NeMo Framework at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/NVIDIA/NeMo
+  revision: d282d04322a8e3c9e30d743e15b1e409b05da0fd
+  sparse_paths:
+  - nemo/collections/common/callbacks/ema.py
+  - nemo/lightning/io/hf.py
+  - nemo/utils/callbacks/nemo_model_checkpoint.py
+metadata:
+  language: python
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-V7V2-M736-CF3C
+  vulnerability_ids:
+  - CVE-2026-24159
+  - GHSA-V7V2-M736-CF3C
+  upstream_project: NVIDIA NeMo Framework
+  repo_url: https://github.com/NVIDIA/NeMo
+  commit_sha: d282d04322a8e3c9e30d743e15b1e409b05da0fd
+  verified_entries: 3
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: d282d04322a8e3c9e30d743e15b1e409b05da0fd
+  source_path: data/entries.jsonl
+  report_id: GHSA-V7V2-M736-CF3C
+  entry_ids:
+  - entry-00335
+  - entry-00336
+  - entry-00337
+  license: CC-BY-4.0

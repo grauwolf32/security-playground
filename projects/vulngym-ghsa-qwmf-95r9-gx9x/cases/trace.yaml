@@ -1,0 +1,270 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00328
+  intent: Trace externally influenced data beginning at /src/gateway/tools-invoke-http.ts:127 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/tools-invoke-http.ts
+    lines:
+      start: 127
+      end: 127
+    code: export async function handleToolsInvokeHttpRequest(
+  expected_trace:
+  - file: /src/gateway/tools-invoke-http.ts
+    lines:
+      start: 127
+      end: 127
+    code: export async function handleToolsInvokeHttpRequest(
+    description: 'handleToolsInvokeHttpRequest 是 HTTP 网关处理工具调用请求的顶层入口函数。请求进入此函数后将流向 authorizeGatewayConnect()
+      进行认证判断，但调用时未对 allowTailscaleHeaderAuth 字段做显式约束，致使从 tailscaleMode=''serve'' 配置继承的 allowTailscale:
+      true 标志在整个认证链中持续生效，构成本次认证绕过漏洞的外部触发点。'
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/auth.ts
+    lines:
+      start: 261
+      end: 261
+    code: '  }'
+    description: auth.ts L261 的闭合括号标记认证调用链在 auth 模块内部某一前置分支处理完毕、将执行权返还给外层逻辑的时刻，代表从 handleToolsInvokeHttpRequest（caller）流向
+      authorizeGatewayConnect() 内部（callee）后前置分支已执行但未能拦截请求的状态。随后，控制流继续向 trustedProxy 检查和 Tailscale 旁路分支推进，是漏洞路径中的中间过渡节点。
+    roles:
+    - trace
+  - file: /src/gateway/auth.ts
+    lines:
+      start: 271
+      end: 271
+    code: '    if (!auth.trustedProxy.userHeader || auth.trustedProxy.userHeader.trim() === "") {'
+    description: trustedProxy.userHeader 的空值检查是 authorizeGatewayConnect() 内部 trustedProxy 分支的入口条件，位于 caller
+      传入的认证参数向各子分支分发的过程中。随后若字段为空或纯空白，此分支被跳过，控制流继续向 allowTailscale 判断传递；该节点确认了请求将不经 trustedProxy 路径验证而直接到达可触发
+      Tailscale 旁路的分支，是漏洞链路中的必经中转点。
+    roles:
+    - trace
+  - file: /src/gateway/auth.ts
+    lines:
+      start: 380
+      end: 380
+    code: '    const tailscaleCheck = await resolveVerifiedTailscaleUser({'
+    description: resolveVerifiedTailscaleUser 异步调用是调用链自 handleToolsInvokeHttpRequest（caller）流经 auth.ts
+      各分支（callee）后的终点，与 critical_operation 锚点重合。在调用栈下游，函数将请求头中 Tailscale 注入的身份字段视同合法凭据，校验通过后返回认证成功响应，完成整条调用链的端到端认证绕过。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/auth.ts
+    lines:
+      start: 380
+      end: 380
+    code: '    const tailscaleCheck = await resolveVerifiedTailscaleUser({'
+    description: resolveVerifiedTailscaleUser 调用是认证绕过的核心执行点。当 allowTailscale 为 true 且请求非本地直连时，该函数被激活，读取
+      Tailscale Serve 注入的请求头字段核验用户身份；校验通过即返回认证成功结果，完全跳过 token 与 password 两道防线。此调用在设计上仅应由 WebSocket 握手路径触发，因
+      HTTP 路由缺失对应约束而被意外启用，是整条漏洞链路的决定性节点。
+  vulnerability:
+    title: OpenClaw HTTP Gateway Authentication Bypass via Tailscale Header Spoofing (CWE-290) - auth.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTH-BYPASS(身份认证绕过)
+    ids:
+    - CVE-2026-32045
+    - GHSA-HFF7-CCV5-52F8
+    - GHSA-QWMF-95R9-GX9X
+    source_link: https://github.com/advisories/GHSA-qwmf-95r9-gx9x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00329
+  intent: Trace externally influenced data beginning at /src/gateway/server-http.ts:528 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-http.ts
+    lines:
+      start: 528
+      end: 528
+    code: '        if (requestPath.startsWith("/api/channels/")) {'
+  expected_trace:
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 528
+      end: 528
+    code: '        if (requestPath.startsWith("/api/channels/")) {'
+    description: 'requestPath.startsWith("/api/channels/") 条件判断将匹配到的频道 HTTP 路由收入鉴权保护范围，是漏洞链路的起点；此处后续调用所使用的
+      resolvedAuth 直接携带未经限制的 allowTailscale: true 标志，为下游 Tailscale 头部旁路认证埋下伏笔。'
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 530
+      end: 530
+    code: '          const authResult = await authorizeGatewayConnect({'
+    description: 'authorizeGatewayConnect 的调用语句将 resolvedAuth（含 allowTailscale: true）、请求对象 req 及速率限制器直接传入鉴权函数；这一步是从
+      HTTP 路由 caller 流向 auth 模块 callee 的关键跃迁点，也是缺失 allowTailscale: false 显式约束、导致 Tailscale 头部旁路路径得以向下游传播的核心环节。'
+    roles:
+    - trace
+  - file: /src/gateway/auth.ts
+    lines:
+      start: 379
+      end: 379
+    code: '  if (auth.allowTailscale && !localDirect) {'
+    description: 'auth.allowTailscale && !localDirect 联合条件在调用栈下游的 authorizeGatewayConnect 内部作为首要认证分支被求值；随后若
+      Tailscale 身份解析成功，函数立即返回 { ok: true, method: "tailscale" } 并完全跳过 token 与密码验证，是整条旁路认证链路的执行终点。'
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/auth.ts
+    lines:
+      start: 379
+      end: 379
+    code: '  if (auth.allowTailscale && !localDirect) {'
+    description: authorizeGatewayConnect 内部的 auth.allowTailscale && !localDirect 条件触发 Tailscale 用户身份解析分支；当调用方传入未经显式限制的
+      resolvedAuth（其 allowTailscale 为 true）时，该分支在 token 与密码校验前率先执行并可直接返回成功，是旁路认证绕过的核心决策点。
+  vulnerability:
+    title: OpenClaw HTTP Gateway Authentication Bypass via Tailscale Header Spoofing (CWE-290) - auth.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTH-BYPASS(身份认证绕过)
+    ids:
+    - CVE-2026-32045
+    - GHSA-HFF7-CCV5-52F8
+    - GHSA-QWMF-95R9-GX9X
+    source_link: https://github.com/advisories/GHSA-qwmf-95r9-gx9x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00330
+  intent: Trace externally influenced data beginning at /src/gateway/http-auth-helpers.ts:7 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/http-auth-helpers.ts
+    lines:
+      start: 7
+      end: 7
+    code: 'export async function authorizeGatewayBearerRequestOrReply(params: {'
+  expected_trace:
+  - file: /src/gateway/http-auth-helpers.ts
+    lines:
+      start: 7
+      end: 7
+    code: 'export async function authorizeGatewayBearerRequestOrReply(params: {'
+    description: authorizeGatewayBearerRequestOrReply 是所有 HTTP 路由请求的认证统一入口，接收请求对象与 auth 配置参数，负责提取 bearer
+      token 后调用 authorizeGatewayConnect()。漏洞根因在此埋下：调用时未将 allowTailscale 标志显式置为 false，导致 resolveGatewayAuth()
+      继承而来的 allowTailscale:true 被原样传入，使 Tailscale 头认证路径对全部 HTTP API 路由意外敞开。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/http-auth-helpers.ts
+    lines:
+      start: 14
+      end: 14
+    code: '  const token = getBearerToken(params.req);'
+    description: 随后，在 authorizeGatewayBearerRequestOrReply 函数体内，getBearerToken(params.req) 从请求头提取 bearer
+      token；token 为 null 时流程不中止，而是将 null token 与未经约束的 params.auth（allowTailscale 仍为 true）一并传入 authorizeGatewayConnect()，完成从
+      entry_point 向认证核心函数的参数传递，使下游 Tailscale 校验路径可被触达。
+    roles:
+    - trace
+  - file: /src/gateway/auth.ts
+    lines:
+      start: 380
+      end: 380
+    code: '    const tailscaleCheck = await resolveVerifiedTailscaleUser({'
+    description: 在调用栈下游，authorizeGatewayConnect() 内部到达 Tailscale 分支：resolveVerifiedTailscaleUser 在 auth.allowTailscale
+      && !localDirect 条件成立时被触发，对请求携带的 Tailscale 身份头执行 whois 校验，通过后立即返回认证成功，不再验证 token。这是整条绕过链路中最终放行无凭据攻击者请求的操作节点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/auth.ts
+    lines:
+      start: 380
+      end: 380
+    code: '    const tailscaleCheck = await resolveVerifiedTailscaleUser({'
+    description: resolveVerifiedTailscaleUser 的调用是认证绕过的实际触发点：在 auth.allowTailscale 为 true 且请求非本地直连时，此行对携带
+      Tailscale identity headers 的请求执行 whois 校验，一旦通过即以认证成功结束整个认证流程，完全跳过 token 与 password 检查。在漏洞版本中，HTTP
+      路由同样可到达这一分支，使攻击者无需凭据即可通过认证。
+  vulnerability:
+    title: OpenClaw HTTP Gateway Authentication Bypass via Tailscale Header Spoofing (CWE-290) - auth.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTH-BYPASS(身份认证绕过)
+    ids:
+    - CVE-2026-32045
+    - GHSA-HFF7-CCV5-52F8
+    - GHSA-QWMF-95R9-GX9X
+    source_link: https://github.com/advisories/GHSA-qwmf-95r9-gx9x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00331
+  intent: Trace externally influenced data beginning at /src/gateway/server/ws-connection/message-handler.ts:349
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 349
+      end: 349
+    code: 'let authResult: GatewayAuthResult = await authorizeGatewayConnect({'
+  expected_trace:
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 349
+      end: 349
+    code: 'let authResult: GatewayAuthResult = await authorizeGatewayConnect({'
+    description: WS 握手阶段 message-handler.ts 将连接上下文传入 authorizeGatewayConnect，发起网关认证决策并以 GatewayAuthResult
+      接收结果。此行是漏洞链路的入口：WS 握手与 HTTP 路由共用同一认证路径，若其中 allowTailscale 分支被不当复用，攻击者可借伪造请求头跳过 token 与密码校验。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/auth.ts
+    lines:
+      start: 380
+      end: 380
+    code: const tailscaleCheck = await resolveVerifiedTailscaleUser({
+    description: 在调用栈下游，authorizeGatewayConnect 进入 allowTailscale 分支后到达此行，调用 resolveVerifiedTailscaleUser
+      执行基于请求头的 Tailscale whois 身份解析。这是漏洞核心：若该校验路径被开放给非 WS 握手的 HTTP 路由，持有伪造 Tailscale 头的请求即可在不提供 token
+      的情况下完成认证，构成完整的权限绕过闭环。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/auth.ts
+    lines:
+      start: 380
+      end: 380
+    code: const tailscaleCheck = await resolveVerifiedTailscaleUser({
+    description: 在 authorizeGatewayConnect 内部进入 allowTailscale 分支后，此行调用 resolveVerifiedTailscaleUser 对请求头中的
+      Tailscale 身份信息执行 whois 解析，以无 token 方式完成用户核验。这是认证绕过的核心操作：仅凭可伪造的 Tailscale 头即可通过身份校验，原本应强制执行的密码或 token
+      机制被完全绕过。
+  vulnerability:
+    title: OpenClaw HTTP Gateway Authentication Bypass via Tailscale Header Spoofing (CWE-290) - auth.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTH-BYPASS(身份认证绕过)
+    ids:
+    - CVE-2026-32045
+    - GHSA-HFF7-CCV5-52F8
+    - GHSA-QWMF-95R9-GX9X
+    source_link: https://github.com/advisories/GHSA-qwmf-95r9-gx9x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 6aa11f30924ee08d0e6f36ede4877e44c553b984
+    entry_ids:
+    - entry-00328
+    - entry-00329
+    - entry-00330
+    - entry-00331
+    num_entries: 4
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-QWMF-95R9-GX9X
+    source_link: https://github.com/advisories/GHSA-qwmf-95r9-gx9x
+    vuln_ids:
+    - CVE-2026-32045
+    - GHSA-HFF7-CCV5-52F8
+    - GHSA-QWMF-95R9-GX9X
+    vuln_title: OpenClaw HTTP Gateway Authentication Bypass via Tailscale Header Spoofing (CWE-290)
+  filter: verify == 1

@@ -1,0 +1,245 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00392
+  intent: Trace externally influenced data beginning at /src/fastmcp/server/providers/openapi/components.py:286
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/fastmcp/server/providers/openapi/components.py
+    lines:
+      start: 286
+      end: 286
+    code: '    async def read(self) -> ResourceResult:'
+  expected_trace:
+  - file: /src/fastmcp/server/providers/openapi/components.py
+    lines:
+      start: 286
+      end: 286
+    code: '    async def read(self) -> ResourceResult:'
+    description: read() 是 OpenAPIResource 的公开异步入口，负责将 MCP 层传入的资源 URI 解析并转化为对后端服务的 HTTP 请求。在漏洞链路中，此方法是外部可控参数进入
+      URL 路径替换流程的起点，方法体对入参值既无编码预处理也无白名单约束，使后续的路径穿越成为可能。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/fastmcp/server/providers/openapi/components.py
+    lines:
+      start: 296
+      end: 305
+    code: "                if len(parts) > 1:\n                    path_params = {}\n                \
+      \    param_matches = re.findall(r\"\\{([^}]+)\\}\", path)\n                    if param_matches:\n\
+      \                        param_matches.sort(reverse=True)\n                        expected_param_count\
+      \ = len(parts) - 1\n                        for i, param_name in enumerate(param_matches):\n   \
+      \                         if i < expected_param_count:\n                                param_value\
+      \ = parts[-1 - i]\n                                path_params[param_name] = param_value"
+    description: 随后，L296-305 在方法内部通过 re.findall 提取路径占位符名称，并从资源 URI 末尾依次切分出对应的原始字符串值写入 path_params 字典，构成从入口
+      caller 流向参数替换 callee 的中间传递段。param_matches.sort(reverse=True) 仅调整替换顺序，不对参数值做任何过滤；path_params 此时已持有攻击者可控的原始输入，即将进入下一步替换操作。
+    roles:
+    - trace
+  - file: /src/fastmcp/server/providers/openapi/components.py
+    lines:
+      start: 307
+      end: 308
+    code: "                    for param_name, param_value in path_params.items():\n                 \
+      \       path = path.replace(f\"{{{param_name}}}\", str(param_value))"
+    description: 在调用栈下游，L307-308 以 for 循环遍历 path_params，对每个 param_name/param_value 对调用 path.replace()
+      完成模板填充，是从参数提取段衔接至最终 URL 生成的末段，与 critical_operation 所指单行替换完全重叠。循环内对 param_value 只做 str() 转换而无编码保护，攻击者注入的路径穿越序列被原样写入路径字符串，至此漏洞链路完成闭合。
+    roles:
+    - trace
+  - file: /src/fastmcp/server/providers/openapi/components.py
+    lines:
+      start: 308
+      end: 308
+    code: '                        path = path.replace(f"{{{param_name}}}", str(param_value))'
+    description: path.replace() 此处以 str(param_value) 将参数值原样嵌入路径模板，未调用 urllib.parse.quote() 施加百分号编码。这是漏洞链路的核心执行位置：含
+      ../ 序列的恶意值以原始字符串写入路径，在后续 urljoin() 的路径规范化作用下被解析为目录穿越指令，使实际请求的后端端点脱离 OpenAPI 规范所定义的范围。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/fastmcp/server/providers/openapi/components.py
+    lines:
+      start: 308
+      end: 308
+    code: '                        path = path.replace(f"{{{param_name}}}", str(param_value))'
+    description: path.replace() 此处以 str(param_value) 将参数值原样嵌入路径模板，未调用 urllib.parse.quote() 施加百分号编码。这是漏洞链路的核心执行位置：含
+      ../ 序列的恶意值以原始字符串写入路径，在后续 urljoin() 的路径规范化作用下被解析为目录穿越指令，使实际请求的后端端点脱离 OpenAPI 规范所定义的范围。
+  vulnerability:
+    title: fastmcp OpenAPIProvider 路径参数未编码导致 SSRF + 路径穿越 (CVE-2026-32871) - components.py
+    category_l1: SSRF
+    category_l2: 路径穿越辅助 SSRF
+    ids:
+    - CVE-2026-32871
+    - GHSA-VV7Q-7JX5-F767
+    source_link: https://github.com/advisories/GHSA-vv7q-7jx5-f767
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00394
+  intent: Trace externally influenced data beginning at /src/fastmcp/utilities/openapi/director.py:54
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/fastmcp/utilities/openapi/director.py
+    lines:
+      start: 54
+      end: 54
+    code: '        url = self._build_url(route.path, path_params, base_url)'
+  expected_trace:
+  - file: /src/fastmcp/utilities/openapi/director.py
+    lines:
+      start: 54
+      end: 54
+    code: '        url = self._build_url(route.path, path_params, base_url)'
+    description: build() 方法在此处将 route.path（OpenAPI 路径模板）与调用者传入的 path_params 一并交给 _build_url()，由此将外部输入引入
+      URL 构造层。此调用是漏洞链的入口：path_params 中的值在进入 _build_url() 后将被直接嵌入路径模板，缺乏任何字符级校验或编码处理。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/fastmcp/utilities/openapi/director.py
+    lines:
+      start: 208
+      end: 212
+    code: "        # Substitute path parameters\n        url_path = path_template\n        for param_name,\
+      \ param_value in path_params.items():\n            placeholder = f\"{{{param_name}}}\"\n       \
+      \     if placeholder in url_path:"
+    description: 接续上一步从 build() 进入 _build_url() 后的内部执行段：_build_url() 在此初始化 url_path 并遍历 path_params，为每个参数构造占位符准备替换操作。此循环是路径参数直接写入
+      url_path 的关键环节，原始值逐一提取后将被替换进模板字符串；缺失编码处理使含穿越序列的值得以被完整保留并嵌入最终路径。
+    roles:
+    - trace
+  - file: /src/fastmcp/utilities/openapi/director.py
+    lines:
+      start: 71
+      end: 73
+    code: "        return httpx.Request(\n            method=method,\n            url=url,"
+    description: 随后，build() 将 _build_url() 返回的 url 传入 httpx.Request 构造器，完成从路径拼接层向请求封装层的过渡。此处 url 中可能已含有穿越序列，httpx.Request
+      不对 url 内容做语义校验，直接将其作为目标地址封装，漏洞载荷由此从字符串状态转变为可发送的请求对象。
+    roles:
+    - trace
+  - file: /src/fastmcp/server/providers/openapi/components.py
+    lines:
+      start: 201
+      end: 210
+    code: "            ) from e\n\n        # Send the request and process the response.\n        try:\n\
+      \            logger.debug(\n                f\"run - sending request; headers: {_redact_headers(request.headers)}\"\
+      \n            )\n\n            response = await self._client.send(request)\n            response.raise_for_status()"
+    description: 最终，run() 方法在此段代码将封装好的 request 对象传入 self._client.send()，完成从请求组装层到网络发送层的最后一跳。logger.debug
+      记录头部后立即执行发送，response.raise_for_status() 处理返回结果；整段逻辑不感知 url 中是否存在穿越序列，使上游 _build_url() 注入的路径直接由 AsyncClient
+      发出，构成服务端请求伪造的实质触发。
+    roles:
+    - trace
+  - file: /src/fastmcp/server/providers/openapi/components.py
+    lines:
+      start: 209
+      end: 209
+    code: '            response = await self._client.send(request)'
+    description: self._client.send(request) 是漏洞链的最终触发环节：此处 OpenAPITool.run() 将经由 build() 构造的 httpx.Request
+      对象通过 AsyncClient 真正发送出去。request 所封装的 url 已在上游经过未编码的路径拼接，可能含有穿越序列，AsyncClient 在此不做二次校验而直接发出网络请求，完成服务端请求伪造的实质触发。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/fastmcp/server/providers/openapi/components.py
+    lines:
+      start: 209
+      end: 209
+    code: '            response = await self._client.send(request)'
+    description: self._client.send(request) 是漏洞链的最终触发环节：此处 OpenAPITool.run() 将经由 build() 构造的 httpx.Request
+      对象通过 AsyncClient 真正发送出去。request 所封装的 url 已在上游经过未编码的路径拼接，可能含有穿越序列，AsyncClient 在此不做二次校验而直接发出网络请求，完成服务端请求伪造的实质触发。
+  vulnerability:
+    title: fastmcp OpenAPIProvider 路径参数未编码导致 SSRF + 路径穿越 (CVE-2026-32871) - director.py
+    category_l1: SSRF
+    category_l2: 路径穿越辅助 SSRF
+    ids:
+    - CVE-2026-32871
+    - GHSA-VV7Q-7JX5-F767
+    source_link: https://github.com/advisories/GHSA-vv7q-7jx5-f767
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00395
+  intent: Trace externally influenced data beginning at /src/fastmcp/server/providers/openapi/components.py:402
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/fastmcp/server/providers/openapi/components.py
+    lines:
+      start: 402
+      end: 402
+    code: '    async def create_resource('
+  expected_trace:
+  - file: /src/fastmcp/server/providers/openapi/components.py
+    lines:
+      start: 402
+      end: 402
+    code: '    async def create_resource('
+    description: OpenAPIResourceTemplate 的工厂方法 create_resource 接收外部传入的 uri 参数，在漏洞链路中充当污点值首次进入系统的注入点。此处对
+      uri 不施加任何 URL 编码或路径合法性校验，含有 ../ 序列的值得以原样向下流动，奠定后续路径穿越的基础。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/fastmcp/server/providers/openapi/components.py
+    lines:
+      start: 411
+      end: 411
+    code: '        return OpenAPIResource('
+    description: 随后从 create_resource 流向 OpenAPIResource 构造器的传递段：return OpenAPIResource 将未经编码的 uri 作为初始化参数传入，使污点值跨越函数边界，由临时局部变量转变为持久化的实例属性
+      self.uri。此步骤衔接 entry_point 所描述的注入阶段，为 read 方法中的后续消费做好准备。
+    roles:
+    - trace
+  - file: /src/fastmcp/server/providers/openapi/components.py
+    lines:
+      start: 290
+      end: 290
+    code: '            resource_uri = str(self.uri)'
+    description: 在调用栈下游的 read 方法中，从实例状态流向字符串操作的激活段：resource_uri = str(self.uri) 将构造阶段持久化的 self.uri 转换为字符串，污点值由此重新进入活跃的数据流，为随后的按斜杠切分操作直接提供原始输入。
+    roles:
+    - trace
+  - file: /src/fastmcp/server/providers/openapi/components.py
+    lines:
+      start: 294
+      end: 294
+    code: '                parts = resource_uri.split("/")'
+    description: 经由 create_resource 注入、OpenAPIResource 构造器持久化、read 方法中 str 转换激活，最终流向按斜杠切分操作的终点段。resource_uri
+      在此被分割后提取出含 ../ 的路径段，替换进 API 模板引发路径穿越，与 critical_operation 所描述触发逻辑一致，漏洞链路至此完成闭环。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/fastmcp/server/providers/openapi/components.py
+    lines:
+      start: 294
+      end: 294
+    code: '                parts = resource_uri.split("/")'
+    description: resource_uri.split 以斜杠字符分割字符串并逆向提取路径参数值，是路径穿越在运行时的关键触发点。由于上游 create_resource 及 OpenAPIResource
+      构造器均未对 uri 进行编码，此处提取出的含 ../ 路径段会直接替换进 API URL 模板，使后续 HTTP 请求突破预期前缀边界。
+  vulnerability:
+    title: fastmcp OpenAPIProvider 路径参数未编码导致 SSRF + 路径穿越 (CVE-2026-32871) - components.py
+    category_l1: SSRF
+    category_l2: 路径穿越辅助 SSRF
+    ids:
+    - CVE-2026-32871
+    - GHSA-VV7Q-7JX5-F767
+    source_link: https://github.com/advisories/GHSA-vv7q-7jx5-f767
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: c861862aededc7294cea5634d77e6926444ca101
+    entry_ids:
+    - entry-00391
+    - entry-00392
+    - entry-00394
+    - entry-00395
+    num_entries: 4
+    origin: GitHub Advisory Database (reviewed)
+    project: fastmcp
+    repo_url: https://github.com/PrefectHQ/fastmcp
+    report_id: GHSA-VV7Q-7JX5-F767
+    source_link: https://github.com/advisories/GHSA-vv7q-7jx5-f767
+    vuln_ids:
+    - CVE-2026-32871
+    - GHSA-VV7Q-7JX5-F767
+    vuln_title: fastmcp OpenAPIProvider 路径参数未编码导致 SSRF + 路径穿越 (CVE-2026-32871)
+  filter: verify == 1

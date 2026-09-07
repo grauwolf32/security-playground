@@ -1,0 +1,188 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00359
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/Google/GSuiteAdmin/GSuiteAdmin.node.ts:503
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/Google/GSuiteAdmin/GSuiteAdmin.node.ts
+    lines:
+      start: 503
+      end: 503
+    code: "\t\t\t\t\t\tif (additionalFields.customFields) {"
+  expected_trace:
+  - file: /packages/nodes-base/nodes/Google/GSuiteAdmin/GSuiteAdmin.node.ts
+    lines:
+      start: 503
+      end: 503
+    code: "\t\t\t\t\t\tif (additionalFields.customFields) {"
+    description: additionalFields.customFields 的真值判断是 customFields 处理逻辑的唯一入口守卫；一旦条件成立，代码从节点参数中提取 fieldValues
+      数组并初始化空的 customSchemas 对象，所有后续操作均在此分支内发生，未对任何字段键名做安全检查，构成污染路径的起始触发点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/nodes-base/nodes/Google/GSuiteAdmin/GSuiteAdmin.node.ts
+    lines:
+      start: 521
+      end: 521
+    code: "\t\t\t\t\t\t\t\tcustomSchemas[schemaName] ??= {};"
+    description: 随后在 forEach 的每次迭代中，调用链从字段解构（schemaName、fieldName 赋值）下游抵达此处；customSchemas[schemaName]
+      ??= {} 执行时若 schemaName 携带 __proto__，bracket-notation 写操作直接命中 Object.prototype，完成从参数传递到原型链写入的完整链路，是
+      trace 路径的终端 sink。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/nodes-base/nodes/Google/GSuiteAdmin/GSuiteAdmin.node.ts
+    lines:
+      start: 521
+      end: 521
+    code: "\t\t\t\t\t\t\t\tcustomSchemas[schemaName] ??= {};"
+    description: forEach 回调内，customSchemas[schemaName] ??= {} 以 schemaName 为 bracket-notation 键名执行空值惰性初始化；schemaName
+      直接取自用户输入而无任何过滤。当 schemaName 为 __proto__ 时，赋值等价于操作 Object.prototype，导致整个 Node.js 进程内所有普通对象的原型链被污染，是漏洞链路中实际发生写入的
+      sink 点。
+  vulnerability:
+    title: n8n GSuiteAdmin/XML 节点原型链污染导致 RCE (CVE-2026-33696 / GHSA-mxrg-77hm-89hv) - GSuiteAdmin.node.ts
+    category_l1: 原型链污染
+    category_l2: Prototype Pollution
+    ids:
+    - CVE-2026-33696
+    - GHSA-MXRG-77HM-89HV
+    source_link: https://github.com/advisories/GHSA-mxrg-77hm-89hv
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00360
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/Google/GSuiteAdmin/GSuiteAdmin.node.ts:787
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/Google/GSuiteAdmin/GSuiteAdmin.node.ts
+    lines:
+      start: 787
+      end: 787
+    code: "\t\t\t\t\t\t\t\t.fieldValues as IDataObject[];"
+  expected_trace:
+  - file: /packages/nodes-base/nodes/Google/GSuiteAdmin/GSuiteAdmin.node.ts
+    lines:
+      start: 787
+      end: 787
+    code: "\t\t\t\t\t\t\t\t.fieldValues as IDataObject[];"
+    description: .fieldValues as IDataObject[] 语句从 updateFields.customFields 参数组中提取用户填写的自定义字段列表，并以 TypeScript
+      类型断言将其转换为 IDataObject[] 数组。该断言仅在编译期改变类型视图，不对元素内的键名做任何运行时净化。在漏洞链路中，此处是来自 workflow 参数的 schemaName
+      和 fieldName 字符串进入节点处理逻辑的入口，其值将随后被无过滤地用作对象属性键，构成原型链污染的数据源头。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/nodes-base/nodes/Google/GSuiteAdmin/GSuiteAdmin.node.ts
+    lines:
+      start: 803
+      end: 803
+    code: "\t\t\t\t\t\t\t\tcustomSchemas[schemaName] ??= {};"
+    description: 在调用栈下游，customSchemas[schemaName] ??= {} 以 schemaName 为键名对 customSchemas 执行条件初始化，是从 trace
+      起始段引入的用户可控字符串流向实际对象写入操作的终结段。随后 forEach 闭包内的内层赋值将 fieldName 与 value 一同写入该子对象，当 schemaName 取 __proto__
+      时两步写操作合力将恶意属性注入 Object.prototype，与 entry_point 确立的数据流汇合，完成完整的原型链污染触发路径。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/nodes-base/nodes/Google/GSuiteAdmin/GSuiteAdmin.node.ts
+    lines:
+      start: 803
+      end: 803
+    code: "\t\t\t\t\t\t\t\tcustomSchemas[schemaName] ??= {};"
+    description: customSchemas[schemaName] ??= {} 语句以 schemaName 为键名在 customSchemas 对象上执行空值合并初始化，若该键对应属性为
+      null 或 undefined 则创建空子对象。此处 schemaName 直接来源于 forEach 迭代中的用户输入，缺少对 __proto__、constructor 等危险键名的过滤。在漏洞链路中，这是原型链污染的实际触发点：当
+      schemaName 为 __proto__ 时赋值目标升级为 Object.prototype，随后第 804 行的 fieldName/value 写入即直接污染整个 Node.js 进程内所有普通对象的原型。
+  vulnerability:
+    title: n8n GSuiteAdmin/XML 节点原型链污染导致 RCE (CVE-2026-33696 / GHSA-mxrg-77hm-89hv) - GSuiteAdmin.node.ts
+    category_l1: 原型链污染
+    category_l2: Prototype Pollution
+    ids:
+    - CVE-2026-33696
+    - GHSA-MXRG-77HM-89HV
+    source_link: https://github.com/advisories/GHSA-mxrg-77hm-89hv
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00361
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/Xml/Xml.node.ts:236
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/Xml/Xml.node.ts
+    lines:
+      start: 236
+      end: 236
+    code: const dataPropertyName = this.getNodeParameter('dataPropertyName', 0);
+  expected_trace:
+  - file: /packages/nodes-base/nodes/Xml/Xml.node.ts
+    lines:
+      start: 236
+      end: 236
+    code: const dataPropertyName = this.getNodeParameter('dataPropertyName', 0);
+    description: 在 xmlToJson 分支的起点，execute() 调用 getNodeParameter 从节点配置读取 dataPropertyName，同一上下文中也读取含 attrkey
+      / charkey 的 options 对象。这两类用户可控值从此进入执行流，是原型链污染漏洞的外部输入入口：若 attrkey 或 charkey 被设置为危险键名，后续传入 xml2js.Parser
+      时即可触发 Object.prototype 污染。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/nodes-base/nodes/Xml/Xml.node.ts
+    lines:
+      start: 250
+      end: 250
+    code: );
+    description: 随后，该行是 charkey 黑名单校验块中 NodeOperationError 抛出语句的闭合括号，代表最后一道字符串拦截逻辑的收尾。在调用栈下游，若 charkey
+      通过了此处有限的黑名单检查，执行流便不再受阻，直接流向后续变量声明与解析器实例化，是从入参校验段流向数据处理段的关键边界。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Xml/Xml.node.ts
+    lines:
+      start: 253
+      end: 253
+    code: 'let item: INodeExecutionData;'
+    description: 在调用栈下游，紧接校验门卫之后，let item 声明标志从参数校验段（caller 侧逻辑）流向 XML 逐条处理循环（callee 侧逻辑）的正式转折。此后 new
+      Parser(parserOptions) 将被调用，若上游校验未能拦截所有危险键名，此处便是污染键名进入 xml2js 解析流程前的最后可观测节点，也是漏洞链路上校验失效的终点体现。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/nodes-base/nodes/Xml/Xml.node.ts
+    lines:
+      start: 253
+      end: 253
+    code: 'let item: INodeExecutionData;'
+    description: 紧随 attrkey / charkey 黑名单校验块之后声明 item 变量，标志执行流已越过校验门卫、即将进入逐条 XML 数据处理循环。若黑名单不完备或被绕过，后续
+      new Parser(parserOptions) 将以携带危险键名的 options 实例化 xml2js 解析器，导致 Object.prototype 被写入用户控制的属性，这一声明是校验边界与解析执行段之间漏洞链路的临界点。
+  vulnerability:
+    title: n8n GSuiteAdmin/XML 节点原型链污染导致 RCE (CVE-2026-33696 / GHSA-mxrg-77hm-89hv) - Xml.node.ts
+    category_l1: 原型链污染
+    category_l2: Prototype Pollution
+    ids:
+    - CVE-2026-33696
+    - GHSA-MXRG-77HM-89HV
+    source_link: https://github.com/advisories/GHSA-mxrg-77hm-89hv
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 732f2a3d3ddba59fb6e51bf2534fd33792a2cde3
+    entry_ids:
+    - entry-00359
+    - entry-00360
+    - entry-00361
+    num_entries: 3
+    origin: GitHub Advisory Database (reviewed)
+    project: n8n
+    repo_url: https://github.com/n8n-io/n8n
+    report_id: GHSA-MXRG-77HM-89HV
+    source_link: https://github.com/advisories/GHSA-mxrg-77hm-89hv
+    vuln_ids:
+    - CVE-2026-33696
+    - GHSA-MXRG-77HM-89HV
+    vuln_title: n8n GSuiteAdmin/XML 节点原型链污染导致 RCE (CVE-2026-33696 / GHSA-mxrg-77hm-89hv)
+  filter: verify == 1

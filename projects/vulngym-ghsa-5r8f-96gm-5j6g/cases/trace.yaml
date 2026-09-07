@@ -1,0 +1,133 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00400
+  intent: Trace externally influenced data beginning at /src/gateway/server-methods/chat.ts:1452 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 1452
+      end: 1452
+    code: "CommandAuthorized: true,\n        GatewayClientScopes: client?.connect?.scopes,"
+  expected_trace:
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 1452
+      end: 1452
+    code: "CommandAuthorized: true,\n        GatewayClientScopes: client?.connect?.scopes,"
+    description: chat.send handler 在构造 MsgContext 时将 CommandAuthorized 字段固定赋值为 true，并将客户端连接协商的 scopes
+      原样写入 GatewayClientScopes，对调用者是否具备 admin 权限未作任何过滤。这两处赋值共同构成权限绕过链路的入口，使得后续 session 层的重置鉴权无法获得准确的权限信息。
+    roles:
+    - entrypoint
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 1452
+      end: 1457
+    code: "CommandAuthorized: true,\n        MessageSid: clientRunId,\n        SenderId: clientInfo?.id,\n\
+      \        SenderName: clientInfo?.displayName,\n        SenderUsername: clientInfo?.displayName,\n\
+      \        GatewayClientScopes: client?.connect?.scopes,"
+    description: chat.send handler 构造完整的 MsgContext 对象：CommandAuthorized 固定为 true，MessageSid 和发送者身份信息从
+      clientInfo 填充，GatewayClientScopes 直接透传自 client.connect.scopes。这是调用链的起始段，从 gateway 请求处理层出发，将携带伪真授权标志的上下文向
+      dispatchInboundMessage 传递。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/chat.ts
+    lines:
+      start: 1542
+      end: 1542
+    code: void dispatchInboundMessage({
+    description: 随后 chat.send handler 以异步非阻塞方式调用 dispatchInboundMessage，携带上一步构造的 MsgContext 进入消息分发处理流程。这一调用是从
+      gateway server-methods 层跨越到 auto-reply 分发层的边界，CommandAuthorized=true 随上下文对象向后续处理链传播。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/get-reply.ts
+    lines:
+      start: 210
+      end: 210
+    code: const commandAuthorized = finalized.CommandAuthorized;
+    description: 在调用栈下游的 get-reply.ts 中，dispatchInboundMessage 完成归一化后，commandAuthorized 从 finalized.CommandAuthorized
+      读取，此时值为 true。这是从分发层流向回复逻辑层的节点，将 chat.send 处硬编码的授权状态提取为局部变量，准备传入 initSessionState。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/get-reply.ts
+    lines:
+      start: 216
+      end: 220
+    code: "const sessionState = await initSessionState({\n    ctx: finalized,\n    cfg,\n    commandAuthorized,\n\
+      \  });"
+    description: 随后 get-reply.ts 将 finalized 上下文、cfg 以及上一步读取的 commandAuthorized 传入 initSessionState，发起
+      session 状态初始化。这是从 get-reply 消息处理层流向 session 管理层的调用节点，commandAuthorized 在此被确立为后续重置权限判断的直接输入。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/session.ts
+    lines:
+      start: 254
+      end: 258
+    code: "const resetAuthorized = resolveCommandAuthorization({\n    ctx,\n    cfg,\n    commandAuthorized,\n\
+      \  }).isAuthorizedSender;"
+    description: 在 initSessionState 内部，resolveCommandAuthorization 接收从 get-reply.ts 传入的 ctx、cfg 与 commandAuthorized，其返回值的
+      isAuthorizedSender 字段被赋给 resetAuthorized。由于 commandAuthorized 为 true 且调用链上未对 internalGatewayCaller
+      的 scope 做额外验证，resetAuthorized 在 write-scope 调用者场景下同样求值为 true。这是漏洞链路中权限误判的实际发生节点。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/session.ts
+    lines:
+      start: 284
+      end: 293
+    code: "if (!resetAuthorized) {\n      break;\n    }\n    const triggerLower = trigger.toLowerCase();\n\
+      \    if (trimmedBodyLower === triggerLower || strippedForResetLower === triggerLower) {\n      if\
+      \ (shouldBypassAcpResetForTrigger(triggerLower)) {\n        // ACP-bound conversations handle /new\
+      \ and /reset in command handling\n        // so the bound ACP runtime can be reset in place without\
+      \ rotating the\n        // normal OpenClaw session/transcript.\n        break;"
+    description: 在调用栈末端的重置触发检测循环中，initSessionState 依次遍历 resetTriggers：首先判断 resetAuthorized，若为 false 则跳出循环；由于前序步骤已使
+      resetAuthorized=true，此处不会拦截任何 write-scope 调用者。当消息体匹配到重置触发词时，isNewSession 被置为 true、resetTriggered
+      置为 true，会话被强制重置。这是漏洞利用链路的最终执行节点。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/session.ts
+    lines:
+      start: 254
+      end: 254
+    code: "const resetAuthorized = resolveCommandAuthorization({\n    ctx,\n    cfg,\n    commandAuthorized,\n\
+      \  }).isAuthorizedSender;"
+    description: initSessionState 内部调用 resolveCommandAuthorization 并将其返回值的 isAuthorizedSender 直接作为 resetAuthorized
+      的布尔判断依据。对于通过内部网关路径发起的调用，该函数仅验证通用发送者授权语义，未检查 GatewayClientScopes 中是否包含 operator.admin。这是整条漏洞链路中权限约束缺失的核心节点。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/auto-reply/reply/session.ts
+    lines:
+      start: 254
+      end: 254
+    code: "const resetAuthorized = resolveCommandAuthorization({\n    ctx,\n    cfg,\n    commandAuthorized,\n\
+      \  }).isAuthorizedSender;"
+    description: initSessionState 内部调用 resolveCommandAuthorization 并将其返回值的 isAuthorizedSender 直接作为 resetAuthorized
+      的布尔判断依据。对于通过内部网关路径发起的调用，该函数仅验证通用发送者授权语义，未检查 GatewayClientScopes 中是否包含 operator.admin。这是整条漏洞链路中权限约束缺失的核心节点。
+  vulnerability:
+    title: openclaw chat.send 未校验 admin scope 导致 write-scope 用户可触发 /reset (GHSA-5r8f-96gm-5j6g)
+    category_l1: 业务逻辑
+    category_l2: BL-PRIV-ESC(特权提升)
+    ids:
+    - GHSA-5R8F-96GM-5J6G
+    source_link: https://github.com/advisories/GHSA-5r8f-96gm-5j6g
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: aa66ae1fc797d3298cc409ed2c5da69a89950a45
+    entry_ids:
+    - entry-00400
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-5R8F-96GM-5J6G
+    source_link: https://github.com/advisories/GHSA-5r8f-96gm-5j6g
+    vuln_ids:
+    - GHSA-5R8F-96GM-5J6G
+    vuln_title: openclaw chat.send 未校验 admin scope 导致 write-scope 用户可触发 /reset (GHSA-5r8f-96gm-5j6g)
+  filter: verify == 1

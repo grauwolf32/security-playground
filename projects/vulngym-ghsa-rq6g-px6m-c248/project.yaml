@@ -1,0 +1,35 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-rq6g-px6m-c248
+name: VulnGym GHSA-RQ6G-PX6M-C248
+description: Human-verified VulnGym trace case for openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: 9dce3d8bf83f13c067bc3c32291643d2f1f10a06
+  sparse_paths:
+  - extensions/googlechat/src/monitor.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-RQ6G-PX6M-C248
+  vulnerability_ids:
+  - CVE-2026-28469
+  - GHSA-RQ6G-PX6M-C248
+  upstream_project: openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: 9dce3d8bf83f13c067bc3c32291643d2f1f10a06
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 9dce3d8bf83f13c067bc3c32291643d2f1f10a06
+  source_path: data/entries.jsonl
+  report_id: GHSA-RQ6G-PX6M-C248
+  entry_ids:
+  - entry-00148
+  license: CC-BY-4.0

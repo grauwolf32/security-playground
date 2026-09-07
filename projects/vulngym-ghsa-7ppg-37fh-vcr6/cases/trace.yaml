@@ -1,0 +1,345 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00117
+  intent: Trace externally influenced data beginning at /internal/distributed/proxy/service.go:155 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /internal/distributed/proxy/service.go
+    lines:
+      start: 155
+      end: 155
+    code: func (s *Server) registerHTTPServer() {
+  expected_trace:
+  - file: /internal/distributed/proxy/service.go
+    lines:
+      start: 155
+      end: 155
+    code: func (s *Server) registerHTTPServer() {
+    description: registerHTTPServer 在 Proxy 节点初始化时被调用，将 /api/v1/* 业务路由组注册到 metrics/management HTTP 服务（默认端口
+      9091）上。与同文件 startHTTPServer 不同，此函数在 AuthorizationEnabled=true 时始终未向该路由组附加 authenticate 中间件，是 9091
+      端口所有 REST API 路由绕过身份验证的根因入口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /internal/distributed/proxy/service.go
+    lines:
+      start: 166
+      end: 166
+    code: "\tmetricsGinHandler := gin.Default()"
+    description: gin.Default() 创建 metricsGinHandler 实例，这是 9091 端口上全部 /api/v1/* 路由所依附的 gin 引擎。随后在此实例上构建的路由组将继承这个无认证的
+      handler 配置——对比主服务的 ginHandler 在 startHTTPServer 中会按 AuthorizationEnabled 条件加载 authenticate，metricsGinHandler
+      在创建后直到路由注册完成都不会被追加任何鉴权逻辑。
+    roles:
+    - trace
+  - file: /internal/distributed/proxy/service.go
+    lines:
+      start: 168
+      end: 168
+    code: "\tapiv1.Use(httpserver.RequestHandlerFunc)"
+    description: 在调用链末端，apiv1.Use(httpserver.RequestHandlerFunc) 是整个 registerHTTPServer 中唯一被添加到 /api/v1/*
+      路由组的中间件调用。该行代表最后一个可插入认证逻辑的时机：只注册了请求格式处理函数而未追加 authenticate，致使随后 handlers.RegisterRoutesTo 挂载的所有业务路由在
+      9091 端口无需身份凭据即可被任意调用。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /internal/distributed/proxy/service.go
+    lines:
+      start: 168
+      end: 168
+    code: "\tapiv1.Use(httpserver.RequestHandlerFunc)"
+    description: apiv1.Use(httpserver.RequestHandlerFunc) 向 /api/v1/* 路由组添加唯一的中间件——只做请求格式处理与响应封装，不含任何鉴权逻辑。此处是应插入
+      authenticate 中间件的关键节点，但该调用在整个 registerHTTPServer 中是最后一次 Use 调用，其缺失直接导致凭据管理、集合操作等敏感接口在 9091 端口对未认证请求完全开放。
+  vulnerability:
+    title: Milvus 9091 端口未授权访问：REST API 及 /expr 调试端点缺失认证（CVE-2026-26190） - service.go
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-26190
+    - GHSA-7PPG-37FH-VCR6
+    source_link: https://github.com/advisories/GHSA-7ppg-37fh-vcr6
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00118
+  intent: Trace externally influenced data beginning at /internal/distributed/proxy/service.go:172 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /internal/distributed/proxy/service.go
+    lines:
+      start: 172
+      end: 172
+    code: "\t\tp.RegisterRestRouter(apiv1)"
+  expected_trace:
+  - file: /internal/distributed/proxy/service.go
+    lines:
+      start: 172
+      end: 172
+    code: "\t\tp.RegisterRestRouter(apiv1)"
+    description: 将 apiv1 路由组传入 RegisterRestRouter，把完整 REST API 挂载到 9091 端口。调用前未向 apiv1 附加任何认证中间件，因此整组路由以无鉴权状态进入后续注册流程，构成认证绕过的起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /internal/proxy/impl.go
+    lines:
+      start: 6641
+      end: 6641
+    code: func (node *Proxy) RegisterRestRouter(router gin.IRouter) {
+    description: 调用链第二步：RegisterRestRouter 函数签名，接收从 service.go 传入的 gin.IRouter 实例。函数体内未对 router 调用 Use()
+      附加拦截逻辑，而是直接进入各路由绑定语句，使认证缺失的状态在此层得以延续。
+    roles:
+    - trace
+  - file: /internal/proxy/impl.go
+    lines:
+      start: 6643
+      end: 6643
+    code: "\trouter.GET(http.ClusterInfoPath, getClusterInfo(node))"
+    description: 调用链第三步：在无鉴权路由器上绑定集群拓扑信息查询接口，与下一行的全量配置端点注册并列。此步骤展示出 RegisterRestRouter 函数内多个管理接口逐行暴露的模式，且均未经权限校验即可被外部直接触达。
+    roles:
+    - trace
+  - file: /internal/proxy/impl.go
+    lines:
+      start: 6644
+      end: 6644
+    code: "\trouter.GET(http.ClusterConfigsPath, getConfigs(paramtable.Get().GetConfigsView()))"
+    description: 调用链第四步（终点）：在无鉴权路由器上绑定全量配置读取接口，处理函数从 paramtable 直接提取配置快照后响应。至此整条调用链闭合，外部请求可在无任何鉴权拦截的情况下获取含敏感凭据的系统配置。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /internal/proxy/impl.go
+    lines:
+      start: 6644
+      end: 6644
+    code: "\trouter.GET(http.ClusterConfigsPath, getConfigs(paramtable.Get().GetConfigsView()))"
+    description: 向无鉴权的路由器注册 ClusterConfigs 接口，处理函数实时读取 paramtable 全局配置快照并直接序列化返回。这是漏洞链路的终端暴露点：外部请求无需任何身份凭据，即可通过该端点获取系统配置中的敏感键值。
+  vulnerability:
+    title: Milvus 9091 端口未授权访问：REST API 及 /expr 调试端点缺失认证（CVE-2026-26190） - impl.go
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-26190
+    - GHSA-7PPG-37FH-VCR6
+    source_link: https://github.com/advisories/GHSA-7ppg-37fh-vcr6
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00119
+  intent: Trace externally influenced data beginning at /internal/http/server.go:98 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /internal/http/server.go
+    lines:
+      start: 98
+      end: 98
+    code: "\tRegister(&Handler{"
+  expected_trace:
+  - file: /internal/http/server.go
+    lines:
+      start: 98
+      end: 98
+    code: "\tRegister(&Handler{"
+    description: Register(&Handler{) 在 metrics 管理服务（端口 9091）上完成对 /expr 调试端点的路由注册，使该端点在服务启动后立即对外可达。此处是整条漏洞链路的入口：路由一旦注册成功，外部请求即可触达后续的认证逻辑；若认证存在缺陷，则攻击面在这一步已经打开。
+    roles:
+    - entrypoint
+    - trace
+  - file: /internal/http/server.go
+    lines:
+      start: 108
+      end: 108
+    code: "\t\t\tcode := req.URL.Query().Get(\"code\")"
+    description: 随后，req.URL.Query().Get("code") 从入站 HTTP 请求的查询字符串中提取名为 code 的参数，并赋值给局部变量 code。这一步是从 HTTP
+      处理器（caller）向表达式求值逻辑（callee）传递用户输入的关键节点：code 的内容完全由外部请求控制，将在调用链下游被编译并执行为 Go 表达式，是漏洞链路中攻击者输入进入系统的具体位置。
+    roles:
+    - trace
+  - file: /internal/http/server.go
+    lines:
+      start: 112
+      end: 112
+    code: "\t\t\tif !expr.HasRegistered(\"proxy\") || passwordVerifyFunc == nil {"
+    description: 在调用栈的下一层，expr.HasRegistered("proxy") 与 passwordVerifyFunc 的联合条件判断决定是否跳过正常的密码校验路径，转而走向仅依赖
+      auth 参数的 checkExprRootAuth 鉴权分支。这一分支选择由 caller（HTTP 处理器）发起，流向两条不同的 callee 路径；若条件成立则直接绕过 passwordVerifyFunc
+      校验，使后续鉴权完全依赖可预测的 authKey，在链路中起到分流至弱认证路径的作用。
+    roles:
+    - trace
+  - file: /internal/http/server.go
+    lines:
+      start: 119
+      end: 119
+    code: "\t\t\tif err := checkExprRootAuth(req); err != nil {"
+    description: 随后，checkExprRootAuth(req) 被调用，HTTP 处理器作为 caller 将完整的请求对象传入该鉴权函数（callee），正式进入认证检查子流程。此步骤是控制流从
+      server.go 跨越模块边界流向 expr.go 的关键跳转：若 checkExprRootAuth 返回 nil（即鉴权通过），则表达式编译与执行将继续进行；该函数内部对 authKey
+      的依赖，正是漏洞得以触发的直接前置条件。
+    roles:
+    - trace
+  - file: /pkg/util/expr/expr.go
+    lines:
+      start: 60
+      end: 60
+    code: "\tauthKey = paramtable.Get().EtcdCfg.RootPath.GetValue()"
+    description: 在调用栈下游的 expr.go 内，authKey 被初始化为 paramtable.Get().EtcdCfg.RootPath.GetValue() 的返回值，该值来自
+      etcd 的 rootPath 配置项，在默认部署中为可预测的固定字符串。这一步是从参数配置层（caller）向认证逻辑（callee）注入密钥材料的环节；authKey 的可预测性正是下游条件判断可被绕过的根本原因，在漏洞链路中充当弱密钥来源角色。
+    roles:
+    - trace
+  - file: /pkg/util/expr/expr.go
+    lines:
+      start: 95
+      end: 95
+    code: "\tif auth != AuthBypass && authKey != auth {"
+    description: 最终，auth != AuthBypass && authKey != auth 完成对请求 auth 参数的实质性比对。这是从 checkExprRootAuth 函数体（caller
+      上下文）流向条件分支（callee 路径）的终结步骤：若请求携带的 auth 值等于上一步初始化的可预测 authKey，则双重条件均不成立，鉴权直接放行，随后的表达式编译与执行将被允许继续；此处是整条调用链中认证机制最终失效的位置，也与
+      critical_operation 所标注的关键弱点完全重合。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /pkg/util/expr/expr.go
+    lines:
+      start: 95
+      end: 95
+    code: "\tif auth != AuthBypass && authKey != auth {"
+    description: checkExprRootAuth 内部的条件判断 auth != AuthBypass && authKey != auth 是 /expr 端点鉴权的核心闸门。authKey
+      由 etcd 的 RootPath 配置项派生，在默认部署下为可预测的固定字符串；只要请求携带的 auth 参数与该默认值相匹配，条件即为假，鉴权直接通过。这一步是漏洞链路的关键弱点所在：可预测的
+      authKey 使得鉴权形同虚设，任意知晓默认值的请求均可绕过拦截，进而触发表达式求值。
+  vulnerability:
+    title: Milvus 9091 端口未授权访问：REST API 及 /expr 调试端点缺失认证（CVE-2026-26190） - expr.go
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-26190
+    - GHSA-7PPG-37FH-VCR6
+    source_link: https://github.com/advisories/GHSA-7ppg-37fh-vcr6
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00120
+  intent: Trace externally influenced data beginning at /internal/distributed/proxy/service.go:167 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /internal/distributed/proxy/service.go
+    lines:
+      start: 167
+      end: 167
+    code: "\tapiv1 := metricsGinHandler.Group(apiPathPrefix)"
+  expected_trace:
+  - file: /internal/distributed/proxy/service.go
+    lines:
+      start: 167
+      end: 167
+    code: "\tapiv1 := metricsGinHandler.Group(apiPathPrefix)"
+    description: 'metricsGinHandler.Group(apiPathPrefix) creates the /api/v1 route group on the metrics
+      Gin handler at port 9091 without attaching any authenticate middleware. This is the root of the
+      vulnerability: the apiv1 group carries no access-control constraints, so every handler registered
+      to it will be reachable by unauthenticated clients on port 9091.'
+    roles:
+    - entrypoint
+  - file: /internal/distributed/proxy/service.go
+    lines:
+      start: 170
+      end: 170
+    code: "\thandlers.RegisterRoutesTo(apiv1)"
+    description: handlers.RegisterRoutesTo(apiv1) populates the apiv1 group with the full set of business
+      REST handlers, including data-write, delete and credential-management routes. Since apiv1 was created
+      without authenticate middleware, every route inherits the same absence of access control. This step
+      is the downstream consequence of the entry point and precedes the individual route bindings.
+    roles:
+    - trace
+  - file: /internal/distributed/proxy/httpserver/handler.go
+    lines:
+      start: 73
+      end: 73
+    code: "\trouter.POST(\"/entities\", wrapHandler(h.handleInsert))"
+    description: router.POST binds the data-insertion handler to POST /entities on the apiv1 group. Because
+      apiv1 is unauthenticated, this registers a concrete unauthenticated data-write endpoint. In the
+      downstream chain, once mhttp.Register exposes metricsGinHandler on port 9091, any remote client
+      can write vector records without credentials.
+    roles:
+    - trace
+  - file: /internal/distributed/proxy/httpserver/handler.go
+    lines:
+      start: 74
+      end: 74
+    code: "\trouter.DELETE(\"/entities\", wrapHandler(h.handleDelete))"
+    description: router.DELETE registers the data-deletion handler on the same unauthenticated apiv1 group
+      at DELETE /entities. Together with the preceding POST registration this establishes bidirectional
+      data-manipulation exposure. These routes travel through mhttp.Register and metricsServer to port
+      9091 in the downstream calling chain.
+    roles:
+    - trace
+  - file: /internal/http/server.go
+    lines:
+      start: 263
+      end: 263
+    code: func Register(h *Handler) {
+    description: Register in internal/http/server receives the Handler carrying metricsGinHandler and
+      attaches the /api/v1 route tree to the shared metricsServer multiplexer. This function bridges service.go
+      and metricsServer; by accepting the handler without any authentication check, it forwards the unauthenticated
+      route tree intact to the server layer.
+    roles:
+    - trace
+  - file: /internal/http/server.go
+    lines:
+      start: 285
+      end: 285
+    code: "\t\tserver = &http.Server{Handler: metricsServer, Addr: bindAddr, ReadTimeout: 10 * time.Second}"
+    description: 'Inside Register, an http.Server is instantiated with metricsServer as its handler and
+      bindAddr (defaulting to :9091) as its listening address. This is where the unauthenticated /api/v1
+      route group becomes a live service: once this server starts, external clients on port 9091 reach
+      all registered routes without presenting credentials.'
+    roles:
+    - trace
+  - file: /internal/distributed/proxy/service.go
+    lines:
+      start: 174
+      end: 174
+    code: "\tmhttp.Register(&mhttp.Handler{"
+    description: mhttp.Register is called from registerHTTPServer with a Handler encapsulating metricsGinHandler,
+      completing the path from route-group creation through route population to server registration. In
+      this final step, the unauthenticated apiv1 route tree is committed to the live HTTP server on port
+      9091, enabling the unauthorized access condition.
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /internal/distributed/proxy/service.go
+    lines:
+      start: 174
+      end: 174
+    code: "\tmhttp.Register(&mhttp.Handler{"
+    description: 'mhttp.Register receives a Handler wrapping metricsGinHandler and mounts it onto the
+      global metricsServer, making the /api/v1 route tree network-reachable. This is the terminal step
+      where the unauthenticated route group becomes a live HTTP endpoint: once Register completes, any
+      client with access to port 9091 can invoke all registered business API routes without credentials.'
+  vulnerability:
+    title: Milvus 9091 端口未授权访问：REST API 及 /expr 调试端点缺失认证（CVE-2026-26190） - service.go
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - CVE-2026-26190
+    - GHSA-7PPG-37FH-VCR6
+    source_link: https://github.com/advisories/GHSA-7ppg-37fh-vcr6
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 5519df6efc738abadf46b23cf63b51a2145146d5
+    entry_ids:
+    - entry-00117
+    - entry-00118
+    - entry-00119
+    - entry-00120
+    num_entries: 4
+    origin: GitHub Advisory Database (reviewed)
+    project: milvus
+    repo_url: https://github.com/milvus-io/milvus
+    report_id: GHSA-7PPG-37FH-VCR6
+    source_link: https://github.com/advisories/GHSA-7ppg-37fh-vcr6
+    vuln_ids:
+    - CVE-2026-26190
+    - GHSA-7PPG-37FH-VCR6
+    vuln_title: Milvus 9091 端口未授权访问：REST API 及 /expr 调试端点缺失认证（CVE-2026-26190）
+  filter: verify == 1

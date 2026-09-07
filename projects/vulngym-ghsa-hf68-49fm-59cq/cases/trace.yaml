@@ -1,0 +1,124 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00371
+  intent: Trace externally influenced data beginning at /src/gateway/server-methods/devices.ts:97 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-methods/devices.ts
+    lines:
+      start: 97
+      end: 97
+    code: '"device.pair.approve": async ({ params, respond, context }) => {'
+  expected_trace:
+  - file: /src/gateway/server-methods/devices.ts
+    lines:
+      start: 97
+      end: 97
+    code: '"device.pair.approve": async ({ params, respond, context }) => {'
+    description: '"device.pair.approve" 是 gateway 层注册的 RPC 处理函数，作为外部可达的调用入口，接受已认证 operator 发起的配对审批请求。参数解构仅声明
+      params、respond、context 三项，从一开始便缺少对调用者会话信息的捕获；这一结构性遗漏使整条漏洞链路得以延续，是权限越界的起点。'
+    roles:
+    - entrypoint
+  - file: /src/gateway/server-methods/devices.ts
+    lines:
+      start: 111
+      end: 111
+    code: 'const { requestId } = params as { requestId: string };'
+    description: 从 entry_point 处理器 body 流入的第一步，params 被解构为仅含 requestId 的结构体，用于后续查询 pending 配对记录。此处完全省略了对调用者连接信息的提取，caller
+      scope 在这一步骤被丢弃；这一省略是漏洞链路中上层约束无法向下传递的直接原因。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/devices.ts
+    lines:
+      start: 112
+      end: 112
+    code: const approved = await approveDevicePairing(requestId);
+    description: approveDevicePairing 以 requestId 为唯一参数被调用，将执行流从 gateway server-method 层移交至 infra 层。函数签名不接受
+      callerScopes 参数，意味着即使上层曾捕获调用者 scope，该信息也无法跨越此调用边界；随后所有 scope 判断将完全依赖 pending 对象的内容而非调用者凭证。
+    roles:
+    - trace
+  - file: /src/infra/device-pairing.ts
+    lines:
+      start: 320
+      end: 320
+    code: const pending = state.pendingById[requestId];
+    description: 随后 approveDevicePairing 内部从 state.pendingById 按 requestId 读取对应的 pending 配对记录。pending
+      对象的 scopes 字段在请求提交阶段由请求方自主填写且未受服务端约束；在调用栈下游，这一对象将成为 nextScopes 计算的直接数据来源，决定最终颁发 token 所携带的权限。
+    roles:
+    - trace
+  - file: /src/infra/device-pairing.ts
+    lines:
+      start: 335
+      end: 335
+    code: const requestedScopes = normalizeDeviceAuthScopes(pending.scopes);
+    description: normalizeDeviceAuthScopes 对 pending.scopes 执行格式规范化，结果赋给 requestedScopes。此步骤仅做结构标准化，不校验
+      scope 值是否在审批者权限范围之内；经规范化的 requestedScopes 随即进入 nextScopes 条件赋值逻辑，在漏洞链路中充当将外部输入转化为可用 scope 列表的中间环节。
+    roles:
+    - trace
+  - file: /src/infra/device-pairing.ts
+    lines:
+      start: 336
+      end: 336
+    code: "const nextScopes =\n        requestedScopes.length > 0\n          ? requestedScopes\n     \
+      \     : normalizeDeviceAuthScopes(\n              existingToken?.scopes ??\n                approvedScopes\
+      \ ??\n                existing?.approvedScopes ??\n                existing?.scopes,\n         \
+      \   );"
+    description: nextScopes 赋值表达式判断 requestedScopes 是否非空：若非空则直接采用，跳过 fallback 路径。在这一分支中没有对 caller 授权上界进行任何校验，只要
+      requestedScopes 包含元素，其内容便原样向下传递；这是链路中高权限 scope 进入 token 写入阶段前最后一个本可拦截却未拦截的节点。
+    roles:
+    - trace
+  - file: /src/infra/device-pairing.ts
+    lines:
+      start: 346
+      end: 346
+    code: "tokens[roleForToken] = {\n        token: newToken(),\n        role: roleForToken,\n       \
+      \ scopes: nextScopes,\n        createdAtMs: existingToken?.createdAtMs ?? now,\n        rotatedAtMs:\
+      \ existingToken ? now : undefined,\n        revokedAtMs: undefined,\n        lastUsedAtMs: existingToken?.lastUsedAtMs,\n\
+      };"
+    description: 在调用栈末端，tokens[roleForToken] 以 nextScopes 为 scopes 字段完成最终赋值，同时生成新 token 值并记录时间元数据。经由上游完整传递而来、未受任何
+      caller 上界约束的 nextScopes 在此步骤被写入设备凭证，权限提升的结果在这里固化，是整条漏洞链路的最终执行节点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/infra/device-pairing.ts
+    lines:
+      start: 346
+      end: 346
+    code: "tokens[roleForToken] = {\n        token: newToken(),\n        role: roleForToken,\n       \
+      \ scopes: nextScopes,\n        createdAtMs: existingToken?.createdAtMs ?? now,\n        rotatedAtMs:\
+      \ existingToken ? now : undefined,\n        revokedAtMs: undefined,\n        lastUsedAtMs: existingToken?.lastUsedAtMs,\n\
+      };"
+    description: tokens[roleForToken] 赋值块在 approveDevicePairing 内部完成设备 token 的最终写入，nextScopes 直接来自经 normalizeDeviceAuthScopes
+      处理的 pending 请求字段，整个执行路径中没有任何环节将 nextScopes 与审批者自身持有的 scope 进行上界比对。这是漏洞链路中权限实际落地的操作点，携带高权限 scope
+      的设备 token 在此无条件生成并持久化。
+  vulnerability:
+    title: OpenClaw Gateway device.pair.approve 授权绕过致权限提升
+    category_l1: 业务逻辑
+    category_l2: BL-PRIV-ESC(特权提升)
+    ids:
+    - CVE-2026-35639
+    - GHSA-HF68-49FM-59CQ
+    source_link: https://github.com/advisories/GHSA-hf68-49fm-59cq
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 132e45900904fc981e6ef04259eb37c72f6c165d
+    entry_ids:
+    - entry-00371
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: OpenClaw Gateway
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-HF68-49FM-59CQ
+    source_link: https://github.com/advisories/GHSA-hf68-49fm-59cq
+    vuln_ids:
+    - CVE-2026-35639
+    - GHSA-HF68-49FM-59CQ
+    vuln_title: OpenClaw Gateway device.pair.approve 授权绕过致权限提升
+  filter: verify == 1

@@ -1,0 +1,116 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00268
+  intent: Trace externally influenced data beginning at /packages/server/src/controllers/leads/index.ts:22
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/server/src/controllers/leads/index.ts
+    lines:
+      start: 22
+      end: 22
+    code: 'const createLeadInChatflow = async (req: Request, res: Response, next: NextFunction) => {'
+  expected_trace:
+  - file: /packages/server/src/controllers/leads/index.ts
+    lines:
+      start: 22
+      end: 22
+    code: 'const createLeadInChatflow = async (req: Request, res: Response, next: NextFunction) => {'
+    description: createLeadInChatflow 是 leads 控制器层的异步请求处理函数，定义处接收来自 Express 框架的 req、res、next 三个参数，负责处理到达
+      POST /api/v1/leads 的 HTTP 请求。在漏洞链路中，此处是外部输入进入应用程序的最上游入口，req.body 携带的全部用户可控数据将在后续步骤中被原样向下传递，控制器层对请求体字段无任何筛选或白名单验证。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/server/src/utils/constants.ts
+    lines:
+      start: 19
+      end: 19
+    code: '    ''/api/v1/leads'','
+    description: WHITELIST_URLS 数组中的 '/api/v1/leads' 条目将该路径配置为无需认证的公开端点。在漏洞链路中，此条目是使 POST /api/v1/leads
+      可被未授权方直接调用的前置条件——鉴权中间件对该路径不生效，从而使随后控制器与服务层中的质量赋值操作对任意外部请求均暴露在外。
+    roles:
+    - trace
+  - file: /packages/server/src/routes/leads/index.ts
+    lines:
+      start: 6
+      end: 6
+    code: router.post('/', leadsController.createLeadInChatflow)
+    description: router.post 将 HTTP POST 方法与路径 '/'（挂载后对应 /api/v1/leads）绑定至 leadsController.createLeadInChatflow，完成路由层（caller）向控制器函数（callee）的委派注册。随后所有到达该端点的
+      POST 流量均由 createLeadInChatflow 处理，此步在链路中确立了无字段过滤函数作为请求处理入口的事实。
+    roles:
+    - trace
+  - file: /packages/server/src/controllers/leads/index.ts
+    lines:
+      start: 30
+      end: 30
+    code: '        const apiResponse = await leadsService.createLead(req.body)'
+    description: 在控制器内部，leadsService.createLead(req.body) 将原始请求体 req.body 整体传入服务层，完成从控制器（caller）到服务函数
+      createLead（callee）的跨层调用。此处是最后一个可在控制器侧拦截并过滤用户输入的位置，然而 req.body 未经任何字段白名单处理便被直接下传，使服务层暴露于攻击者注入的任意属性，在调用栈下游埋下质量赋值隐患。
+    roles:
+    - trace
+  - file: /packages/server/src/services/leads/index.ts
+    lines:
+      start: 25
+      end: 25
+    code: '        const chatId = body.chatId ?? uuidv4()'
+    description: createLead 服务函数读取 body.chatId，若不存在则以 uuidv4() 生成随机标识符。此步表明 body 对象在服务层被逐字段消费，但仅对 chatId
+      做了空值回退处理，id 与 createdDate 等服务端敏感字段仍原封不动地保留在 body 中，随后将被 Object.assign 无差别写入实体，是缺乏统一字段白名单的直接体现。
+    roles:
+    - trace
+  - file: /packages/server/src/services/leads/index.ts
+    lines:
+      start: 27
+      end: 27
+    code: '        const newLead = new Lead()'
+    description: new Lead() 在调用栈下游实例化一个字段均为空白初始值的 Lead ORM 实体对象 newLead。此步是质量赋值漏洞触发的直接前驱节点——空实体没有预填充任何受保护字段，使得紧随其后的
+      Object.assign 可将 body 中包含的所有属性（含 id 与 createdDate）不加阻拦地写入实体，完成从请求体到数据库字段的最终映射。
+    roles:
+    - trace
+  - file: /packages/server/src/services/leads/index.ts
+    lines:
+      start: 28
+      end: 28
+    code: '        Object.assign(newLead, body)'
+    description: 作为 trace 的末端节点，Object.assign(newLead, body) 在 new Lead() 实例化之后立即执行，将 body 的全量属性复制到空白实体中。在整条调用链路中，此处是请求体数据唯一被写入
+      ORM 实体的操作，攻击者可借此将 id 或 createdDate 等服务端字段注入持久化层，是质量赋值漏洞从入口到数据库落地的最终执行点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/server/src/services/leads/index.ts
+    lines:
+      start: 28
+      end: 28
+    code: '        Object.assign(newLead, body)'
+    description: Object.assign(newLead, body) 将请求体对象 body 的所有可枚举属性无差别地写入 newLead 实体，包括本应由 TypeORM 自动生成的
+      id（PrimaryGeneratedColumn uuid）与 createdDate（CreateDateColumn 时间戳）字段。执行前对 body 不存在任何字段白名单约束，此行是质量赋值漏洞的核心触发点，导致数据库主键与审计时间戳可被外部请求任意指定。
+  vulnerability:
+    title: Flowise /api/v1/leads 端点未授权 Mass Assignment 漏洞 (CVE-2026-30822)
+    category_l1: 业务逻辑
+    category_l2: BL-MASS-ASSIGNMENT(参数/属性污染)
+    ids:
+    - CVE-2026-30822
+    - GHSA-MQ4R-H2GH-QV7X
+    source_link: https://github.com/advisories/GHSA-mq4r-h2gh-qv7x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: c045ceb872c01a583e817480de4fc1a0a4cbf57f
+    entry_ids:
+    - entry-00268
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: FlowiseAI/Flowise
+    repo_url: https://github.com/FlowiseAI/Flowise
+    report_id: GHSA-MQ4R-H2GH-QV7X
+    source_link: https://github.com/advisories/GHSA-mq4r-h2gh-qv7x
+    vuln_ids:
+    - CVE-2026-30822
+    - GHSA-MQ4R-H2GH-QV7X
+    vuln_title: Flowise /api/v1/leads 端点未授权 Mass Assignment 漏洞 (CVE-2026-30822)
+  filter: verify == 1

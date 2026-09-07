@@ -1,0 +1,921 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00469
+  intent: Trace externally influenced data beginning at /packages/components/src/utils.ts:1494 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /packages/components/src/utils.ts
+    lines:
+      start: 1494
+      end: 1494
+    code: export const executeJavaScriptCode = async (
+  expected_trace:
+  - file: /packages/components/src/utils.ts
+    lines:
+      start: 1494
+      end: 1494
+    code: export const executeJavaScriptCode = async (
+    description: executeJavaScriptCode 声明于 utils.ts，是执行用户提供 JavaScript 代码的异步函数入口。当 NodeVM 路径激活时，函数在沙箱中注入
+      secureAxiosWrapper 作为 axios 的替身，使沙箱内发出的所有 HTTP 请求统一流经安全包装层。由于后续安全层在 HTTP_DENY_LIST 未配置时不执行任何 IP
+      拦截，用户代码中可控的目标 URL 从此处进入最终导致 SSRF 的调用链。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/components/src/utils.ts
+    lines:
+      start: 1644
+      end: 1644
+    code: '            return await secureAxiosRequest(config)'
+    description: 随后，secureAxiosWrapper（caller）将沙箱内代码发起的 HTTP 请求原样转发至 secureAxiosRequest（callee），完成从用户执行上下文向安全检查层的第一次跨越。secureAxiosRequest
+      本应在此处拦截对内网地址的请求，但由于其内部对 HTTP_DENY_LIST 的依赖存在校验缺失，这一转发实为绕过防护的通道，使恶意请求得以继续流向下游。
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 75
+      end: 75
+    code: '        const target = await resolveAndValidate(currentUrl)'
+    description: 在调用栈下游，secureAxiosRequest（caller）调用 resolveAndValidate(currentUrl)（callee）执行 DNS 解析与
+      IP 黑名单校验。resolveAndValidate 读取 HTTP_DENY_LIST，若未配置则 denyList 为 null，使 isDeniedIP 检查被 if (denyList)
+      条件整体跳过；函数正常返回含内网 IP 的 ResolvedTarget 而不抛出任何拦截异常，为实际请求发送阶段敞开通路。
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 88
+      end: 88
+    code: '        const response = await axios(currentConfig)'
+    description: 经 resolveAndValidate 返回未经校验的内网 IP 后，createPinnedAgent 将 TCP 连接钉住至该 IP，随后 axios(currentConfig)
+      使用钉住的 agent 向内网地址发出真实 HTTP 请求。这是从 entry_point 贯穿至此的完整 SSRF 链路的终点，请求此刻已绕过所有防护层，抵达内网服务。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 88
+      end: 88
+    code: '        const response = await axios(currentConfig)'
+    description: secureAxiosRequest 内部在完成 resolveAndValidate 与 createPinnedAgent 之后，执行 axios(currentConfig)
+      发出实际 HTTP 请求。此时 currentConfig 中的 httpAgent/httpsAgent 已被钉住至 DNS 解析结果，但若 HTTP_DENY_LIST 未设置，resolveAndValidate
+      不对解析到的 IP 执行任何黑名单检查，导致内网地址的请求在此处被真实发送，完成 SSRF 链路的最终一跃。
+  vulnerability:
+    title: Flowise SSRF 防护绕过（DNS 重绑定 + 默认不安全配置） - httpSecurity.ts
+    category_l1: 业务逻辑
+    category_l2: BL-INSECURE-DEFAULT(不安全默认配置)
+    ids:
+    - GHSA-2X8M-83VC-6WV4
+    source_link: https://github.com/advisories/GHSA-2x8m-83vc-6wv4
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00470
+  intent: Trace externally influenced data beginning at /packages/components/src/utils.ts:409 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /packages/components/src/utils.ts
+    lines:
+      start: 409
+      end: 409
+    code: 'async function crawl(baseURL: string, currentURL: string, pages: string[], limit: number):
+      Promise<string[]> {'
+  expected_trace:
+  - file: /packages/components/src/utils.ts
+    lines:
+      start: 409
+      end: 409
+    code: 'async function crawl(baseURL: string, currentURL: string, pages: string[], limit: number):
+      Promise<string[]> {'
+    description: crawl 函数以外部可控的 currentURL 为参数，直接将其传入 secureFetch 发起服务端 HTTP 请求，构成整条 SSRF 漏洞链的入口。在未配置
+      HTTP_DENY_LIST 的默认部署中，后续的 IP 黑名单校验全部失效，任意内网地址均可不经拦截地进入请求流程。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 192
+      end: 192
+    code: '    const u = new URL(url)'
+    description: 随后 secureFetch 将 URL 传入 resolveAndValidate，该函数以 new URL(url) 解析请求地址并提取 hostname；此步骤是
+      resolveAndValidate 函数体的起点，在调用栈下游需要对 hostname 进行 IP 黑名单校验，而 HTTP_DENY_LIST 未配置时 denyList 已为 null，使后续
+      isDeniedIP 判断全部失效。
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 196
+      end: 196
+    code: '    if (ipaddr.isValid(hostname)) {'
+    description: 在调用栈下游，resolveAndValidate 以 ipaddr.isValid(hostname) 检查 hostname 是否为 IP 字面量；即便命中此分支，当
+      denyList 为 null 时条件保护使 isDeniedIP 调用被跳过，私有 IP 字面量与经 dns.lookup 解析的内网地址均能通过校验，直达下游的 createPinnedAgent。
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 234
+      end: 234
+    code: '        lookup: (_host, _opts, cb) => {'
+    description: 最终在 createPinnedAgent 内部，lookup 回调于底层 TCP 连接建立时被触发，以 target.ip 和 target.family 作为参数返回，强制将
+      resolveAndValidate 解析出但未经黑名单过滤的内网 IP 绑定为实际连接目标；此步骤与 critical_operation 重合，SSRF 利用在此完成，服务端请求被定向至内网服务。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 234
+      end: 234
+    code: '        lookup: (_host, _opts, cb) => {'
+    description: createPinnedAgent 内的 lookup 回调覆盖了 Node.js HTTP 连接时的 DNS 解析行为，强制以 resolveAndValidate 预先解析出的
+      IP 发起连接；当 denyList 为 null 时预解析过程跳过了所有 isDeniedIP 校验，lookup 回调在此将未经黑名单过滤的内网地址固化为实际连接目标，是整条 SSRF 利用链的终点。
+  vulnerability:
+    title: Flowise SSRF 防护绕过（DNS 重绑定 + 默认不安全配置） - httpSecurity.ts
+    category_l1: 业务逻辑
+    category_l2: BL-INSECURE-DEFAULT(不安全默认配置)
+    ids:
+    - GHSA-2X8M-83VC-6WV4
+    source_link: https://github.com/advisories/GHSA-2x8m-83vc-6wv4
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00471
+  intent: Trace externally influenced data beginning at /packages/components/src/utils.ts:482 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /packages/components/src/utils.ts
+    lines:
+      start: 482
+      end: 482
+    code: const resp = await secureFetch(currentURL)
+  expected_trace:
+  - file: /packages/components/src/utils.ts
+    lines:
+      start: 482
+      end: 482
+    code: const resp = await secureFetch(currentURL)
+    description: secureFetch 在 xmlScrape() 内接收外部可控的 currentURL，将其送入 httpSecurity.ts 的安全校验与 HTTP 请求执行流程。作为调用链的起点，该函数的入参直接来自用户提供的
+      URL，一旦后续黑名单校验失效，污点数据将无阻碍地抵达实际网络请求。
+    roles:
+    - entrypoint
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 139
+      end: 139
+    code: const resolved = await resolveAndValidate(currentUrl)
+    description: 此处是从 secureFetch 流向 resolveAndValidate 的调用段：secureFetch 在执行真正的 HTTP 请求之前，先以 currentUrl
+      调用 resolveAndValidate 完成 DNS 解析与黑名单核对。随后在 resolveAndValidate 内部，黑名单是否生效的逻辑将决定整条校验链是否产生拦截效果。
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 190
+      end: 190
+    code: 'const denyList = denyListString ? denyListString.split('','').map((s) => s.trim()) : null'
+    description: 在调用栈下游的 resolveAndValidate 内部，denyList 根据环境变量字符串进行赋值：若 HTTP_DENY_LIST 未配置则 denyListString
+      为假值，denyList 被置为 null。随后以 if (denyList) 守卫的 isDeniedIP 检查被完全绕过，内网 IP 无需通过任何拦截即可继续流转，这是默认不安全配置缺陷的核心代码位点。
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 142
+      end: 142
+    code: 'const response = await fetch(currentUrl, { ...currentInit, agent: () => agent })'
+    description: resolveAndValidate 返回后，secureFetch 以钉住目标 IP 的 agent 直接调用原生 fetch，向 currentUrl 发出真实出站
+      HTTP 请求。当前序校验因 denyList 为 null 或 DNS 重绑定竞态而失效时，此次 fetch 调用将请求送达内网地址，是 SSRF 危害落地的最终执行点。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 142
+      end: 142
+    code: 'const response = await fetch(currentUrl, { ...currentInit, agent: () => agent })'
+    description: resolveAndValidate 返回后，secureFetch 以钉住目标 IP 的 agent 直接调用原生 fetch，向 currentUrl 发出真实出站
+      HTTP 请求。当前序校验因 denyList 为 null 或 DNS 重绑定竞态而失效时，此次 fetch 调用将请求送达内网地址，是 SSRF 危害落地的最终执行点。
+  vulnerability:
+    title: Flowise SSRF 防护绕过（DNS 重绑定 + 默认不安全配置） - httpSecurity.ts
+    category_l1: 业务逻辑
+    category_l2: BL-INSECURE-DEFAULT(不安全默认配置)
+    ids:
+    - GHSA-2X8M-83VC-6WV4
+    source_link: https://github.com/advisories/GHSA-2x8m-83vc-6wv4
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00472
+  intent: Trace externally influenced data beginning at /packages/components/src/utils.ts:461 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /packages/components/src/utils.ts
+    lines:
+      start: 461
+      end: 461
+    code: '    return await crawl(URLObj.protocol + ''//'' + URLObj.hostname, modifyURL, [], limit)'
+  expected_trace:
+  - file: /packages/components/src/utils.ts
+    lines:
+      start: 461
+      end: 461
+    code: '    return await crawl(URLObj.protocol + ''//'' + URLObj.hostname, modifyURL, [], limit)'
+    description: webCrawl 函数在调用 checkDenyList 完成首次 DNS 校验后，于此将 URLObj.hostname 重组为基础 URL 并调用 crawl 启动递归爬取。checkDenyList
+      独立执行的 DNS 解析已放行请求，但 crawl 下游将再触发第二次 DNS 查询；两次查询时序独立，攻击者借助低 TTL 域名可在两次解析之间切换目标地址，本行是该 TOCTOU 窗口的起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 222
+      end: 222
+    code: '    return {'
+    description: resolveAndValidate 于此将 dns.lookup 所得首选地址填入 ResolvedTarget 结构体并返回，完成从 crawl 下游调用方流向 createPinnedAgent
+      之间的数据传递段。随后若 HTTP_DENY_LIST 未配置，isDeniedIP 校验已在 if (denyList) 条件处被跳过，本次解析得到的任意 IP（含内网地址）将原样传出，为下游
+      Agent 构造步骤提供未经拦截的目标地址。
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 233
+      end: 233
+    code: '    return new Agent({'
+    description: resolveAndValidate 返回的 ResolvedTarget 在此被封入 Agent 的 lookup 回调，回调直接将 target.ip 传给底层连接层而不再执行任何
+      DNS 解析。这一绑定动作是整条调用链的最终数据流汇聚点：从 webCrawl 入口传入的外部 URL 经主机解析与 TOCTOU 窗口内的 IP 切换后，由此处的 lookup 将内网地址固定至出站请求，完成从入口到
+      SSRF 的全程数据流传递。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 233
+      end: 233
+    code: '    return new Agent({'
+    description: createPinnedAgent 于此用自定义 lookup 回调构造 HTTP/HTTPS Agent，将 target.ip（resolveAndValidate
+      本次解析所得地址）硬钉至后续所有连接。在调用栈上游 DNS 重绑定已将解析结果切换为内网地址时，该 Agent 会把请求直接投递至受保护服务，是漏洞链路中将 DNS 解析结果转化为实际出站连接的最终执行节点。
+  vulnerability:
+    title: Flowise SSRF 防护绕过（DNS 重绑定 + 默认不安全配置） - httpSecurity.ts
+    category_l1: 业务逻辑
+    category_l2: BL-INSECURE-DEFAULT(不安全默认配置)
+    ids:
+    - GHSA-2X8M-83VC-6WV4
+    source_link: https://github.com/advisories/GHSA-2x8m-83vc-6wv4
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00473
+  intent: Trace externally influenced data beginning at /packages/server/src/services/fetch-links/index.ts:6
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/server/src/services/fetch-links/index.ts
+    lines:
+      start: 6
+      end: 6
+    code: 'const getAllLinks = async (requestUrl: string, relativeLinksMethod: string, queryLimit: string):
+      Promise<any> => {'
+  expected_trace:
+  - file: /packages/server/src/services/fetch-links/index.ts
+    lines:
+      start: 6
+      end: 6
+    code: 'const getAllLinks = async (requestUrl: string, relativeLinksMethod: string, queryLimit: string):
+      Promise<any> => {'
+    description: This is the public-facing async function that accepts a raw requestUrl string from the
+      caller. It URL-decodes the input before passing it downstream to checkDenyList, making it the first
+      point where attacker-controlled URLs enter the link-fetching pipeline and the origin of the SSRF
+      attack surface.
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/server/src/services/fetch-links/index.ts
+    lines:
+      start: 9
+      end: 9
+    code: '        await checkDenyList(url)'
+    description: Downstream from the entry point, getAllLinks passes the decoded url to checkDenyList
+      via this await call. This is the sole SSRF validation gate on the outbound request path; if checkDenyList
+      returns without blocking, no further protection exists. The call transfers control from the fetch-links
+      service layer into the security utility in httpSecurity.ts.
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 41
+      end: 41
+    code: '    const httpDenyListString: string | undefined = process.env.HTTP_DENY_LIST'
+    description: Inside checkDenyList, the callee's first action is to read the HTTP_DENY_LIST environment
+      variable. When the operator has not configured this variable, the result is undefined, which immediately
+      sets up the fatal branch on the next line. This read is the pivot between a functioning deny-list
+      check and a completely disabled one.
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 42
+      end: 42
+    code: '    if (!httpDenyListString) return'
+    description: Continuing from the env-var read above, this conditional immediately returns when httpDenyListString
+      is falsy, bypassing all subsequent IP resolution and block-list comparison logic. The function exits
+      silently, so control returns to getAllLinks with no indication of failure, and the outbound HTTP
+      request proceeds unchecked to any destination the attacker specifies.
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 42
+      end: 42
+    code: '    if (!httpDenyListString) return'
+    description: This guard condition silently exits checkDenyList with no error and no rejection when
+      HTTP_DENY_LIST is absent from the environment. Because the surrounding logic performs no fallback
+      block-listing of private address ranges, the absence of the env variable converts the entire SSRF
+      protection into a no-op, permitting requests to any target including localhost and internal subnets.
+  vulnerability:
+    title: Flowise SSRF 防护绕过（DNS 重绑定 + 默认不安全配置） - httpSecurity.ts
+    category_l1: 业务逻辑
+    category_l2: BL-INSECURE-DEFAULT(不安全默认配置)
+    ids:
+    - GHSA-2X8M-83VC-6WV4
+    source_link: https://github.com/advisories/GHSA-2x8m-83vc-6wv4
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00474
+  intent: Trace externally influenced data beginning at /packages/components/src/utils.ts:426 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /packages/components/src/utils.ts
+    lines:
+      start: 426
+      end: 426
+    code: '        const resp = await secureFetch(currentURL)'
+  expected_trace:
+  - file: /packages/components/src/utils.ts
+    lines:
+      start: 426
+      end: 426
+    code: '        const resp = await secureFetch(currentURL)'
+    description: utils.ts 的业务逻辑将外部可控的 currentURL 传入 secureFetch，这是 SSRF 防护链路的调用入口。secureFetch 内部会在发出请求前调用
+      resolveAndValidate 执行地址合法性校验；若后者因黑名单未配置而静默放行，或因 DNS 重绑定使校验结果与实际连接地址不符，攻击者即可驱使服务器向任意内网地址发起 HTTP 请求。
+    roles:
+    - entrypoint
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 139
+      end: 139
+    code: '        const resolved = await resolveAndValidate(currentUrl)'
+    description: secureFetch 的重定向处理循环在每次迭代发起请求前，从 caller 进入 resolveAndValidate 执行 URL 的 DNS 解析与黑名单校验。这是
+      TOCTOU 竞争窗口的起点：resolveAndValidate 此刻为 currentUrl 做出的 DNS 解析快照，将被用于 createPinnedAgent 构建固定代理；但若 DNS
+      在本调用完成后、line 142 fetch 建连前被攻击者切换，校验结果即与实际连接地址脱离。
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 189
+      end: 189
+    code: '    const denyListString = process.env.HTTP_DENY_LIST'
+    description: caller 进入 resolveAndValidate 后，函数首先读取 HTTP_DENY_LIST 环境变量。若运营方未配置该变量，denyListString 为
+      undefined，整个黑名单机制从源头失效。随后所有依赖 denyList 的 IP 过滤分支均将被跳过，无论目标是字面形式的私网地址还是 DNS 解析所得 IP，均不受任何拦截——这是漏洞的第一个根因缺陷。
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 190
+      end: 190
+    code: '    const denyList = denyListString ? denyListString.split('','').map((s) => s.trim()) : null'
+    description: 随后，代码将 denyListString 按逗号分割并去除空白，生成可用的拒绝列表；若环境变量缺失则直接置为 null。这个 null 值作为信号向下游传播：所有以 if
+      (denyList) 为守卫的 IP 校验分支均被静默跳过，无论目标是直接传入的私网 IP 字符串，还是后续 dns.lookup 解析所得的内网地址，均不触发黑名单比对。
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 197
+      end: 197
+    code: '        if (denyList) {'
+    description: 在调用栈下游处理字面 IP 主机名的分支中，此条件判断以 denyList 非空为前提，决定是否对当前 IP 执行黑名单比对。当 HTTP_DENY_LIST 未配置时
+      denyList 为 null，整个校验块被无声跳过，攻击者可直接将 RFC-1918 私网地址作为目标 URL 传入而不触发任何拦截。类似的守卫模式在 DNS 解析路径中亦有出现，均受同一根因影响。
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 209
+      end: 209
+    code: '    const records = await dns.lookup(hostname, { all: true })'
+    description: 在调用栈下游，resolveAndValidate 对目标主机名调用 dns.lookup 获取全部地址记录，随后若 denyList 非 null 则对每条记录调用 isDeniedIP
+      做黑名单比对。此次 DNS 查询构成 TOCTOU 窗口的核心——攻击者令低 TTL 域名在此时返回合法公网 IP 以通过校验，随后在本次解析完成到 line 142 建立连接之间切换 DNS
+      指向内网地址，使最终连接落向攻击目标。
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 220
+      end: 220
+    code: '    const chosen = records.find((r) => r.family === 4) ?? records[0]'
+    description: 最终，resolveAndValidate 从 DNS 查询的全部响应记录中优先选取 IPv4 地址（无则回退到第一条），将其 IP 写入 ResolvedTarget
+      返回值，供 createPinnedAgent 构建固定连接代理。这张 IP 快照是 DNS 重绑定攻击的关键目标：攻击者确保此刻快照为合法公网 IP 使校验通过，并在快照生成后、line 142
+      fetch 建连前完成 DNS 切换，令实际连接指向内网资源。
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 142
+      end: 142
+    code: '        const response = await fetch(currentUrl, { ...currentInit, agent: () => agent })'
+    description: 'secureFetch 重定向循环内，在 resolveAndValidate 完成 DNS 解析并构建固定 IP 代理后，此处以 agent: () => agent
+      的形式将固定代理注入原生 fetch，发起真实 HTTP 连接。这是整条漏洞链路的终点——若 HTTP_DENY_LIST 未配置导致前置校验形同虚设，或攻击者在 resolveAndValidate
+      的 DNS 查询与本次连接之间完成重绑定切换，fetch 将向攻击者指定的内网地址建立连接。'
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 142
+      end: 142
+    code: '        const response = await fetch(currentUrl, { ...currentInit, agent: () => agent })'
+    description: 'secureFetch 重定向循环内，在 resolveAndValidate 完成 DNS 解析并构建固定 IP 代理后，此处以 agent: () => agent
+      的形式将固定代理注入原生 fetch，发起真实 HTTP 连接。这是整条漏洞链路的终点——若 HTTP_DENY_LIST 未配置导致前置校验形同虚设，或攻击者在 resolveAndValidate
+      的 DNS 查询与本次连接之间完成重绑定切换，fetch 将向攻击者指定的内网地址建立连接。'
+  vulnerability:
+    title: Flowise SSRF 防护绕过（DNS 重绑定 + 默认不安全配置） - httpSecurity.ts
+    category_l1: 业务逻辑
+    category_l2: BL-INSECURE-DEFAULT(不安全默认配置)
+    ids:
+    - GHSA-2X8M-83VC-6WV4
+    source_link: https://github.com/advisories/GHSA-2x8m-83vc-6wv4
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00475
+  intent: Trace externally influenced data beginning at /packages/components/src/utils.ts:478 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /packages/components/src/utils.ts
+    lines:
+      start: 478
+      end: 478
+    code: 'export async function xmlScrape(currentURL: string, limit: number): Promise<string[]> {'
+  expected_trace:
+  - file: /packages/components/src/utils.ts
+    lines:
+      start: 478
+      end: 478
+    code: 'export async function xmlScrape(currentURL: string, limit: number): Promise<string[]> {'
+    description: xmlScrape 是 SSRF 漏洞链的入口函数，接收外部可控的 URL 参数 currentURL，随后将其不经任何前置校验地传递给 secureFetch，触发对外部乃至内网地址的
+      HTTP 请求，由此启动整条漏洞利用路径。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 133
+      end: 133
+    code: 'export async function secureFetch(url: string, init?: RequestInit, maxRedirects: number = 5):
+      Promise<Response> {'
+    description: xmlScrape 将外部 URL 传入 secureFetch，由后者承接 HTTP 请求的安全校验职责。secureFetch 作为调用栈的第二层节点，随后在内部调用
+      resolveAndValidate 执行 DNS 解析与 IP 黑名单验证，将 URL 送入安全检测子路径。
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 188
+      end: 188
+    code: 'async function resolveAndValidate(url: string): Promise<ResolvedTarget> {'
+    description: secureFetch 调用 resolveAndValidate，进入调用栈下游的 DNS 解析与 IP 校验子函数。resolveAndValidate 在 HTTP_DENY_LIST
+      未配置时将 denyList 置为 null，从而在后续对已解析 IP 的黑名单比对步骤中，导致 isDeniedIP 调用被条件跳过，形成漏洞的直接前驱节点。
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 216
+      end: 216
+    code: '            isDeniedIP(r.address, denyList)'
+    description: trace 终点与 critical_operation 重合。此调用是 resolveAndValidate 函数内本应对解析后 IP 执行黑名单比对的最后一道防线；当
+      denyList 为 null 时，外层条件阻断了本行执行，使内网 IP 地址无法被拦截，SSRF 漏洞在此处完成最终放行。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 216
+      end: 216
+    code: '            isDeniedIP(r.address, denyList)'
+    description: isDeniedIP(r.address, denyList) 是对已解析 IP 地址执行黑名单比对的关键操作。当 HTTP_DENY_LIST 环境变量未配置时，denyList
+      值为 null，外层 if (denyList) 条件判断为 false，导致此调用被完全跳过，内网 IP 请求得以绕过黑名单过滤直接放行，构成 SSRF 漏洞的最终突破点。
+  vulnerability:
+    title: Flowise SSRF 防护绕过（DNS 重绑定 + 默认不安全配置） - httpSecurity.ts
+    category_l1: 业务逻辑
+    category_l2: BL-INSECURE-DEFAULT(不安全默认配置)
+    ids:
+    - GHSA-2X8M-83VC-6WV4
+    source_link: https://github.com/advisories/GHSA-2x8m-83vc-6wv4
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00476
+  intent: Trace externally influenced data beginning at /packages/components/src/utils.ts:456 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /packages/components/src/utils.ts
+    lines:
+      start: 456
+      end: 456
+    code: 'export async function webCrawl(stringURL: string, limit: number): Promise<string[]> {'
+  expected_trace:
+  - file: /packages/components/src/utils.ts
+    lines:
+      start: 456
+      end: 456
+    code: 'export async function webCrawl(stringURL: string, limit: number): Promise<string[]> {'
+    description: webCrawl函数接收用户可控的URL参数并启动网页爬取流程，该入口是整个SSRF攻击链的起点，攻击者提供的恶意低TTL域名从此处进入后续的DNS解析与安全检查逻辑
+    roles:
+    - entrypoint
+  - file: /packages/components/src/utils.ts
+    lines:
+      start: 457
+      end: 457
+    code: await checkDenyList(stringURL)
+    description: webCrawl函数体内首先调用checkDenyList对目标URL执行安全校验，此时触发第一次DNS解析，低TTL域名在此刻解析为合法外部IP从而顺利通过黑名单检查
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 51
+      end: 51
+    code: 'const addresses = await dns.lookup(hostname, { all: true })'
+    description: checkDenyList内部通过dns.lookup对目标主机名执行第一次DNS解析，获取到的IP地址列表将用于后续的黑名单比对，此解析结果与后续实际请求时的解析结果之间存在不可忽视的时间差
+    roles:
+    - trace
+    - critical_operation
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 52
+      end: 54
+    code: "for (const address of addresses) {\n            isDeniedIP(address.address, httpDenyList)\n\
+      \        }"
+    description: 随后遍历第一次DNS解析返回的所有IP地址逐一调用isDeniedIP进行黑名单匹配，由于此刻域名仍指向外部安全IP，检查全部通过，为后续DNS重绑定创造了时间窗口
+    roles:
+    - trace
+  - file: /packages/components/src/utils.ts
+    lines:
+      start: 426
+      end: 426
+    code: const resp = await secureFetch(currentURL)
+    description: 在checkDenyList校验通过后，crawl辅助函数调用secureFetch发起实际的HTTP请求，此时距第一次DNS解析已有时间间隔，DNS记录可在此窗口内被重绑定至内网地址
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 209
+      end: 209
+    code: 'const records = await dns.lookup(hostname, { all: true })'
+    description: secureFetch内部的resolveAndValidate函数对同一主机名执行第二次DNS解析，由于低TTL记录已过期，本次解析可能返回重绑定后的内网IP地址，形成经典的TOCTOU竞态条件
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 214
+      end: 218
+    code: "if (denyList) {\n        for (const r of records) {\n            isDeniedIP(r.address, denyList)\n\
+      \        }\n    }"
+    description: 该返回值流入resolveAndValidate的黑名单校验逻辑，但由于HTTP_DENY_LIST默认未配置，denyList参数为空导致整个校验分支被跳过，内网IP未被拦截
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 142
+      end: 142
+    code: 'const response = await fetch(currentUrl, { ...currentInit, agent: () => agent })'
+    description: 最终fetch函数使用经过第二次DNS解析得到的内网IP地址发起实际HTTP连接，完成从外部到内部网络的SSRF请求，两次独立DNS解析之间的时间差使得名义上的双重安全检查机制被完全绕过
+    roles:
+    - trace
+  critical_operation:
+    file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 51
+      end: 51
+    code: 'const addresses = await dns.lookup(hostname, { all: true })'
+    description: checkDenyList中的首次DNS解析是整条TOCTOU攻击链的关键操作，其解析结果仅用于安全校验而非实际请求，与后续secureFetch中的第二次解析形成时间竞态，两次解析间的时间差为DNS重绑定提供了攻击窗口
+  vulnerability:
+    title: Flowise SSRF 防护绕过（DNS 重绑定 + 默认不安全配置） - httpSecurity.ts
+    category_l1: 业务逻辑
+    category_l2: BL-INSECURE-DEFAULT(不安全默认配置)
+    ids:
+    - GHSA-2X8M-83VC-6WV4
+    source_link: https://github.com/advisories/GHSA-2x8m-83vc-6wv4
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00479
+  intent: Trace externally influenced data beginning at /packages/components/src/utils.ts:456 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /packages/components/src/utils.ts
+    lines:
+      start: 456
+      end: 456
+    code: 'export async function webCrawl(stringURL: string, limit: number): Promise<string[]> {'
+  expected_trace:
+  - file: /packages/components/src/utils.ts
+    lines:
+      start: 456
+      end: 456
+    code: 'export async function webCrawl(stringURL: string, limit: number): Promise<string[]> {'
+    description: webCrawl 函数是网络爬取功能的公开入口，接收外部传入的 URL 字符串 stringURL 和深度上限 limit，随后在函数体内对 URL 执行安全校验后发起爬取。该函数是漏洞链路的起始节点：一旦下游安全检查失效，任意传入此函数的
+      URL（包括指向内网的地址）都将被实际请求，构成 SSRF 的暴露入口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/components/src/utils.ts
+    lines:
+      start: 457
+      end: 457
+    code: '    await checkDenyList(stringURL)'
+    description: 随后，webCrawl 在函数体首行以 await checkDenyList(stringURL) 的形式将原始 URL 传递给安全校验函数，这是从 caller webCrawl
+      流向 callee checkDenyList 的唯一传递点。若 checkDenyList 在此调用中未能抛出异常（因 HTTP_DENY_LIST 未配置或 DNS 重绑定成功），执行流将继续向下，导致攻击者指定地址的
+      HTTP 请求被实际发出。
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 40
+      end: 40
+    code: 'export async function checkDenyList(url: string): Promise<void> {'
+    description: 在调用栈下游，checkDenyList 函数接收来自 webCrawl 传递的 url 参数，执行黑名单核验或在环境变量未配置时直接提前返回。作为调用链的终点门控，该函数的行为直接决定请求能否被拦截：默认放行逻辑与独立
+      DNS 查询引发的竞态缺陷均在此处集中体现，是整条 SSRF 防护链路失效的根本位置。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 40
+      end: 40
+    code: 'export async function checkDenyList(url: string): Promise<void> {'
+    description: checkDenyList 函数是 SSRF 防护机制的关键门卫，负责对传入 URL 执行黑名单拦截。当 HTTP_DENY_LIST 环境变量未配置时，该函数会在入口处提前
+      return 而不执行任何阻断逻辑，导致所有目标地址的请求均被放行；即使黑名单已配置，该函数独立执行的 DNS 查询与后续实际 HTTP 连接之间存在竞态窗口，是漏洞链路的核心失效点。
+  vulnerability:
+    title: Flowise SSRF 防护绕过（DNS 重绑定 + 默认不安全配置） - httpSecurity.ts
+    category_l1: 业务逻辑
+    category_l2: BL-INSECURE-DEFAULT(不安全默认配置)
+    ids:
+    - GHSA-2X8M-83VC-6WV4
+    source_link: https://github.com/advisories/GHSA-2x8m-83vc-6wv4
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00480
+  intent: Trace externally influenced data beginning at /packages/components/src/utils.ts:1659 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /packages/components/src/utils.ts
+    lines:
+      start: 1659
+      end: 1659
+    code: return await secureFetch(url, options)
+  expected_trace:
+  - file: /packages/components/src/utils.ts
+    lines:
+      start: 1659
+      end: 1659
+    code: return await secureFetch(url, options)
+    description: Node.js 沙箱内的工具函数通过 secureFetch 发起外部 HTTP 请求，用户可控的 url 参数从此处进入 SSRF 防护逻辑链路，在默认部署配置下该防护存在关键缺陷
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 193
+      end: 193
+    code: const hostname = u.hostname
+    description: 随后 resolveAndValidate 函数解析传入的 URL 对象并提取 hostname 字段，该字段将作为后续 DNS 查询的目标，攻击者可通过构造恶意域名使其解析至任意内网地址
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 209
+      end: 209
+    code: 'const records = await dns.lookup(hostname, { all: true })'
+    description: 该 hostname 随即被传入 dns.lookup 进行系统级 DNS 解析，返回的 records 数组包含域名对应的所有 IP 地址记录，其中可能包含 127.0.0.1
+      或 10.x.x.x 等内网地址
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 210
+      end: 210
+    code: if (records.length === 0) {
+    description: 在调用栈下游代码首先检查 DNS 解析结果数组是否为空，若为空则抛出异常终止请求，此处仅验证了解析是否成功返回记录而未对解析结果中的 IP 地址范围做任何安全校验
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 214
+      end: 214
+    code: if (denyList) {
+    description: 该返回值流入 denyList 条件判断分支，但由于环境变量 HTTP_DENY_LIST 在默认部署中未配置，denyList 值为 null，整个 if 代码块被完全跳过，不执行任何
+      IP 黑名单校验逻辑
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 215
+      end: 215
+    code: for (const r of records) {
+    description: 此 for 循环本应遍历所有 DNS 解析记录并逐一与拒绝列表中的网段进行比对以阻断内网 IP 访问，但因外层 if 条件为假而被整体跳过，IP 验证防护形同虚设
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 224
+      end: 224
+    code: 'ip: chosen.address,'
+    description: 随后代码从 records 数组中选取一条 DNS 解析记录，将其 address 字段赋值为目标连接 IP 地址，该地址未经任何私有网段范围校验即被确定为最终的网络连接目标
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 235
+      end: 235
+    code: cb(null, target.ip, target.family)
+    description: 最终回调函数将未经验证的 target.ip 和地址族信息传递给底层 HTTP Agent 的 socket 层，完成 DNS 到 TCP 连接的绑定，内网 IP 在此处被实际用于建立网络连接从而触发
+      SSRF
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 235
+      end: 235
+    code: cb(null, target.ip, target.family)
+    description: 回调函数 cb 将未校验的 target.ip 直接注入 HTTP Agent 的地址解析结果，使后续 TCP 连接绑定到恶意域名解析出的内网地址，由于默认无拒绝列表配置，SSRF
+      攻击在此完成最终触发
+  vulnerability:
+    title: Flowise SSRF 防护绕过（DNS 重绑定 + 默认不安全配置） - httpSecurity.ts
+    category_l1: 业务逻辑
+    category_l2: BL-INSECURE-DEFAULT(不安全默认配置)
+    ids:
+    - GHSA-2X8M-83VC-6WV4
+    source_link: https://github.com/advisories/GHSA-2x8m-83vc-6wv4
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00481
+  intent: Trace externally influenced data beginning at /packages/components/src/utils.ts:482 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /packages/components/src/utils.ts
+    lines:
+      start: 482
+      end: 482
+    code: '        const resp = await secureFetch(currentURL)'
+  expected_trace:
+  - file: /packages/components/src/utils.ts
+    lines:
+      start: 482
+      end: 482
+    code: '        const resp = await secureFetch(currentURL)'
+    description: secureFetch(currentURL) 由上层业务逻辑（如 xmlScrape）调用，将外部可控的 URL 传入 HTTP 安全封装层。这是用户输入进入请求执行链路的起点，也是漏洞触发路径的入口——调用成功与否取决于
+      secureFetch 内部校验是否能有效拦截目标地址。
+    roles:
+    - entrypoint
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 139
+      end: 139
+    code: '        const resolved = await resolveAndValidate(currentUrl)'
+    description: resolveAndValidate(currentUrl) 是从 secureFetch 流向内部校验子函数的调用点，位于实际 fetch 发起之前。该调用执行 DNS
+      解析并验证目标 IP 的合法性，解析结果随后被 createPinnedAgent 用于钉住 HTTP 连接；随后若此处校验因黑名单为 null 而被跳过，下游 fetch 将在无拦截的情况下执行，构成漏洞链路的关键中间节点。
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 190
+      end: 190
+    code: '    const denyList = denyListString ? denyListString.split('','').map((s) => s.trim()) : null'
+    description: denyList 在 resolveAndValidate 内部由环境变量字符串解析构建；当 denyListString 为 falsy 时（即 HTTP_DENY_LIST
+      未配置），三元表达式求值为 null。在调用栈下游，后续以 if (denyList) 为门控的 IP 拒绝检查将被整体跳过，使所有目标地址包括内网段均视为合法，这是默认配置下防护失效的根本赋值点。
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 142
+      end: 142
+    code: '        const response = await fetch(currentUrl, { ...currentInit, agent: () => agent })'
+    description: 'fetch(currentUrl, { ...currentInit, agent: () => agent }) 是 secureFetch 内发起真实 HTTP 连接的最终调用点，使用由
+      createPinnedAgent 绑定的代理以固定先前解析的 IP 地址。在调用栈下游，若 resolveAndValidate 未有效过滤目标地址（黑名单缺失或竞态绕过），此处的网络请求将实际到达内网服务，是
+      SSRF 在网络层面的最终执行点。'
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 142
+      end: 142
+    code: '        const response = await fetch(currentUrl, { ...currentInit, agent: () => agent })'
+    description: 'fetch(currentUrl, { ...currentInit, agent: () => agent }) 是 secureFetch 内发起真实 HTTP 连接的最终调用点，使用由
+      createPinnedAgent 绑定的代理以固定先前解析的 IP 地址。在调用栈下游，若 resolveAndValidate 未有效过滤目标地址（黑名单缺失或竞态绕过），此处的网络请求将实际到达内网服务，是
+      SSRF 在网络层面的最终执行点。'
+  vulnerability:
+    title: Flowise SSRF 防护绕过（DNS 重绑定 + 默认不安全配置） - httpSecurity.ts
+    category_l1: 业务逻辑
+    category_l2: BL-INSECURE-DEFAULT(不安全默认配置)
+    ids:
+    - GHSA-2X8M-83VC-6WV4
+    source_link: https://github.com/advisories/GHSA-2x8m-83vc-6wv4
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00482
+  intent: Trace externally influenced data beginning at /packages/components/nodes/tools/WebScraperTool/WebScraperTool.ts:60
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/components/nodes/tools/WebScraperTool/WebScraperTool.ts
+    lines:
+      start: 60
+      end: 60
+    code: '    private async scrapeSingleUrl(url: string): Promise<Omit<ScrapedPageData, ''url''> & {
+      foundLinks: string[] }> {'
+  expected_trace:
+  - file: /packages/components/nodes/tools/WebScraperTool/WebScraperTool.ts
+    lines:
+      start: 60
+      end: 60
+    code: '    private async scrapeSingleUrl(url: string): Promise<Omit<ScrapedPageData, ''url''> & {
+      foundLinks: string[] }> {'
+    description: scrapeSingleUrl 方法声明接受外部传入的 URL 字符串，是 WebScraperTool 节点发起 HTTP 请求的起始位置。该方法未在进入 secureFetch
+      之前调用 checkDenyList 进行前置拦截，令任意协议与主机名的 URL 直接流入后续安全校验层，构成 SSRF 漏洞的外部输入入口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/components/nodes/tools/WebScraperTool/WebScraperTool.ts
+    lines:
+      start: 62
+      end: 62
+    code: '            const response = await secureFetch(url, { timeout: this.timeoutMs, redirect: ''follow'',
+      follow: 5 })'
+    description: 在调用栈下游，secureFetch 以原始 URL 及超时与重定向参数被调用，触发内部 resolveAndValidate 对目标主机名执行一次 DNS 解析。当 HTTP_DENY_LIST
+      环境变量缺失时，resolveAndValidate 的 denyList 变量为 null，isDeniedIP 校验分支被整体跳过，解析结果将不经拦截直接流入 createPinnedAgent。
+    roles:
+    - trace
+  - file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 222
+      end: 222
+    code: '    return {'
+    description: 在调用栈末端，resolveAndValidate 执行此 return 语句，将 DNS 解析所得 IP 以 ResolvedTarget 结构体向上传递给 secureFetch。若上方
+      isDeniedIP 校验因 denyList 为 null 而被整体跳过，内网 IP 将随此返回值流出 resolveAndValidate，随即被 createPinnedAgent 钉入出站
+      HTTP agent，成为最终发出的 SSRF 请求所指向的目标地址。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/components/src/httpSecurity.ts
+    lines:
+      start: 222
+      end: 222
+    code: '    return {'
+    description: resolveAndValidate 通过此 return 语句将封装了 hostname、IP 及协议信息的 ResolvedTarget 结构体返还给调用者。当 HTTP_DENY_LIST
+      未配置时，上方 if (denyList) 分支被跳过，任意 IP（包括内网段地址与云厂商元数据服务地址）均可在此被返回；调用方 createPinnedAgent 随后将该 IP 钉入 HTTP
+      agent，使真实请求定向到内网目标，SSRF 利用链在此节点完成。
+  vulnerability:
+    title: Flowise SSRF 防护绕过（DNS 重绑定 + 默认不安全配置） - httpSecurity.ts
+    category_l1: 业务逻辑
+    category_l2: BL-INSECURE-DEFAULT(不安全默认配置)
+    ids:
+    - GHSA-2X8M-83VC-6WV4
+    source_link: https://github.com/advisories/GHSA-2x8m-83vc-6wv4
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: f0c1294173a55f26e0b972c39c0c16917f5ca9e7
+    entry_ids:
+    - entry-00469
+    - entry-00470
+    - entry-00471
+    - entry-00472
+    - entry-00473
+    - entry-00474
+    - entry-00475
+    - entry-00476
+    - entry-00479
+    - entry-00480
+    - entry-00481
+    - entry-00482
+    num_entries: 12
+    origin: GitHub Advisory Database (reviewed)
+    project: FlowiseAI/Flowise
+    repo_url: https://github.com/FlowiseAI/Flowise
+    report_id: GHSA-2X8M-83VC-6WV4
+    source_link: https://github.com/advisories/GHSA-2x8m-83vc-6wv4
+    vuln_ids:
+    - GHSA-2X8M-83VC-6WV4
+    vuln_title: Flowise SSRF 防护绕过（DNS 重绑定 + 默认不安全配置）
+  filter: verify == 1

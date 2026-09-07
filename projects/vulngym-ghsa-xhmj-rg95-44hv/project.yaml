@@ -1,0 +1,39 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-xhmj-rg95-44hv
+name: VulnGym GHSA-XHMJ-RG95-44HV
+description: Human-verified VulnGym trace case for Flowise at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/FlowiseAI/Flowise
+  revision: f0c1294173a55f26e0b972c39c0c16917f5ca9e7
+  sparse_paths:
+  - packages/components/nodes/utilities/CustomFunction/CustomFunction.ts
+  - packages/components/src/utils.ts
+  - packages/server/src/controllers/nodes/index.ts
+  - packages/server/src/services/nodes/index.ts
+  - packages/server/src/utils/executeCustomNodeFunction.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-XHMJ-RG95-44HV
+  vulnerability_ids:
+  - GHSA-XHMJ-RG95-44HV
+  upstream_project: Flowise
+  repo_url: https://github.com/FlowiseAI/Flowise
+  commit_sha: f0c1294173a55f26e0b972c39c0c16917f5ca9e7
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: f0c1294173a55f26e0b972c39c0c16917f5ca9e7
+  source_path: data/entries.jsonl
+  report_id: GHSA-XHMJ-RG95-44HV
+  entry_ids:
+  - entry-00467
+  - entry-00468
+  license: CC-BY-4.0

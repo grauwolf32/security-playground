@@ -1,0 +1,129 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00312
+  intent: Trace externally influenced data beginning at /src/infra/device-bootstrap.ts:92 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/infra/device-bootstrap.ts
+    lines:
+      start: 92
+      end: 92
+    code: 'token: string;'
+  expected_trace:
+  - file: /src/infra/device-bootstrap.ts
+    lines:
+      start: 92
+      end: 92
+    code: 'token: string;'
+    description: verifyDeviceBootstrapToken 的 params 块中 token 字段声明了函数对外暴露的主要验证输入。函数同时接受 role 与 scopes
+      作为权限参数，外部调用者可任意指定其值。这是设备引导验证链的起点，传入的 token 将依次经过状态加载、条目查找、绑定校验，最终决定是否触发角色与权限范围的累积写入。
+    roles:
+    - entrypoint
+  - file: /src/infra/device-bootstrap.ts
+    lines:
+      start: 100
+      end: 100
+    code: const state = await loadState(params.baseDir);
+    description: loadState 从持久化目录读取 bootstrap 状态文件并反序列化为 state 对象，其中包含全部待批令牌条目。由于每次验证成功后未删除令牌记录，state
+      中的条目在有效期内始终可被后续查找步骤命中，随后 Object.values(state).find 将据此定位目标条目。
+    roles:
+    - trace
+  - file: /src/infra/device-bootstrap.ts
+    lines:
+      start: 105
+      end: 105
+    code: const entry = Object.values(state).find((candidate) =>
+    description: Object.values(state).find 遍历刚加载的 state 对象，通过令牌比对回调匹配与传入 token 对应的 bootstrap 条目，并将结果赋给
+      entry。随后的 deviceId、publicKey 绑定一致性检查以及角色写入操作均以该 entry 为目标；令牌可重放时此处同样能定位到同一条目，漏洞执行路径由此延续。
+    roles:
+    - trace
+  - file: /src/infra/device-bootstrap.ts
+    lines:
+      start: 117
+      end: 117
+    code: '}'
+    description: deviceId/publicKey/role 非空守卫块的关闭花括号标志该参数完整性校验通过。执行流越过此处后流向 deviceId 与 publicKey 绑定一致性检查阶段；令牌未被消费的语义此时尚未体现，但通过此边界意味着调用方已提供所有必要参数，随后进入身份绑定验证层。
+    roles:
+    - trace
+  - file: /src/infra/device-bootstrap.ts
+    lines:
+      start: 123
+      end: 123
+    code: 'return { ok: false, reason: "bootstrap_token_invalid" };'
+    description: 'return { ok: false, reason: ''bootstrap_token_invalid'' } 是 publicKey 绑定检查块的拒绝出口，当传入
+      publicKey 与已绑定值不一致时在此提前终止。若执行流未命中该出口，校验链末段即告通过，随后在调用栈下游进入 entry 字段的批量写入区域；缺失的令牌消费操作本应在此校验完成后、写入开始前发生。'
+    roles:
+    - trace
+  - file: /src/infra/device-bootstrap.ts
+    lines:
+      start: 125
+      end: 125
+    code: entry.roles = mergeRoles(entry.roles, role);
+    description: mergeRoles 所在的写入区域在调用链中位于所有身份绑定校验通过之后、entry 字段批量更新序列的起点。执行流从上游的参数校验与令牌匹配段流向此处的字段写入段；token
+      未被消费使得重放请求同样能流经此节点，从而将外部控制的 role 值纳入累积写入范围。
+    roles:
+    - trace
+    - critical_operation
+  - file: /src/infra/device-bootstrap.ts
+    lines:
+      start: 126
+      end: 126
+    code: entry.deviceId = deviceId;
+    description: entry.deviceId = deviceId 将本次调用传入的 deviceId 写入 bootstrap 条目，确立设备身份与令牌的绑定关系。随后 entry.publicKey
+      被同样更新，在调用栈下游 mergeRoles 进一步将 role 参数并入角色列表，多个字段的顺序写入共同构成本次验证对条目的完整修改。
+    roles:
+    - trace
+  - file: /src/infra/device-bootstrap.ts
+    lines:
+      start: 128
+      end: 128
+    code: entry.roles = mergeRoles(entry.roles, role);
+    description: entry.roles = mergeRoles(entry.roles, role) 在 entry.deviceId 与 entry.publicKey 依次完成绑定后随即执行，将本次传入的
+      role 正式并入条目角色列表。随后 entry.scopes 在相邻行接受同类累积处理，两者共同决定最终持久化写入 state 的 bootstrap 条目所携带的权限集合。
+    roles:
+    - trace
+  - file: /src/infra/device-bootstrap.ts
+    lines:
+      start: 129
+      end: 129
+    code: entry.scopes = mergeScopes(entry.scopes, params.scopes);
+    description: entry.scopes = mergeScopes(entry.scopes, params.scopes) 在 mergeRoles 完成后紧接执行，将外部传入的 scopes
+      参数追加至条目的权限范围列表，与角色更新共同完成本次调用对 bootstrap 条目的权限扩展。随后 state 将含有累积结果的 entry 回写并由 persistState 持久化至磁盘，令牌重放带来的权限扩张至此固化。
+    roles:
+    - trace
+  critical_operation:
+    file: /src/infra/device-bootstrap.ts
+    lines:
+      start: 125
+      end: 125
+    code: entry.roles = mergeRoles(entry.roles, role);
+    description: entry.roles = mergeRoles(entry.roles, role) 是角色权限写入的直接触发点，将外部传入的 role 参数无限制地追加至持久化 bootstrap
+      条目的角色集合。由于此前令牌未被消费，每次重放调用均可触达此处；role 字段的值由调用方完全控制，是权限提升漏洞链的最终汇聚节点。
+  vulnerability:
+    title: openclaw Bootstrap Token Replay Privilege Escalation
+    category_l1: 业务逻辑
+    category_l2: BL-WORKFLOW-VIOLATION(业务流程/状态机违规)
+    ids:
+    - GHSA-63F5-HHC7-CX6P
+    source_link: https://github.com/advisories/GHSA-63f5-hhc7-cx6p
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: ae1a1fccfeac598a747a9b4a6c9871c93061229c
+    entry_ids:
+    - entry-00312
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-63F5-HHC7-CX6P
+    source_link: https://github.com/advisories/GHSA-63f5-hhc7-cx6p
+    vuln_ids:
+    - GHSA-63F5-HHC7-CX6P
+    vuln_title: openclaw Bootstrap Token Replay Privilege Escalation
+  filter: verify == 1

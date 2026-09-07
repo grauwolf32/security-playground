@@ -1,0 +1,37 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-58qr-rcgv-642v
+name: VulnGym GHSA-58QR-RCGV-642V
+description: Human-verified VulnGym trace case for n8n at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/n8n-io/n8n
+  revision: ef9e32b27a784d88c034cfe6fb1f25cca2e9bbd3
+  sparse_paths:
+  - packages/nodes-base/nodes/Merge/v3/actions/mode/combineBySql.ts
+  - packages/nodes-base/nodes/Merge/v3/actions/router.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-58QR-RCGV-642V
+  vulnerability_ids:
+  - CVE-2026-33660
+  - GHSA-58QR-RCGV-642V
+  upstream_project: n8n
+  repo_url: https://github.com/n8n-io/n8n
+  commit_sha: ef9e32b27a784d88c034cfe6fb1f25cca2e9bbd3
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: ef9e32b27a784d88c034cfe6fb1f25cca2e9bbd3
+  source_path: data/entries.jsonl
+  report_id: GHSA-58QR-RCGV-642V
+  entry_ids:
+  - entry-00349
+  - entry-00350
+  license: CC-BY-4.0

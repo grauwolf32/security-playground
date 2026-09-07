@@ -1,0 +1,197 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00322
+  intent: Trace externally influenced data beginning at /src/agents/bash-tools.exec-host-gateway.ts:57
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/agents/bash-tools.exec-host-gateway.ts
+    lines:
+      start: 57
+      end: 57
+    code: export async function processGatewayAllowlist(
+  expected_trace:
+  - file: /src/agents/bash-tools.exec-host-gateway.ts
+    lines:
+      start: 57
+      end: 57
+    code: export async function processGatewayAllowlist(
+    description: gateway 侧 allowlist 审批流程的异步入口函数，接收含外部可控命令信息的请求参数。在漏洞链路中，污点数据从此处进入，后续审批决策与 allowlist 持久化均沿此调用栈向下传递。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/agents/bash-tools.exec-host-gateway.ts
+    lines:
+      start: 157
+      end: 157
+    code: '      } else if (decision === "allow-always") {'
+    description: 从 entry_point 向下到达决策分发节点，当审批结果为 allow-always 时控制流进入此分支。随后将触发持久化写入路径，是漏洞可利用链路中从用户交互决策流向
+      pattern 收集的关键跳转点。
+    roles:
+    - trace
+  - file: /src/agents/bash-tools.exec-host-gateway.ts
+    lines:
+      start: 160
+      end: 160
+    code: '          const patterns = resolveAllowAlwaysPatterns({'
+    description: 在 allow-always 分支内，caller 调用 resolveAllowAlwaysPatterns 以推导待持久化的 pattern 集合。随后控制流跨越模块边界进入
+      exec-approvals-allowlist.ts，漏洞推导逻辑从此处开始展开。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 340
+      end: 340
+    code: 'export function resolveAllowAlwaysPatterns(params: {'
+    description: 跨模块调用的 callee 入口，接收来自 gateway 的命令 segments 并逐一分发给 collectAllowAlwaysPatterns 进行 pattern
+      收集。在调用栈下游，此函数是决定哪些路径最终写入 allowlist 的中间协调层。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 291
+      end: 291
+    code: 'function collectAllowAlwaysPatterns(params: {'
+    description: 单个命令 segment 的 pattern 收集核心函数，由 resolveAllowAlwaysPatterns 调用。随后对 segment 进行 shell 包装器识别，其判断路径直接决定写入
+      allowlist 的是内层命令还是 wrapper 自身路径，为漏洞缺陷的直接承载点。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 303
+      end: 303
+    code: '  if (!isShellWrapperSegment(params.segment)) {'
+    description: 漏洞缺陷的核心判断点：isShellWrapperSegment 仅识别 POSIX shell 包装器并触发递归，对 dispatch-wrapper 类程序不设对等检测分支。当
+      segment 为 env/nice/nohup 等时，此条件为真，程序直接进入将 wrapper 路径写入 allowlist 的分支，缺失的递归展开逻辑即在此处。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 218
+      end: 218
+    code: const SHELL_WRAPPER_EXECUTABLES = new Set([
+    description: 为 isShellWrapperSegment 提供静态查找表的常量集合，仅收录 bash、sh、zsh 等 POSIX shell 可执行名称。由于 env、nice、nohup、stdbuf、timeout
+      等 dispatch-wrapper 均不在此集合内，上层判断逻辑对这类 wrapper 始终返回 false，构成漏洞可触发的静态数据基础。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals.ts
+    lines:
+      start: 480
+      end: 480
+    code: '  allowlist.push({ id: crypto.randomUUID(), pattern: trimmed, lastUsedAt: Date.now() });'
+    description: taint 流终点，与 critical_operation 坐标对齐。经过上游 collectAllowAlwaysPatterns 对 dispatch-wrapper
+      的错误判断后，wrapper 可执行路径以合法条目形式在此持久化写入 allowlist，完成漏洞利用链的最后一步落地。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/infra/exec-approvals.ts
+    lines:
+      start: 480
+      end: 480
+    code: '  allowlist.push({ id: crypto.randomUUID(), pattern: trimmed, lastUsedAt: Date.now() });'
+    description: allowlist 数组的实际写入点，将 trimmed 后的 pattern 与生成的 UUID 及时间戳一同持久化。在漏洞链路末端，由于上游 collectAllowAlwaysPatterns
+      未识别 dispatch-wrapper 类可执行程序，此处落盘的条目为 wrapper 自身路径而非内层真实命令，导致后续 allowlist 校验形同虚设。
+  vulnerability:
+    title: openclaw allow-always allowlist bypass via dispatch-wrapper executable path persistence - exec-approvals-allowlist.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - CVE-2026-29607
+    - GHSA-6J27-PC5C-M8W8
+    - GHSA-PFV5-RPCW-X34X
+    source_link: https://github.com/advisories/GHSA-pfv5-rpcw-x34x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00323
+  intent: Trace externally influenced data beginning at /src/agents/bash-tools.exec-host-node.ts:44 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/bash-tools.exec-host-node.ts
+    lines:
+      start: 44
+      end: 44
+    code: export async function executeNodeHostCommand(
+  expected_trace:
+  - file: /src/agents/bash-tools.exec-host-node.ts
+    lines:
+      start: 44
+      end: 44
+    code: export async function executeNodeHostCommand(
+    description: executeNodeHostCommand 是宿主命令执行的顶层异步入口，负责接收命令请求并初始化 hostAsk、hostSecurity 等安全上下文参数。在漏洞链路中，此处是整条
+      allow-always allowlist 旁路的起点：一旦外部调用携带含 dispatch-wrapper 的命令进入此函数，后续的 allowlist 检查与持久化写入流程便被逐步触发。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/agents/bash-tools.exec-host-node.ts
+    lines:
+      start: 102
+      end: 102
+    code: '  if (hostAsk === "on-miss" && hostSecurity === "allowlist" && analysisOk) {'
+    description: 在从入口函数向下的执行流中，此三重条件判断决定是否进入 allowlist 检查路径：仅当 hostAsk 为 on-miss、hostSecurity 为 allowlist
+      且命令静态分析通过时，才会执行后续的 allowlist 查询与 decision 赋值。随后若 decision 被置为 allow-always，控制流将进一步抵达 L217 分支，开启
+      dispatch-wrapper 路径错误持久化的写入窗口。此判断是漏洞触发链路上的关键准入点。
+    roles:
+    - trace
+  - file: /src/agents/bash-tools.exec-host-node.ts
+    lines:
+      start: 217
+      end: 217
+    code: '      } else if (decision === "allow-always") {'
+    description: 控制流经过 L102 的 allowlist 条件判断并完成 decision 赋值后，随后到达此分支：当 decision 被判定为 allow-always 时，代码进入持久化
+      allowlist 写入的核心执行路径。此分支是漏洞的直接触发点——其下调用的模式提取逻辑对以 dispatch-wrapper 开头的命令缺乏递归识别，提取结果为 wrapper 路径而非内层实际可执行文件，错误条目随即被构造并传递至下游写入调用。
+    roles:
+    - trace
+  - file: /src/agents/bash-tools.exec-host-node.ts
+    lines:
+      start: 244
+      end: 244
+    code: '        await callGatewayTool('
+    description: 作为 trace 的最后一个采集点，此处标志着完整漏洞调用链的末端：经由入口函数、allowlist 条件分支、allow-always 决策分支层层流转后，控制流最终汇聚至
+      callGatewayTool。此时持久化所需的 allowlist 条目（含错误的 wrapper 路径）已在上游被构造完毕，await 的执行将正式触发跨进程的 gateway 写入操作，完成整条漏洞利用链的闭环。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/agents/bash-tools.exec-host-node.ts
+    lines:
+      start: 244
+      end: 244
+    code: '        await callGatewayTool('
+    description: callGatewayTool 是整个执行链路中将命令实际转发至 gateway 层的最终异步调用点。在漏洞链路中，此调用承载着经过 allow-always 分支处理后生成的持久化写入请求：若上游
+      resolveAllowAlwaysPatterns 未能识别 dispatch-wrapper 并递归提取内层命令，wrapper 自身路径已作为信任条目被传递至此，最终由 gateway
+      侧落盘，形成可被反复利用的错误持久化结果。
+  vulnerability:
+    title: openclaw allow-always allowlist bypass via dispatch-wrapper executable path persistence - bash-tools.exec-host-node.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - CVE-2026-29607
+    - GHSA-6J27-PC5C-M8W8
+    - GHSA-PFV5-RPCW-X34X
+    source_link: https://github.com/advisories/GHSA-pfv5-rpcw-x34x
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 4adfe800276f1eacd2e0af79db34af1267d6c7ec
+    entry_ids:
+    - entry-00322
+    - entry-00323
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-PFV5-RPCW-X34X
+    source_link: https://github.com/advisories/GHSA-pfv5-rpcw-x34x
+    vuln_ids:
+    - CVE-2026-29607
+    - GHSA-6J27-PC5C-M8W8
+    - GHSA-PFV5-RPCW-X34X
+    vuln_title: openclaw allow-always allowlist bypass via dispatch-wrapper executable path persistence
+  filter: verify == 1

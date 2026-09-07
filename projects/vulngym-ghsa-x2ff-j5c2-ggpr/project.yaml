@@ -1,0 +1,38 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-x2ff-j5c2-ggpr
+name: VulnGym GHSA-X2FF-J5C2-GGPR
+description: Human-verified VulnGym trace case for openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: 5e1bfb2ce2b73a27d04e03c5049910753f09aa3f
+  sparse_paths:
+  - src/slack/modal-metadata.ts
+  - src/slack/monitor/events/interactions.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-X2FF-J5C2-GGPR
+  vulnerability_ids:
+  - CVE-2026-32005
+  - GHSA-X2FF-J5C2-GGPR
+  upstream_project: openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: 5e1bfb2ce2b73a27d04e03c5049910753f09aa3f
+  verified_entries: 3
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 5e1bfb2ce2b73a27d04e03c5049910753f09aa3f
+  source_path: data/entries.jsonl
+  report_id: GHSA-X2FF-J5C2-GGPR
+  entry_ids:
+  - entry-00253
+  - entry-00254
+  - entry-00255
+  license: CC-BY-4.0

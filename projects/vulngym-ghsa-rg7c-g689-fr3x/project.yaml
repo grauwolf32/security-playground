@@ -1,0 +1,43 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-rg7c-g689-fr3x
+name: VulnGym GHSA-RG7C-G689-FR3X
+description: Human-verified VulnGym trace case for google/adk-python at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/google/adk-python
+  revision: d1121317ef4e1ac559f4ae13855ac1af28eef8f6
+  sparse_paths:
+  - src/google/adk/agents/config_agent_utils.py
+  - src/google/adk/cli/adk_web_server.py
+  - src/google/adk/cli/fast_api.py
+  - src/google/adk/cli/utils/agent_loader.py
+metadata:
+  language: python
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-RG7C-G689-FR3X
+  vulnerability_ids:
+  - CVE-2026-4810
+  - GHSA-RG7C-G689-FR3X
+  upstream_project: google/adk-python
+  repo_url: https://github.com/google/adk-python
+  commit_sha: d1121317ef4e1ac559f4ae13855ac1af28eef8f6
+  verified_entries: 6
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: d1121317ef4e1ac559f4ae13855ac1af28eef8f6
+  source_path: data/entries.jsonl
+  report_id: GHSA-RG7C-G689-FR3X
+  entry_ids:
+  - entry-00430
+  - entry-00431
+  - entry-00432
+  - entry-00433
+  - entry-00434
+  - entry-00435
+  license: CC-BY-4.0

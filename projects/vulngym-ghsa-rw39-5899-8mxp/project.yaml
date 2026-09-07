@@ -1,0 +1,40 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-rw39-5899-8mxp
+name: VulnGym GHSA-RW39-5899-8MXP
+description: Human-verified VulnGym trace case for openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: 8eac9394170e2218a55fab774c310ff9bcaad19f
+  sparse_paths:
+  - src/gateway/server-methods/exec-approval.ts
+  - src/infra/exec-wrapper-resolution.ts
+  - src/infra/system-run-approval-context.ts
+  - src/infra/system-run-command.ts
+  - src/node-host/invoke-system-run-plan.ts
+  - src/node-host/invoke-system-run.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-RW39-5899-8MXP
+  vulnerability_ids:
+  - CVE-2026-32971
+  - GHSA-RW39-5899-8MXP
+  upstream_project: openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: 8eac9394170e2218a55fab774c310ff9bcaad19f
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 8eac9394170e2218a55fab774c310ff9bcaad19f
+  source_path: data/entries.jsonl
+  report_id: GHSA-RW39-5899-8MXP
+  entry_ids:
+  - entry-00295
+  license: CC-BY-4.0

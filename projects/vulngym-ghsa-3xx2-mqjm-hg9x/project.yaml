@@ -1,0 +1,40 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-3xx2-mqjm-hg9x
+name: VulnGym GHSA-3XX2-MQJM-HG9X
+description: Human-verified VulnGym trace case for paperclipai/paperclip at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/paperclipai/paperclip
+  revision: a07237779bd5391a4683a754ed95249d57a49b2c
+  sparse_paths:
+  - server/src/routes/agents.ts
+  - server/src/services/agents.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-3XX2-MQJM-HG9X
+  vulnerability_ids:
+  - GHSA-3XX2-MQJM-HG9X
+  upstream_project: paperclipai/paperclip
+  repo_url: https://github.com/paperclipai/paperclip
+  commit_sha: a07237779bd5391a4683a754ed95249d57a49b2c
+  verified_entries: 6
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: a07237779bd5391a4683a754ed95249d57a49b2c
+  source_path: data/entries.jsonl
+  report_id: GHSA-3XX2-MQJM-HG9X
+  entry_ids:
+  - entry-00483
+  - entry-00484
+  - entry-00485
+  - entry-00486
+  - entry-00487
+  - entry-00488
+  license: CC-BY-4.0

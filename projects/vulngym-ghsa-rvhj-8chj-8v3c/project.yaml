@@ -1,0 +1,39 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-rvhj-8chj-8v3c
+name: VulnGym GHSA-RVHJ-8CHJ-8V3C
+description: Human-verified VulnGym trace case for MLflow at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/mlflow/mlflow
+  revision: d1312edfca36c7acae0d064ef6a094eded88e14f
+  sparse_paths:
+  - mlflow/models/cli.py
+  - mlflow/pyfunc/backend.py
+  - mlflow/pyfunc/mlserver.py
+  - mlflow/utils/environment.py
+metadata:
+  language: python
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-RVHJ-8CHJ-8V3C
+  vulnerability_ids:
+  - CVE-2026-0596
+  - GHSA-RVHJ-8CHJ-8V3C
+  upstream_project: MLflow
+  repo_url: https://github.com/mlflow/mlflow
+  commit_sha: d1312edfca36c7acae0d064ef6a094eded88e14f
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: d1312edfca36c7acae0d064ef6a094eded88e14f
+  source_path: data/entries.jsonl
+  report_id: GHSA-RVHJ-8CHJ-8V3C
+  entry_ids:
+  - entry-00389
+  - entry-00390
+  license: CC-BY-4.0

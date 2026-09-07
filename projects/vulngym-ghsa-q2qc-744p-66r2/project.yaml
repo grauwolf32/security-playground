@@ -1,0 +1,35 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-q2qc-744p-66r2
+name: VulnGym GHSA-Q2QC-744P-66R2
+description: Human-verified VulnGym trace case for openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: 5e8cb22176e9235e224be0bc530699261eb60e53
+  sparse_paths:
+  - src/agents/tools/session-status-tool.ts
+  - src/agents/tools/sessions-resolution.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-Q2QC-744P-66R2
+  vulnerability_ids:
+  - GHSA-Q2QC-744P-66R2
+  upstream_project: openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: 5e8cb22176e9235e224be0bc530699261eb60e53
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 5e8cb22176e9235e224be0bc530699261eb60e53
+  source_path: data/entries.jsonl
+  report_id: GHSA-Q2QC-744P-66R2
+  entry_ids:
+  - entry-00513
+  license: CC-BY-4.0

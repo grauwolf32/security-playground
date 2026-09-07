@@ -1,0 +1,125 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00446
+  intent: Trace externally influenced data beginning at /server/src/routes/execution-workspaces.ts:423
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /server/src/routes/execution-workspaces.ts
+    lines:
+      start: 423
+      end: 423
+    code: '  router.patch("/execution-workspaces/:id", validate(updateExecutionWorkspaceSchema), async
+      (req, res) => {'
+  expected_trace:
+  - file: /server/src/routes/execution-workspaces.ts
+    lines:
+      start: 423
+      end: 423
+    code: '  router.patch("/execution-workspaces/:id", validate(updateExecutionWorkspaceSchema), async
+      (req, res) => {'
+    description: PATCH /execution-workspaces/:id 路由在此注册，挂载 Zod validate 中间件对请求体执行类型校验，但 cleanupCommand
+      字段仅约束为字符串类型而无内容白名单。这是整条漏洞链路的入口：攻击者提交的任意 Shell 指令以合法字符串身份通过校验，污点数据在此进入服务端业务处理流程。
+    roles:
+    - entrypoint
+    - trace
+  - file: /server/src/routes/execution-workspaces.ts
+    lines:
+      start: 448
+      end: 448
+    code: '      patch.metadata = req.body.config === undefined'
+    description: 随后在路由处理器内，req.body.config 与已有 workspace 配置通过 mergeConfig 逐字段合并，结果赋值给 patch.metadata。此步骤将攻击者在请求体中提交的
+      cleanupCommand 字段完整写入数据层补丁对象，污点数据在此从请求上下文转移至持久化载体，尚未经过任何命令字符过滤。
+    roles:
+    - trace
+  - file: /server/src/routes/execution-workspaces.ts
+    lines:
+      start: 454
+      end: 454
+    code: '    const configForCleanup = readExecutionWorkspaceConfig('
+    description: 在调用栈下游，readExecutionWorkspaceConfig 从已合并的 workspace metadata 中解析配置对象并返回，其中包含攻击者注入的 cleanupCommand
+      值。该调用将污点字段从通用元数据结构中提取为强类型配置引用，为后续传递至清理函数提供直接的数据源，全程无校验介入。
+    roles:
+    - trace
+  - file: /server/src/routes/execution-workspaces.ts
+    lines:
+      start: 535
+      end: 535
+    code: '          cleanupCommand: configForCleanup?.cleanupCommand ?? null,'
+    description: 继而在 workspace 归档处理分支中，configForCleanup?.cleanupCommand 作为参数传入 cleanupExecutionWorkspaceArtifacts
+      调用。这是污点从路由层跨越服务层边界的关键传递节点：攻击者注入的命令字符串以函数实参形式被显式转交，使其进入 workspace-runtime.ts 内的命令执行上下文。
+    roles:
+    - trace
+  - file: /server/src/services/workspace-runtime.ts
+    lines:
+      start: 1339
+      end: 1339
+    code: '  const cleanupCommands = ['
+    description: 随后在 cleanupExecutionWorkspaceArtifacts 函数体内，各来源的清理命令被收集到 cleanupCommands 数组中，每项仅执行 trim
+      去除首尾空白，未实施任何内容过滤或白名单校验。攻击者注入的命令字符串在此作为数组元素原样保留，为后续遍历执行埋下直接触发 OS 命令注入的伏笔。
+    roles:
+    - trace
+  - file: /server/src/services/workspace-runtime.ts
+    lines:
+      start: 1352
+      end: 1352
+    code: '      await recordWorkspaceCommandOperation(input.recorder, {'
+    description: 在调用栈下游，recordWorkspaceCommandOperation 被逐项调用以记录并执行 cleanupCommands 中的每条命令。该函数充当命令执行的调度器，将污点命令字符串包装为操作对象后向下传递给底层执行函数，连接了命令收集阶段与最终
+      spawn 调用之间的控制流，是污点数据流抵达执行点前的最后一个中间传递环节。
+    roles:
+    - trace
+  - file: /server/src/services/workspace-runtime.ts
+    lines:
+      start: 851
+      end: 851
+    code: '      const shell = resolveShell();'
+    description: 在底层命令执行函数中，resolveShell 被调用以获取系统 shell 可执行文件路径（通常为 /bin/sh 或类似路径）。此调用本身无安全缺陷，但其返回值随后将与攻击者控制的
+      cleanupCommand 共同构成 spawn 的参数列表，以 ['-c', cleanupCommand] 方式传递，使 shell 完整解析并执行注入的命令内容。
+    roles:
+    - trace
+  - file: /server/src/services/workspace-runtime.ts
+    lines:
+      start: 479
+      end: 479
+    code: '    const child = spawn(input.command, input.args, {'
+    description: 记录器函数 caller 完成操作日志写入后，控制流流向底层 spawn 调用层。spawn 以 input.command（shell 路径）与 input.args（含
+      '-c' 及攻击者注入的命令字符串）为参数直接启动子进程；由于污点字符串自 HTTP 层入口起全程未经内容过滤，此处即为命令注入漏洞的最终触发点，造成 RCE。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /server/src/services/workspace-runtime.ts
+    lines:
+      start: 479
+      end: 479
+    code: '    const child = spawn(input.command, input.args, {'
+    description: 漏洞链路的最终触发点：spawn 以 input.command（shell 路径）为可执行文件、input.args（含 '-c' 与未经过滤的 cleanupCommand）为参数数组直接启动子进程，完成命令注入。由于攻击者注入的字符串全程无内容校验即抵达此处，shell
+      将完整解释并运行任意载荷，导致服务器进程级 RCE。
+  vulnerability:
+    title: Paperclip AI cleanupCommand OS Command Injection RCE (GHSA-vr7g-88fq-vhq3)
+    category_l1: 命令注入
+    category_l2: OS命令注入
+    ids:
+    - GHSA-VR7G-88FQ-VHQ3
+    source_link: https://github.com/advisories/GHSA-vr7g-88fq-vhq3
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 50cd76d8a3f2fc06d1a5af63840abd3d7a1bcd02
+    entry_ids:
+    - entry-00446
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: paperclipai/paperclip
+    repo_url: https://github.com/paperclipai/paperclip
+    report_id: GHSA-VR7G-88FQ-VHQ3
+    source_link: https://github.com/advisories/GHSA-vr7g-88fq-vhq3
+    vuln_ids:
+    - GHSA-VR7G-88FQ-VHQ3
+    vuln_title: Paperclip AI cleanupCommand OS Command Injection RCE (GHSA-vr7g-88fq-vhq3)
+  filter: verify == 1

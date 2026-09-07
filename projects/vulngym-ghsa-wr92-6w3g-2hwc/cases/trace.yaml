@@ -1,0 +1,122 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00327
+  intent: Trace externally influenced data beginning at /src/agents/tools/sessions-spawn-tool.ts:46 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/tools/sessions-spawn-tool.ts
+    lines:
+      start: 46
+      end: 46
+    code: '    execute: async (_toolCallId, args) => {'
+  expected_trace:
+  - file: /src/agents/tools/sessions-spawn-tool.ts
+    lines:
+      start: 46
+      end: 46
+    code: '    execute: async (_toolCallId, args) => {'
+    description: execute 是 sessions_spawn 工具对外暴露的异步调用入口，直接解包 args 中的 agentId、task、runtime 等参数并进入执行流。在漏洞链路中，该入口充当无设防门户：不对调用方会话的
+      sandbox 模式做任何前置校验，被沙箱化的 session 与非沙箱 session 在此层面完全等价，使得后续逃逸路径对所有调用者敞开。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/agents/tools/sessions-spawn-tool.ts
+    lines:
+      start: 90
+      end: 90
+    code: '          : await spawnSubagentDirect('
+    description: 三元表达式中的 spawnSubagentDirect 分支将 requester 的 session key 以及 caller 传入的 agentId、task、model
+      等字段整体打包后转发给核心 spawn 引擎。此步骤是污点在工具层与核心层之间的跨越节点：agentId 随之进入 subagent-spawn.ts 的内部逻辑，而调用方的 sandbox
+      属性从未被附带传递，导致后续环节彻底丢失该约束。
+    roles:
+    - trace
+  - file: /src/agents/subagent-spawn.ts
+    lines:
+      start: 218
+      end: 218
+    code: '  const requesterInternalKey = requesterSessionKey'
+    description: spawnSubagentDirect 内部将 requester 传来的外部 session key 通过 resolveInternalSessionKey 规范化为
+      requesterInternalKey。此处的解析仅服务于后续的 depth 和 children-count 比较，resolveSandboxRuntimeStatus 从未被调用，意味着即使此时已可获取
+      requester 的完整运行时配置，逻辑也绕过了 sandbox 属性的提取，为后续三道闸门全部放行却不做沙箱比对埋下伏笔。
+    roles:
+    - trace
+  - file: /src/agents/subagent-spawn.ts
+    lines:
+      start: 234
+      end: 234
+    code: '  if (callerDepth >= maxSpawnDepth) {'
+    description: callerDepth 与 maxSpawnDepth 的比较构成三道结构性检查的第一关，超出 spawn 树深度限制时返回 forbidden。此检查专注于调用链的层级约束，与
+      sandbox 配置无任何关联；能够通过此关卡的 sandboxed 会话，在 sandbox 属性方面依然处于未被审查的状态，沿漏洞链路继续向前推进至下一道校验。
+    roles:
+    - trace
+  - file: /src/agents/subagent-spawn.ts
+    lines:
+      start: 243
+      end: 243
+    code: '  if (activeChildren >= maxChildren) {'
+    description: activeChildren 与 maxChildren 的对比是三道检查的第二关，限制单个 agent 同时持有的子 session 数量上限。该检查关注并发度量，对调用方或目标
+      agent 的 sandbox 模式均不感知；sandboxed requester 只要未超过并发上限便顺利通过，漏洞链路随即推进至第三道身份校验，sandbox 状态依然未被触碰。
+    roles:
+    - trace
+  - file: /src/agents/subagent-spawn.ts
+    lines:
+      start: 263
+      end: 263
+    code: '    if (!allowAny && !allowSet.has(normalizedTargetId)) {'
+    description: allowAgents allowlist 校验将 normalizedTargetId 与允许集合对比，不匹配则 forbidden，这是三道门中最后一道身份校验。该检查仅确认
+      agentId 是否在允许列表内，并不读取目标 agent 的 sandbox 配置；通过此关意味着 agentId 身份合法，但其 sandbox.mode 从未与 requester 状态做任何比较，三道闸门至此全部放行而
+      sandbox 继承约束始终缺席。
+    roles:
+    - trace
+  - file: /src/agents/subagent-spawn.ts
+    lines:
+      start: 271
+      end: 271
+    code: '  const childSessionKey = `agent:${targetAgentId}:subagent:${crypto.randomUUID()}`;'
+    description: 经过深度、并发、allowlist 三道闸门的连续放行，childSessionKey 赋值在此刻生效并将 spawnedByKey 设为 requesterInternalKey，随后
+      callGateway 以目标 agent 的原生权限启动子进程。到达这一行意味着 sandbox escape 已进入不可逆阶段：子进程从此以宿主级权限运行，requester 的 sandboxed
+      属性对其不再施加任何约束，整条调用链在此完成闭合。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/agents/subagent-spawn.ts
+    lines:
+      start: 271
+      end: 271
+    code: '  const childSessionKey = `agent:${targetAgentId}:subagent:${crypto.randomUUID()}`;'
+    description: childSessionKey 的构造是整条漏洞链路的核心缺陷所在：spawnSubagentDirect 在此为 targetAgentId 生成带随机 UUID 的合法
+      session key 并直接调用 callGateway 派发子进程，全程未调用 resolveSandboxRuntimeStatus 对比 requester 与 child 各自的 sandbox
+      状态。这道本应存在的拦截逻辑的缺失正是根因定义点：sandboxed requester 在此取得 unsandboxed child agent 的合法凭证，漏洞完成实质性触发。
+  vulnerability:
+    title: OpenClaw sandbox bypass via cross-agent sessions_spawn inheritance failure
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - CVE-2026-32048
+    - GHSA-P7GR-F84W-HQG5
+    - GHSA-WR92-6W3G-2HWC
+    source_link: https://github.com/advisories/GHSA-wr92-6w3g-2hwc
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 6a1eedf10b1b1cbdd25a2d6c8cc24b06b303ebd1
+    entry_ids:
+    - entry-00327
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-WR92-6W3G-2HWC
+    source_link: https://github.com/advisories/GHSA-wr92-6w3g-2hwc
+    vuln_ids:
+    - CVE-2026-32048
+    - GHSA-P7GR-F84W-HQG5
+    - GHSA-WR92-6W3G-2HWC
+    vuln_title: OpenClaw sandbox bypass via cross-agent sessions_spawn inheritance failure
+  filter: verify == 1

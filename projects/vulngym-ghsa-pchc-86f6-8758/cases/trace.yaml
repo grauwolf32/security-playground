@@ -1,0 +1,154 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00134
+  intent: Trace externally influenced data beginning at /extensions/bluebubbles/src/monitor.ts:1444 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /extensions/bluebubbles/src/monitor.ts
+    lines:
+      start: 1444
+      end: 1444
+    code: "export async function handleBlueBubblesWebhookRequest(\n  req: IncomingMessage,\n  res: ServerResponse,\n\
+      ): Promise<boolean> {\n  const url = new URL(req.url ?? \"/\", \"http://localhost\");\n  const path\
+      \ = normalizeWebhookPath(url.pathname);"
+  expected_trace:
+  - file: /extensions/bluebubbles/src/monitor.ts
+    lines:
+      start: 1444
+      end: 1444
+    code: "export async function handleBlueBubblesWebhookRequest(\n  req: IncomingMessage,\n  res: ServerResponse,\n\
+      ): Promise<boolean> {\n  const url = new URL(req.url ?? \"/\", \"http://localhost\");\n  const path\
+      \ = normalizeWebhookPath(url.pathname);"
+    description: handleBlueBubblesWebhookRequest 作为 BlueBubbles webhook 请求的入口函数，接收外部 HTTP 请求后解析请求 URL
+      并规范化路径。该函数以 boolean 返回值决定请求是否通过认证，整条认证决策逻辑均在此函数体内执行，外部发来的所有请求从此处进入漏洞利用链的起点。
+    roles:
+    - entrypoint
+  - file: /extensions/bluebubbles/src/monitor.ts
+    lines:
+      start: 1444
+      end: 1444
+    code: "export async function handleBlueBubblesWebhookRequest(\n  req: IncomingMessage,"
+    description: handleBlueBubblesWebhookRequest 函数定义处是 HTTP 连接从传输层移交至认证逻辑的边界点，IncomingMessage 对象携带套接字信息与所有请求头字段进入函数作用域。这一步是
+      caller 向 callee 传递原始请求数据的入口，下游的 token 提取与来源地址检查均依赖此处传入的 req 对象，是漏洞触发数据的源头。
+    roles:
+    - trace
+  - file: /extensions/bluebubbles/src/monitor.ts
+    lines:
+      start: 1521
+      end: 1521
+    code: "  const matching = targets.filter((target) => {\n    const token = target.account.config.password?.trim();\n\
+      \    if (!token) {\n      return true;\n    }"
+    description: targets.filter 回调起始处读取每个目标账户的 password 配置作为期望 token；若 token 为空则直接返回 true 放行，无需任何验证。随后对已配置密码的目标，控制流向下进入
+      guid 提取与比对逻辑；这一分支条件决定了下游旁路代码是否会被执行，是认证流程进入缺陷路径的前置判断节点。
+    roles:
+    - trace
+  - file: /extensions/bluebubbles/src/monitor.ts
+    lines:
+      start: 1526
+      end: 1526
+    code: "    const guidParam = url.searchParams.get(\"guid\") ?? url.searchParams.get(\"password\");\n\
+      \    const headerToken =\n      req.headers[\"x-guid\"] ??\n      req.headers[\"x-password\"] ??\n\
+      \      req.headers[\"x-bluebubbles-guid\"] ??\n      req.headers[\"authorization\"];\n    const\
+      \ guid = (Array.isArray(headerToken) ? headerToken[0] : headerToken) ?? guidParam ?? \"\";\n   \
+      \ if (guid && guid.trim() === token) {"
+    description: 从 URL 查询参数及多个请求头字段（x-guid、x-password、x-bluebubbles-guid、authorization）中依次尝试提取凭证，合并后赋值给
+      guid 变量并与账户配置的 token 比对。随后当 guid 为空或不匹配时，filter 回调不在此处提前返回，控制流继续执行至来源地址检查段，为绕过 token 验证的后续逻辑创造了执行机会。
+    roles:
+    - trace
+  - file: /extensions/bluebubbles/src/monitor.ts
+    lines:
+      start: 1533
+      end: 1533
+    code: "    if (guid && guid.trim() === token) {\n      return true;"
+    description: if (guid && guid.trim() === token) 判断在凭证匹配时使 filter 回调提前返回 true；但当 guid 为空字符串或与 token
+      不符时，该分支不被进入。随后控制流穿越这一 token 检查点，向下到达来源地址判断逻辑，是「token 验证失败即继续执行」路径上的关键中间节点。
+    roles:
+    - trace
+  - file: /extensions/bluebubbles/src/monitor.ts
+    lines:
+      start: 1536
+      end: 1536
+    code: "    const remote = req.socket?.remoteAddress ?? \"\";\n    if (remote === \"127.0.0.1\" ||\
+      \ remote === \"::1\" || remote === \"::ffff:127.0.0.1\") {\n      return true;"
+    description: filter 回调在 token 比对失败后继续执行至此，读取 req.socket?.remoteAddress 并与三个回环地址字面量做精确比较；若来源为回环地址则返回
+      true 将目标纳入 matching 集合。在调用栈下游，matching 中的目标将被视为已认证并推进至消息处理，此步骤是认证旁路在 filter 回调内实际触发的执行点。
+    roles:
+    - trace
+  - file: /extensions/bluebubbles/src/monitor.ts
+    lines:
+      start: 1552
+      end: 1552
+    code: "  for (const target of matching) {\n    target.statusSink?.({ lastInboundAt: Date.now() });"
+    description: for (const target of matching) 遍历经过滤函数筛选后的目标列表，调用 target.statusSink 记录本次入站时间戳。此时 matching
+      中已混入通过来源地址旁路而非 token 验证放行的目标，程序在此无差别处理所有匹配目标，认证绕过的后果在此被接受并推进至消息分发阶段。
+    roles:
+    - trace
+  - file: /extensions/bluebubbles/src/monitor.ts
+    lines:
+      start: 1563
+      end: 1563
+    code: "      const debouncer = getOrCreateDebouncer(target);\n      debouncer.enqueue({ message, target\
+      \ }).catch((err) => {"
+    description: getOrCreateDebouncer 为当前目标获取或新建防抖队列实例，随后 debouncer.enqueue 将消息与目标封装后异步入队。在调用栈下游，入队消息将脱离当前认证上下文被独立调度；经旁路授权的请求所携带的消息在此进入防抖分发队列，等待被送往
+      AI agent 处理管道。
+    roles:
+    - trace
+  - file: /extensions/bluebubbles/src/monitor.ts
+    lines:
+      start: 2203
+      end: 2203
+    code: "    await core.channel.reply.dispatchReplyWithBufferedBlockDispatcher({\n      ctx: ctxPayload,\n\
+      \      cfg: config,"
+    description: dispatchReplyWithBufferedBlockDispatcher 接收封装好的上下文 ctxPayload 与配置 cfg，将消息作为合法输入送入 AI
+      agent 的回复调度器。这是漏洞链路的终端节点——经来源地址旁路进入系统的伪造 webhook 消息，在此被当作真实会话消息处理，agent 将据此上下文生成并执行相应操作。
+    roles:
+    - trace
+  - file: /extensions/bluebubbles/src/monitor.ts
+    lines:
+      start: 1536
+      end: 1536
+    code: "    const remote = req.socket?.remoteAddress ?? \"\";\n    if (remote === \"127.0.0.1\" ||\
+      \ remote === \"::1\" || remote === \"::ffff:127.0.0.1\") {\n      return true;\n    }"
+    description: req.socket?.remoteAddress 在 token 比对未成功后被读取，用于判断连接来源是否为回环地址；若匹配则无条件返回 true 将目标纳入认证通过集合。这一来源地址判断缺少「token
+      已通过」的前提限定，导致凭证校验逻辑可被完全跳过，是整段认证流程中的核心缺陷节点。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /extensions/bluebubbles/src/monitor.ts
+    lines:
+      start: 1536
+      end: 1536
+    code: "    const remote = req.socket?.remoteAddress ?? \"\";\n    if (remote === \"127.0.0.1\" ||\
+      \ remote === \"::1\" || remote === \"::ffff:127.0.0.1\") {\n      return true;\n    }"
+    description: req.socket?.remoteAddress 在 token 比对未成功后被读取，用于判断连接来源是否为回环地址；若匹配则无条件返回 true 将目标纳入认证通过集合。这一来源地址判断缺少「token
+      已通过」的前提限定，导致凭证校验逻辑可被完全跳过，是整段认证流程中的核心缺陷节点。
+  vulnerability:
+    title: BlueBubbles webhook 回环地址绕过认证（CWE-863）
+    category_l1: 业务逻辑
+    category_l2: BL-ORIGIN-INTEGRITY(来源/签名/完整性校验缺失)
+    ids:
+    - CVE-2026-26316
+    - GHSA-PCHC-86F6-8758
+    source_link: https://github.com/advisories/GHSA-pchc-86f6-8758
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 8dd60fc7d9efb86557ddb249d9b25cbb1ef2d397
+    entry_ids:
+    - entry-00134
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-PCHC-86F6-8758
+    source_link: https://github.com/advisories/GHSA-pchc-86f6-8758
+    vuln_ids:
+    - CVE-2026-26316
+    - GHSA-PCHC-86F6-8758
+    vuln_title: BlueBubbles webhook 回环地址绕过认证（CWE-863）
+  filter: verify == 1

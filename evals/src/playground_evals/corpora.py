@@ -59,18 +59,34 @@ class CorpusManager:
             )
         self._run(["git", "remote", "set-url", "origin", str(spec["url"])], cwd=checkout)
         self._run(["git", "sparse-checkout", "init", "--no-cone"], cwd=checkout)
-        self._run(["git", "sparse-checkout", "set", "--no-cone", *requested], cwd=checkout)
         self._run(["git", "fetch", "--depth=1", "origin", str(spec["revision"])], cwd=checkout)
+        patterns = [self._sparse_pattern(checkout, path) for path in requested]
+        self._run(["git", "sparse-checkout", "set", "--no-cone", *patterns], cwd=checkout)
         self._run(["git", "checkout", "--detach", "FETCH_HEAD"], cwd=checkout)
         actual = self._run(["git", "rev-parse", "HEAD"], cwd=checkout, capture=True).strip()
         if actual != spec["revision"]:
             raise ValidationError(
                 f"corpus {name} resolved to {actual}, expected {spec['revision']}"
             )
+        self._require_clean_checkout(name, checkout)
         for relative in requested:
             if not (checkout / relative).exists():
                 raise ValidationError(f"corpus {name} has no pinned path {relative}")
         return checkout
+
+    def _sparse_pattern(self, checkout: Path, relative: str) -> str:
+        if relative == ".":
+            return "/*"
+        object_type = self._run(
+            ["git", "cat-file", "-t", f"FETCH_HEAD:{relative}"],
+            cwd=checkout,
+            capture=True,
+        ).strip()
+        if object_type == "blob":
+            return f"/{relative}"
+        if object_type == "tree":
+            return f"/{relative.rstrip('/')}/"
+        raise ValidationError(f"pinned corpus path has unsupported Git type: {relative}")
 
     def require_checkout(self, name: str, required_path: str | None = None) -> Path:
         checkout = self.checkout(name)
@@ -84,11 +100,21 @@ class CorpusManager:
             raise ValidationError(
                 f"corpus {name} checkout is {actual}, expected pinned {spec['revision']}"
             )
+        self._require_clean_checkout(name, checkout)
         if required_path and not (checkout / required_path).is_file():
             raise ValidationError(
                 f"corpus path {required_path} is missing; fetch the project or subset first"
             )
         return checkout
+
+    def _require_clean_checkout(self, name: str, checkout: Path) -> None:
+        status = self._run(
+            ["git", "status", "--porcelain", "--untracked-files=no"],
+            cwd=checkout,
+            capture=True,
+        ).strip()
+        if status:
+            raise ValidationError(f"corpus {name} checkout has modified tracked files")
 
     @staticmethod
     def _run(command: list[str], *, cwd: Path | None = None, capture: bool = False) -> str:
@@ -123,6 +149,8 @@ def materialize_project_source(project: Project, manager: CorpusManager) -> Path
         if not path.is_dir():
             raise ValidationError(f"source directory is missing for {project.id}: {path}")
         return path
+    if source.get("kind") == "git-repository":
+        return _materialize_git_repository(project, manager)
     if source.get("kind") != "corpus-archive":
         raise ValidationError(f"unsupported source kind for {project.id}: {source.get('kind')}")
 
@@ -158,6 +186,104 @@ def materialize_project_source(project: Project, manager: CorpusManager) -> Path
         shutil.rmtree(temporary, ignore_errors=True)
         raise
     return destination
+
+
+_ROOT_SUPPORT_FILES = (
+    "/README",
+    "/README.md",
+    "/README.rst",
+    "/Cargo.toml",
+    "/go.mod",
+    "/package.json",
+    "/pom.xml",
+    "/pyproject.toml",
+    "/requirements.txt",
+)
+
+
+def _materialize_git_repository(project: Project, manager: CorpusManager) -> Path:
+    """Materialize one immutable Git source projection without retaining .git.
+
+    VulnGym pins the vulnerable revision per advisory.  ``sparse_paths`` is an
+    evaluator-owned projection used to keep Contractor's source artifact below
+    its 16 MiB limit; it is never copied into the uploaded workspace as data.
+    """
+
+    source = project.source
+    url = str(source["url"])
+    revision = str(source["revision"])
+    sparse_paths = _normalized_sparse_paths(source.get("sparse_paths", []))
+    cache_material = "\0".join(
+        ("git-source-projection/v1", url, revision, *sparse_paths)
+    ).encode()
+    cache_key = hashlib.sha256(cache_material).hexdigest()[:20]
+    destination = manager.paths.cache / "sources" / "git" / cache_key
+    marker = destination / ".playground-source"
+    if marker.is_file():
+        return destination
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = Path(tempfile.mkdtemp(prefix=f".{cache_key}-", dir=destination.parent))
+    checkout = temporary / "source"
+    try:
+        manager._run(["git", "init", "-q", str(checkout)])
+        manager._run(["git", "remote", "add", "origin", url], cwd=checkout)
+        if sparse_paths:
+            manager._run(["git", "sparse-checkout", "init", "--no-cone"], cwd=checkout)
+            manager._run(
+                [
+                    "git",
+                    "sparse-checkout",
+                    "set",
+                    "--no-cone",
+                    *sorted({*sparse_paths, *_ROOT_SUPPORT_FILES}),
+                ],
+                cwd=checkout,
+            )
+        manager._run(
+            ["git", "fetch", "--depth=1", "--filter=blob:none", "origin", revision],
+            cwd=checkout,
+        )
+        manager._run(["git", "checkout", "--detach", "FETCH_HEAD"], cwd=checkout)
+        actual = manager._run(["git", "rev-parse", "HEAD"], cwd=checkout, capture=True).strip()
+        if actual != revision:
+            raise ValidationError(
+                f"project {project.id} resolved source to {actual}, expected {revision}"
+            )
+        missing = [path for path in sparse_paths if not (checkout / path).is_file()]
+        if missing:
+            preview = ", ".join(missing[:5])
+            raise ValidationError(
+                f"project {project.id} has missing pinned source paths: {preview}"
+            )
+        shutil.rmtree(checkout / ".git")
+        (checkout / ".playground-source").write_text(
+            f"{url} {revision}\n", encoding="utf-8"
+        )
+        if destination.exists():
+            shutil.rmtree(destination)
+        os.replace(checkout, destination)
+    except Exception:
+        shutil.rmtree(temporary, ignore_errors=True)
+        raise
+    shutil.rmtree(temporary, ignore_errors=True)
+    return destination
+
+
+def _normalized_sparse_paths(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        raise ValidationError("git-repository sparse_paths must be a list")
+    result: list[str] = []
+    for raw in value:
+        path = Path(str(raw))
+        if (
+            path.is_absolute()
+            or not path.parts
+            or any(part in {"", ".", ".."} for part in path.parts)
+        ):
+            raise ValidationError(f"unsafe git sparse path: {raw}")
+        result.append(path.as_posix())
+    return sorted(set(result))
 
 
 def _extract_archive(

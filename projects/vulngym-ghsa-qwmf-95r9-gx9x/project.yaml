@@ -1,0 +1,43 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-qwmf-95r9-gx9x
+name: VulnGym GHSA-QWMF-95R9-GX9X
+description: Human-verified VulnGym trace case for openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: 6aa11f30924ee08d0e6f36ede4877e44c553b984
+  sparse_paths:
+  - src/gateway/auth.ts
+  - src/gateway/http-auth-helpers.ts
+  - src/gateway/server-http.ts
+  - src/gateway/server/ws-connection/message-handler.ts
+  - src/gateway/tools-invoke-http.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-QWMF-95R9-GX9X
+  vulnerability_ids:
+  - CVE-2026-32045
+  - GHSA-HFF7-CCV5-52F8
+  - GHSA-QWMF-95R9-GX9X
+  upstream_project: openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: 6aa11f30924ee08d0e6f36ede4877e44c553b984
+  verified_entries: 4
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 6aa11f30924ee08d0e6f36ede4877e44c553b984
+  source_path: data/entries.jsonl
+  report_id: GHSA-QWMF-95R9-GX9X
+  entry_ids:
+  - entry-00328
+  - entry-00329
+  - entry-00330
+  - entry-00331
+  license: CC-BY-4.0

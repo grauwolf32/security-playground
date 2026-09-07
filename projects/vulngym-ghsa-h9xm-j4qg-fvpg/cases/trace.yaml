@@ -1,0 +1,201 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00229
+  intent: Trace externally influenced data beginning at /src/agents/apply-patch.ts:80 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/apply-patch.ts
+    lines:
+      start: 80
+      end: 80
+    code: "export function createApplyPatchTool(\n  options: { cwd?: string; sandbox?: SandboxApplyPatchConfig;\
+      \ workspaceOnly?: boolean } = {},\n): AgentTool<typeof applyPatchSchema, ApplyPatchToolDetails>\
+      \ {"
+  expected_trace:
+  - file: /src/agents/apply-patch.ts
+    lines:
+      start: 80
+      end: 80
+    code: "export function createApplyPatchTool(\n  options: { cwd?: string; sandbox?: SandboxApplyPatchConfig;\
+      \ workspaceOnly?: boolean } = {},\n): AgentTool<typeof applyPatchSchema, ApplyPatchToolDetails>\
+      \ {"
+    description: createApplyPatchTool 是 apply_patch 工具的注册工厂，接受 sandbox 配置与 workspaceOnly 选项，将二者封装为工具实例暴露给
+      LLM Agent 调用。此处是漏洞利用链路的起点：调用方虽然正确传入了 sandbox 与 workspaceOnly 参数，但工厂内部的路径解析逻辑对沙箱分支缺少必要的 workspace
+      边界断言，导致这两个参数在后续执行中实际失效。
+    roles:
+    - entrypoint
+  - file: /src/agents/pi-tools.ts
+    lines:
+      start: 302
+      end: 302
+    code: '  const applyPatchWorkspaceOnly = workspaceOnly || applyPatchConfig?.workspaceOnly !== false;'
+    description: applyPatchWorkspaceOnly 标志由此处计算得出，综合了全局 workspaceOnly 选项与工具级 applyPatchConfig.workspaceOnly
+      配置。这是从外层调用方（pi-tools.ts）向 createApplyPatchTool 传递的第一段链路：标志本身被正确求值，随后作为参数传入工具创建调用，但该标志在工具内部的沙箱路径解析分支中并不被实际检查，形成"传而不用"的静默失效。
+    roles:
+    - trace
+  - file: /src/agents/pi-tools.ts
+    lines:
+      start: 405
+      end: 405
+    code: "  const applyPatchTool =\n    !applyPatchEnabled || (sandboxRoot && !allowWorkspaceWrites)\n\
+      \      ? null\n      : createApplyPatchTool({\n          cwd: sandboxRoot ?? workspaceRoot,\n  \
+      \        sandbox:\n            sandboxRoot && allowWorkspaceWrites\n              ? { root: sandboxRoot,\
+      \ bridge: sandboxFsBridge! }\n              : undefined,\n          workspaceOnly: applyPatchWorkspaceOnly,\n\
+      \        });"
+    description: createApplyPatchTool 在此处被调用，由 pi-tools.ts 充当 caller、apply-patch.ts 充当 callee，完成工具实例的创建。随后携带
+      sandboxFsBridge 和 applyPatchWorkspaceOnly 的配置对象被注入工具实例，但该调用本身无法感知工具内部路径解析对 workspaceOnly 的忽略——这一步标志着带缺陷的工具对象进入运行时可调用状态，是漏洞链路从工具注册阶段进入执行阶段的关键传递节点。
+    roles:
+    - trace
+  - file: /src/agents/apply-patch.ts
+    lines:
+      start: 105
+      end: 105
+    code: "      const result = await applyPatch(input, {\n        cwd,\n        sandbox,\n        workspaceOnly,\n\
+      \        signal,\n      });"
+    description: applyPatch 函数在工具处理器（handler）内部被调用，此处是从工具注册层流向核心补丁处理逻辑的 caller→callee 跨越。cwd、sandbox、workspaceOnly
+      以及 signal 四个选项被完整传递给 applyPatch，在调用栈向下推进。随后 workspaceOnly 标志继续向下流动，但在 sandbox 分支的 resolvePatchPath
+      中将被静默绕过，导致路径越界检查形同虚设。
+    roles:
+    - trace
+  - file: /src/agents/apply-patch.ts
+    lines:
+      start: 139
+      end: 139
+    code: '  const fileOps = resolvePatchFileOps(options);'
+    description: resolvePatchFileOps 根据 options 决定文件操作实现：在沙箱模式下返回基于 sandbox bridge 的 fileOps，其 writeFile
+      直接操作宿主机路径，不附带 workspace 边界校验。这是从补丁解析主流程流向文件操作实现层的中间段；在调用栈下游，写入目标路径将由前序的 resolvePatchPath 决定，若该路径越界，此处的
+      fileOps 将毫无阻挡地执行越界写入。
+    roles:
+    - trace
+  - file: /src/agents/apply-patch.ts
+    lines:
+      start: 149
+      end: 149
+    code: "      const target = await resolvePatchPath(hunk.path, options);\n      await ensureDir(target.resolved,\
+      \ fileOps);\n      await fileOps.writeFile(target.resolved, hunk.contents);"
+    description: resolvePatchPath 对当前 hunk 的目标路径完成解析后，ensureDir 确保目录存在，fileOps.writeFile 随即将 hunk 内容写入
+      target.resolved。这是漏洞链路的最终 sink 节点：若 resolvePatchPath 在沙箱分支返回了 workspace 根目录之外的 hostPath，此处的写入操作将直接落到越界宿主机路径，完成路径穿越攻击的实质性危害。
+    roles:
+    - trace
+  - file: /src/agents/apply-patch.ts
+    lines:
+      start: 253
+      end: 253
+    code: "async function resolvePatchPath(\n  filePath: string,\n  options: ApplyPatchOptions,\n  purpose:\
+      \ \"readWrite\" | \"unlink\" = \"readWrite\",\n): Promise<{ resolved: string; display: string }>\
+      \ {\n  if (options.sandbox) {"
+    description: resolvePatchPath 函数体的顶层分支判断位于此处，当 options.sandbox 存在时进入沙箱路径解析逻辑。这是从 applyPatch 主循环调用进入路径解析实现的
+      caller→callee 入口段：此处的条件分支是漏洞的结构性根源——沙箱分支走向了缺少 assertSandboxPath 约束的代码路径，而非沙箱分支则包含正常的 workspace 边界检查；两条分支的不对称处理使漏洞在沙箱启用时可被触发。
+    roles:
+    - trace
+  - file: /src/agents/apply-patch.ts
+    lines:
+      start: 258
+      end: 258
+    code: "  if (options.sandbox) {\n    const resolved = options.sandbox.bridge.resolvePath({\n     \
+      \ filePath,\n      cwd: options.cwd,\n    });\n    return {\n      resolved: resolved.hostPath,\n\
+      \      display: resolved.relativePath || resolved.hostPath,\n    };"
+    description: options.sandbox.bridge.resolvePath 将传入的 filePath 映射为宿主机绝对路径（hostPath），该映射遵循沙箱挂载表，可将路径解析到
+      workspace 根目录以外的挂载点。此处缺失的关键约束是：对 resolved.hostPath 调用 assertSandboxPath() 以将其限制在 cwd 范围以内；该断言缺失使解析结果可直接包含越界路径，是漏洞链路的核心触发点。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/agents/apply-patch.ts
+    lines:
+      start: 258
+      end: 258
+    code: "  if (options.sandbox) {\n    const resolved = options.sandbox.bridge.resolvePath({\n     \
+      \ filePath,\n      cwd: options.cwd,\n    });\n    return {\n      resolved: resolved.hostPath,\n\
+      \      display: resolved.relativePath || resolved.hostPath,\n    };"
+    description: options.sandbox.bridge.resolvePath 将传入的 filePath 映射为宿主机绝对路径（hostPath），该映射遵循沙箱挂载表，可将路径解析到
+      workspace 根目录以外的挂载点。此处缺失的关键约束是：对 resolved.hostPath 调用 assertSandboxPath() 以将其限制在 cwd 范围以内；该断言缺失使解析结果可直接包含越界路径，是漏洞链路的核心触发点。
+  vulnerability:
+    title: openclaw apply_patch 工具在沙箱挂载路径场景下缺失 workspace-root 断言导致路径穿越 - apply-patch.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - CVE-2026-32007
+    - GHSA-H9XM-J4QG-FVPG
+    source_link: https://github.com/advisories/GHSA-h9xm-j4qg-fvpg
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00230
+  intent: Trace externally influenced data beginning at /src/agents/apply-patch.ts:81 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/agents/apply-patch.ts
+    lines:
+      start: 81
+      end: 81
+    code: '  options: { cwd?: string; sandbox?: SandboxApplyPatchConfig; workspaceOnly?: boolean } = {},'
+  expected_trace:
+  - file: /src/agents/apply-patch.ts
+    lines:
+      start: 81
+      end: 81
+    code: '  options: { cwd?: string; sandbox?: SandboxApplyPatchConfig; workspaceOnly?: boolean } = {},'
+    description: createApplyPatchTool 的参数签名在此声明，sandbox（含 bridge 与 root）字段和 workspaceOnly 标记在工厂层被接收后不加校验地封装进闭包。当调用方同时传入沙箱配置与有效的
+      workspaceOnly 值时，这两个参数将被原样转发给 applyPatch，构成后续沙箱路径断言缺失漏洞的入口参数来源。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/agents/apply-patch.ts
+    lines:
+      start: 120
+      end: 120
+    code: export async function applyPatch(
+    description: applyPatch 作为 createApplyPatchTool 的直接 callee，从调用栈上游接收封装了沙箱配置的 options，并在函数体内迭代解析后的 hunk
+      列表。随后对每个 hunk 调用 resolvePatchPath，将沙箱对象向下传递至路径解析层，是漏洞传递链中连接工具工厂与实际文件操作的中间节点。
+    roles:
+    - trace
+  - file: /src/agents/apply-patch.ts
+    lines:
+      start: 156
+      end: 156
+    code: '    if (hunk.kind === "delete") {'
+    description: 在调用栈下游，applyPatch 的 hunk 循环命中此 delete 分支，调用 resolvePatchPath 解析待删除文件的目标路径。由于沙箱分支缺失 assertSandboxPath
+      约束，bridge.resolvePath() 返回的宿主机路径可落在 workspace 根目录外；这是从 applyPatch caller 流向 resolvePatchPath callee
+      的关键一跳，也是路径穿越漏洞链路的终止节点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/agents/apply-patch.ts
+    lines:
+      start: 156
+      end: 156
+    code: '    if (hunk.kind === "delete") {'
+    description: applyPatch 的 hunk 迭代循环在此进入 delete 分支，随即以 "unlink" 目的调用 resolvePatchPath(hunk.path, options)。沙箱模式下该函数仅调用
+      bridge.resolvePath() 映射路径，缺失非沙箱分支中存在的 assertSandboxPath() 约束，使解析结果可指向 workspace 根目录之外的挂载路径——这是路径穿越漏洞在文件删除操作上的直接触发点。
+  vulnerability:
+    title: openclaw apply_patch 工具在沙箱挂载路径场景下缺失 workspace-root 断言导致路径穿越 - apply-patch.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - CVE-2026-32007
+    - GHSA-H9XM-J4QG-FVPG
+    source_link: https://github.com/advisories/GHSA-h9xm-j4qg-fvpg
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: c070be1bc4d0d25f2be1c0d1ff0702fb5fc56efd
+    entry_ids:
+    - entry-00229
+    - entry-00230
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-H9XM-J4QG-FVPG
+    source_link: https://github.com/advisories/GHSA-h9xm-j4qg-fvpg
+    vuln_ids:
+    - CVE-2026-32007
+    - GHSA-H9XM-J4QG-FVPG
+    vuln_title: openclaw apply_patch 工具在沙箱挂载路径场景下缺失 workspace-root 断言导致路径穿越
+  filter: verify == 1

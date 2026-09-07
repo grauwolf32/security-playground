@@ -1,0 +1,36 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-jjp7-g2jw-wh3j
+name: VulnGym GHSA-JJP7-G2JW-WH3J
+description: Human-verified VulnGym trace case for open-webui at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/open-webui/open-webui
+  revision: 1ac3dd4a893e13803e7b889611303c4a7a5cc470
+  sparse_paths:
+  - backend/open_webui/routers/knowledge.py
+  - backend/open_webui/routers/retrieval.py
+metadata:
+  language: python
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-JJP7-G2JW-WH3J
+  vulnerability_ids:
+  - CVE-2026-28788
+  - GHSA-JJP7-G2JW-WH3J
+  upstream_project: open-webui
+  repo_url: https://github.com/open-webui/open-webui
+  commit_sha: 1ac3dd4a893e13803e7b889611303c4a7a5cc470
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 1ac3dd4a893e13803e7b889611303c4a7a5cc470
+  source_path: data/entries.jsonl
+  report_id: GHSA-JJP7-G2JW-WH3J
+  entry_ids:
+  - entry-00376
+  license: CC-BY-4.0

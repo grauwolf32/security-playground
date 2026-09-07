@@ -1,0 +1,41 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-5f53-522j-j454
+name: VulnGym GHSA-5F53-522J-J454
+description: Human-verified VulnGym trace case for FlowiseAI/Flowise at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/FlowiseAI/Flowise
+  revision: e135b2943362da036a6942d931b9de76094874af
+  sparse_paths:
+  - packages/server/src/controllers/nvidia-nim/index.ts
+  - packages/server/src/index.ts
+  - packages/server/src/routes/nvidia-nim/index.ts
+  - packages/server/src/utils/constants.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-5F53-522J-J454
+  vulnerability_ids:
+  - CVE-2026-30824
+  - GHSA-5F53-522J-J454
+  upstream_project: FlowiseAI/Flowise
+  repo_url: https://github.com/FlowiseAI/Flowise
+  commit_sha: e135b2943362da036a6942d931b9de76094874af
+  verified_entries: 4
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: e135b2943362da036a6942d931b9de76094874af
+  source_path: data/entries.jsonl
+  report_id: GHSA-5F53-522J-J454
+  entry_ids:
+  - entry-00264
+  - entry-00265
+  - entry-00266
+  - entry-00267
+  license: CC-BY-4.0

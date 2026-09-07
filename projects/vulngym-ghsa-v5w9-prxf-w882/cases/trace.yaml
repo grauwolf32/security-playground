@@ -1,0 +1,238 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00063
+  intent: Trace externally influenced data beginning at /packages/server/src/enterprise/routes/account.route.ts:9
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/server/src/enterprise/routes/account.route.ts
+    lines:
+      start: 9
+      end: 9
+    code: router.post('/register', accountController.register)
+  expected_trace:
+  - file: /packages/server/src/enterprise/routes/account.route.ts
+    lines:
+      start: 9
+      end: 9
+    code: router.post('/register', accountController.register)
+    description: 路由层通过 Express router.post 将 POST /register 路径与 accountController.register 处理函数绑定，形成外部
+      HTTP 请求进入注册业务逻辑的入口节点。此绑定本身不附加任何认证中间件，意味着该端点能否受到访问控制完全取决于全局中间件配置；结合白名单中的对应条目，该路由成为未认证请求可直接触达注册逻辑的源头。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/server/src/utils/constants.ts
+    lines:
+      start: 34
+      end: 34
+    code: '    ''/api/v1/account/register'','
+    description: 随后，constants.ts 中 WHITELIST_URLS 数组将注册端点路径硬编码为白名单条目，这是认证绕过在配置层面的静态根因。该字符串在全局中间件执行前缀匹配时被读取，使所有命中该路径的请求得以规避
+      JWT 和 SessionToken 验证，将路由层的入口与中间件层的免检逻辑在静态配置层面关联起来。
+    roles:
+    - trace
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 196
+      end: 198
+    code: "                    const isWhitelisted = whitelistURLs.some((url) => req.path.startsWith(url))\n\
+      \                    if (isWhitelisted) {\n                        next()"
+    description: 在请求到达认证中间件阶段，index.ts 对每条入站请求执行 whitelistURLs.some 前缀匹配：注册路径命中白名单时布尔值为真，随即调用 next() 跳过后续全部
+      JWT 与 APIKey 验证分支，将请求直接转发至路由处理器。这是从白名单配置层流向控制器层的运行时过渡节点，认证绕过在此处实际生效。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/controllers/account.controller.ts
+    lines:
+      start: 8
+      end: 16
+    code: "    public async register(req: Request, res: Response, next: NextFunction) {\n        try {\n\
+      \            const accountService = new AccountService()\n            const data = await accountService.register(req.body)\n\
+      \            return res.status(StatusCodes.CREATED).json(data)\n        } catch (error) {\n    \
+      \        next(error)\n        }\n    }"
+    description: 随后，AccountController.register 从中间件层接收已放行的请求，实例化 AccountService 并将 req.body 未经任何结构或权限校验地直接传入
+      accountService.register()，以 HTTP 201 返回服务层结果。控制器层未插入补偿性访问控制，完成了从中间件层流向服务层的数据透传。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/services/account.service.ts
+    lines:
+      start: 268
+      end: 270
+    code: "    public async register(data: AccountDTO) {\n        return await this.saveRegisterAccount(data)\n\
+      \    }"
+    description: 在调用栈下游，AccountService.register 公开方法接收控制器传入的 AccountDTO，以单条 await this.saveRegisterAccount(data)
+      无条件委托至私有实现，自身不附加任何业务前置条件。这一薄层包装是从控制器层流向私有持久化方法之间的无阻尼节点，来自未认证请求的数据在此不受任何干预地进入事务性写入流程。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/services/account.service.ts
+    lines:
+      start: 231
+      end: 237
+    code: "    private async saveRegisterAccount(data: AccountDTO) {\n        const queryRunner = this.dataSource.createQueryRunner()\n\
+      \        await queryRunner.connect()\n        const platform = this.identityManager.getPlatformType()\n\
+      \        const ownerRole = await this.roleService.readGeneralRoleByName(GeneralRole.OWNER, queryRunner)\n\
+      \n        try {"
+    description: 随后，saveRegisterAccount 私有方法建立数据库 QueryRunner 并连接，调用 identityManager.getPlatformType()
+      获取运行平台，再预查 OWNER 角色对象。这一初始化阶段既未统计已有账户数，也未判断系统是否已完成初始化，便将控制流导入平台分支逻辑；此处是从 AccountService.register
+      流向 switch 分支之间缺失关键前置校验的核心位置。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/services/account.service.ts
+    lines:
+      start: 112
+      end: 119
+    code: "        switch (platform) {\n            case Platform.OPEN_SOURCE:\n                data.organization.name\
+      \ = OrganizationName.DEFAULT_ORGANIZATION\n                data.organizationUser.role = await this.roleService.readGeneralRoleByName(GeneralRole.OWNER,\
+      \ queryRunner)\n                data.workspace.name = WorkspaceName.DEFAULT_WORKSPACE\n        \
+      \        data.workspaceUser.role = data.organizationUser.role\n                data.user.status\
+      \ = UserStatus.ACTIVE\n                data.user = await this.userService.createNewUser(data.user,\
+      \ queryRunner)"
+    description: 调用链终点的 switch(platform) 分支在 Platform.OPEN_SOURCE 路径下无条件将 organizationUser.role 与 workspaceUser.role
+      赋予 OWNER，并将 user.status 置为 ACTIVE 后调用 createNewUser 执行最终持久化。这是从 saveRegisterAccount 流向数据库写入操作的终点步骤，与调用链起点的免认证路由共同构成端到端的完整利用路径。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/server/src/enterprise/services/account.service.ts
+    lines:
+      start: 112
+      end: 119
+    code: "        switch (platform) {\n            case Platform.OPEN_SOURCE:\n                data.organization.name\
+      \ = OrganizationName.DEFAULT_ORGANIZATION\n                data.organizationUser.role = await this.roleService.readGeneralRoleByName(GeneralRole.OWNER,\
+      \ queryRunner)\n                data.workspace.name = WorkspaceName.DEFAULT_WORKSPACE\n        \
+      \        data.workspaceUser.role = data.organizationUser.role\n                data.user.status\
+      \ = UserStatus.ACTIVE\n                data.user = await this.userService.createNewUser(data.user,\
+      \ queryRunner)"
+    description: switch(platform) 分支在 Platform.OPEN_SOURCE 路径下无条件将组织用户角色与工作区用户角色均赋予 OWNER，将账户状态置为 ACTIVE，随后调用
+      createNewUser 完成持久化写入。整个分支不存在对已有账户数量或系统初始化状态的任何前置校验，是来自未认证入口的注册请求在无阻碍传递后最终完成 OWNER 级账户创建的关键执行位置。
+  vulnerability:
+    title: Flowise /api/v1/account/register 注册端点未授权访问绕过认证 (GHSA-v5w9-prxf-w882) - account.service.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - GHSA-V5W9-PRXF-W882
+    source_link: https://github.com/advisories/GHSA-v5w9-prxf-w882
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00064
+  intent: Trace externally influenced data beginning at /packages/server/src/routes/index.ts:134 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /packages/server/src/routes/index.ts
+    lines:
+      start: 134
+      end: 134
+    code: router.use('/account', accountRouter)
+  expected_trace:
+  - file: /packages/server/src/routes/index.ts
+    lines:
+      start: 134
+      end: 134
+    code: router.use('/account', accountRouter)
+    description: router.use('/account', accountRouter) 将账户子路由树挂载至全局 Express 路由器，使所有 /api/v1/account/*
+      路径的请求分发给 accountRouter 处理。在漏洞链路中，此挂载行为是 HTTP 层的对外暴露入口，未经认证的注册请求由此进入应用；后续是否触发 JWT 校验，取决于请求路径能否命中
+      WHITELIST_URLS，该节点是权限绕过链路的起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/server/src/utils/constants.ts
+    lines:
+      start: 6
+      end: 6
+    code: export const WHITELIST_URLS = [
+    description: WHITELIST_URLS 是声明在 constants.ts 中的全局免认证路径数组，其中列举的 URL 前缀在全局中间件中会被直接 next() 跳过所有 JWT
+      与 APIKey 验证。在漏洞链路中，该常量定义是白名单豁免机制的静态源头；注册端点被纳入此数组，使其永久免于身份认证检查，是认证绕过得以成立的配置层根因。
+    roles:
+    - trace
+  - file: /packages/server/src/index.ts
+    lines:
+      start: 184
+      end: 184
+    code: '        const whitelistURLs = WHITELIST_URLS'
+    description: const whitelistURLs = WHITELIST_URLS 在全局认证中间件函数体内将静态白名单常量载入运行时局部变量，随后中间件以此变量对每条入站请求路径做前缀匹配以决定是否跳过身份校验。在调用栈中，这是从静态配置层到运行时鉴权逻辑的传递节点；在漏洞链路中，whitelistURLs
+      的内容直接决定 /register 路径能否绕过 JWT 检查，是认证豁免机制的运行时触发点。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/routes/account.route.ts
+    lines:
+      start: 7
+      end: 7
+    code: const accountController = new AccountController()
+    description: const accountController = new AccountController() 在路由模块加载时实例化账户控制器，使 /register 路由能够将请求分发至
+      AccountController.register 方法。在调用栈中，该行是从路由层（accountRouter）流向控制层（AccountController）的衔接节点，是请求在中间件白名单豁免之后进入业务逻辑前的桥梁；在漏洞链路中，AccountController
+      的可用性是后续调用 AccountService 注册逻辑的前提。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/services/account.service.ts
+    lines:
+      start: 168
+      end: 169
+    code: "            case Platform.ENTERPRISE: {\n                if (data.user.tempToken) {"
+    description: Platform.ENTERPRISE 分支入口处包含 data.user.tempToken 校验，此段代码是 AccountService 注册调用链从平台类型判断流向
+      Enterprise 专属账户创建路径的转折节点。在调用栈中游，该分支条件决定后续是否执行 OWNER 角色赋权逻辑；在漏洞链路中，此处仅验证 tempToken 存在性而未断言系统内是否已有
+      OWNER，随后的赋权操作因此可在无全局状态约束的情况下抵达 critical_operation。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/services/account.service.ts
+    lines:
+      start: 203
+      end: 203
+    code: '                    data.user = await this.userService.createNewUser(data.user, queryRunner)'
+    description: createNewUser() 在 queryRunner 事务上下文中将 data.user 对象持久化写入数据库，完成新账户落库，并将返回的 User 实体更新回 data.user。在调用栈下游，该调用是从
+      AccountService 流向 UserService 的终端写入段；在漏洞链路中，抵达此处时 data.user.status 已为 ACTIVE 且角色已为 OWNER，该调用标志着未授权账户在数据层面的最终生成。
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/services/account.service.ts
+    lines:
+      start: 199
+      end: 203
+    code: "                    data.organizationUser.role = await this.roleService.readGeneralRoleByName(GeneralRole.OWNER,\
+      \ queryRunner)\n                    data.workspace.name = WorkspaceName.DEFAULT_WORKSPACE\n    \
+      \                data.workspaceUser.role = data.organizationUser.role\n                    data.user.status\
+      \ = UserStatus.ACTIVE\n                    data.user = await this.userService.createNewUser(data.user,\
+      \ queryRunner)"
+    description: 在调用栈终端，该代码块汇聚五项赋权与持久化操作：解析 OWNER 角色、设定默认工作区名称、同步角色至 workspaceUser、激活用户状态，最终调用 createNewUser()
+      落库。与前序 trace 步骤相衔接：请求经路由挂载→白名单豁免→控制器初始化→平台分支判断逐层到达此处，这是漏洞链路在代码层的最终执行点，与 critical_operation 所描述的破坏性赋权操作完全对应。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/server/src/enterprise/services/account.service.ts
+    lines:
+      start: 199
+      end: 203
+    code: "                    data.organizationUser.role = await this.roleService.readGeneralRoleByName(GeneralRole.OWNER,\
+      \ queryRunner)\n                    data.workspace.name = WorkspaceName.DEFAULT_WORKSPACE\n    \
+      \                data.workspaceUser.role = data.organizationUser.role\n                    data.user.status\
+      \ = UserStatus.ACTIVE\n                    data.user = await this.userService.createNewUser(data.user,\
+      \ queryRunner)"
+    description: 该代码块在注册服务终态将 organizationUser.role 赋值为 GeneralRole.OWNER、同步 workspaceUser.role、将 data.user.status
+      置为 ACTIVE，最终通过 createNewUser() 落库。在漏洞链路中，这是权限提升的关键落点：调用链到达此处之前从未校验系统内是否已存在 OWNER 账户，任何满足前置分支条件的请求均可在此创建拥有最高权限的新账户。
+  vulnerability:
+    title: Flowise /api/v1/account/register 注册端点未授权访问绕过认证 (GHSA-v5w9-prxf-w882) - account.service.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - GHSA-V5W9-PRXF-W882
+    source_link: https://github.com/advisories/GHSA-v5w9-prxf-w882
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 7c803f4e0bd9e7a794a4ef2a2b45e58adff61a50
+    entry_ids:
+    - entry-00063
+    - entry-00064
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: Flowise (FlowiseAI/Flowise)
+    repo_url: https://github.com/FlowiseAI/Flowise
+    report_id: GHSA-V5W9-PRXF-W882
+    source_link: https://github.com/advisories/GHSA-v5w9-prxf-w882
+    vuln_ids:
+    - GHSA-V5W9-PRXF-W882
+    vuln_title: Flowise /api/v1/account/register 注册端点未授权访问绕过认证 (GHSA-v5w9-prxf-w882)
+  filter: verify == 1

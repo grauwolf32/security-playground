@@ -1,0 +1,38 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-3w6x-gv34-mqpf
+name: VulnGym GHSA-3W6X-GV34-MQPF
+description: Human-verified VulnGym trace case for openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: a47722de7e3c9cbda8d5512747ca7e3bb8f6ee66
+  sparse_paths:
+  - src/auto-reply/reply/commands-acp.ts
+  - src/auto-reply/reply/commands-acp/lifecycle.ts
+  - src/auto-reply/reply/commands-acp/runtime-options.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-3W6X-GV34-MQPF
+  vulnerability_ids:
+  - GHSA-3W6X-GV34-MQPF
+  upstream_project: openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: a47722de7e3c9cbda8d5512747ca7e3bb8f6ee66
+  verified_entries: 3
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: a47722de7e3c9cbda8d5512747ca7e3bb8f6ee66
+  source_path: data/entries.jsonl
+  report_id: GHSA-3W6X-GV34-MQPF
+  entry_ids:
+  - entry-00368
+  - entry-00369
+  - entry-00370
+  license: CC-BY-4.0

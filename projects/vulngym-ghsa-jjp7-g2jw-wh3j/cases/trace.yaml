@@ -1,0 +1,128 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00376
+  intent: Trace externally influenced data beginning at /backend/open_webui/routers/knowledge.py:589 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /backend/open_webui/routers/knowledge.py
+    lines:
+      start: 589
+      end: 589
+    code: '@router.get("/{id}/files", response_model=KnowledgeFileListResponse)'
+  expected_trace:
+  - file: /backend/open_webui/routers/knowledge.py
+    lines:
+      start: 589
+      end: 589
+    code: '@router.get("/{id}/files", response_model=KnowledgeFileListResponse)'
+    description: '@router.get("/{id}/files") 将 HTTP GET 请求绑定至知识库文件列表接口，任何通过身份验证的用户均可调用。作为漏洞利用链路的起点，攻击者借助此端点合法枚举目标知识库内各文件的
+      UUID，再将获得的标识符用于向 process_files_batch 端点发起批量内容覆写，是整条攻击路径的侦察入口。'
+    roles:
+    - entrypoint
+    - trace
+  - file: /backend/open_webui/routers/knowledge.py
+    lines:
+      start: 590
+      end: 599
+    code: "async def get_knowledge_files_by_id(\n    id: str,\n    query: Optional[str] = None,\n    view_option:\
+      \ Optional[str] = None,\n    order_by: Optional[str] = None,\n    direction: Optional[str] = None,\n\
+      \    page: Optional[int] = 1,\n    user=Depends(get_verified_user),\n    db: Session = Depends(get_session),\n\
+      ):"
+    description: get_knowledge_files_by_id 接收知识库 id、可选过滤与分页参数，并通过 get_verified_user 完成调用方身份验证。随后函数将请求从
+      HTTP 路由层下传至数据库查询层，仅做身份认证而未校验调用方对该知识库或其文件的所有权，任何已认证用户均可查询任意知识库的文件清单，为 UUID 枚举提供了通道。
+    roles:
+    - trace
+  - file: /backend/open_webui/routers/knowledge.py
+    lines:
+      start: 639
+      end: 641
+    code: "    return Knowledges.search_files_by_id(\n        id, user.id, filter=filter, skip=skip, limit=limit,\
+      \ db=db\n    )"
+    description: Knowledges.search_files_by_id 在调用栈下游接收知识库 id 与 user.id，执行数据库查询并将包含文件 UUID 的清单返回给调用方。攻击者从该响应中提取目标文件
+      UUID，随后将其携带至 POST /retrieval/process/files/batch 端点，完成从侦察枚举向主动写入的过渡。
+    roles:
+    - trace
+  - file: /backend/open_webui/routers/retrieval.py
+    lines:
+      start: 2733
+      end: 2733
+    code: '@router.post("/process/files/batch")'
+    description: '@router.post("/process/files/batch") 注册批量文件处理的 POST 端点。在攻击链中，攻击者在通过前序枚举获得目标文件 UUID 后，随即向此路由提交含攻击者自定义内容的
+      BatchProcessFilesForm，由此切换至主动覆写阶段；路由本身不执行任何内容或归属校验。'
+    roles:
+    - trace
+  - file: /backend/open_webui/routers/retrieval.py
+    lines:
+      start: 2734
+      end: 2738
+    code: "async def process_files_batch(\n    request: Request,\n    form_data: BatchProcessFilesForm,\n\
+      \    user=Depends(get_verified_user),\n) -> BatchProcessFilesResponse:"
+    description: process_files_batch 从 caller 接收 Request 和 BatchProcessFilesForm，通过 get_verified_user
+      确认调用方身份后进入处理逻辑。在调用栈下游，函数将 form_data.files 中的每个文件条目逐一处理，全程未执行将文件 UUID 与当前用户身份绑定的归属校验，是批量越权覆写能够成立的关键函数。
+    roles:
+    - trace
+  - file: /backend/open_webui/routers/retrieval.py
+    lines:
+      start: 2757
+      end: 2757
+    code: '    for file in form_data.files:'
+    description: for file in form_data.files 对请求体中提交的文件条目逐项迭代，将每个文件的元数据（含 UUID 与 data 字段）依次传入循环体处理。在调用栈下游的每轮迭代中均未核查当前文件是否归属于
+      user，直接将全部请求内容传递给后续的内容提取与写入逻辑，为批量攻击创造条件。
+    roles:
+    - trace
+  - file: /backend/open_webui/routers/retrieval.py
+    lines:
+      start: 2759
+      end: 2759
+    code: '            text_content = file.data.get("content", "")'
+    description: text_content 从当前迭代文件的 data 字典中提取 content 字段值，将攻击者自定义的字符串赋给局部变量。随后此内容被封装进 file_update
+      并沿调用链传递至 Files.update_file_by_id，未经任何合法性或归属验证即进入写库流程，实现对目标文件内容的任意替换。
+    roles:
+    - trace
+  - file: /backend/open_webui/routers/retrieval.py
+    lines:
+      start: 2805
+      end: 2805
+    code: '                Files.update_file_by_id(id=file_result.file_id, form_data=file_update)'
+    description: Files.update_file_by_id 作为循环迭代的最终落点，接收上游流水线封装好的 file_update 并将其写入数据库文件记录。在调用栈最末端，写入操作同样未检查
+      file_result.file_id 所对应文件的归属，与 critical_operation 节点揭示的权限缺口一致，每轮迭代都将攻击者注入的内容持久化至目标文件，完成 RAG 投毒。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /backend/open_webui/routers/retrieval.py
+    lines:
+      start: 2805
+      end: 2805
+    code: '                Files.update_file_by_id(id=file_result.file_id, form_data=file_update)'
+    description: Files.update_file_by_id 以 file_result.file_id 为键执行无条件数据库写入，将攻击者构造的 file_update 内容持久化至文件记录及向量存储。调用处缺少对文件归属的任何核查，是整条权限缺失链路中的核心破坏节点，任何已认证用户均可在不持有文件所有权的情况下完成内容替换。
+  vulnerability:
+    title: Open WebUI process_files_batch 缺少归属校验导致越权文件覆写（RAG 投毒）(CVE-2026-28788)
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-28788
+    - GHSA-JJP7-G2JW-WH3J
+    source_link: https://github.com/advisories/GHSA-jjp7-g2jw-wh3j
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 1ac3dd4a893e13803e7b889611303c4a7a5cc470
+    entry_ids:
+    - entry-00376
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: open-webui
+    repo_url: https://github.com/open-webui/open-webui
+    report_id: GHSA-JJP7-G2JW-WH3J
+    source_link: https://github.com/advisories/GHSA-jjp7-g2jw-wh3j
+    vuln_ids:
+    - CVE-2026-28788
+    - GHSA-JJP7-G2JW-WH3J
+    vuln_title: Open WebUI process_files_batch 缺少归属校验导致越权文件覆写（RAG 投毒）(CVE-2026-28788)
+  filter: verify == 1

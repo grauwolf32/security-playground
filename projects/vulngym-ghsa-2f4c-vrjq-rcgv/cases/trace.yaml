@@ -1,0 +1,141 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00275
+  intent: Trace externally influenced data beginning at /internal/agent/tools/database_query.go:117 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /internal/agent/tools/database_query.go
+    lines:
+      start: 117
+      end: 117
+    code: func (t *DatabaseQueryTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult,
+      error) {
+  expected_trace:
+  - file: /internal/agent/tools/database_query.go
+    lines:
+      start: 117
+      end: 117
+    code: func (t *DatabaseQueryTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult,
+      error) {
+    description: DatabaseQueryTool.Execute 是工具调用链的顶层入口，负责将调用方的 JSON 参数反序列化后提取 SQL 字符串，同时从请求上下文中绑定当前租户
+      ID。该函数是整条漏洞链路的触发起点：租户身份在此确立，后续所有安全校验均从这里向下传递；若 SQL 安全管道在深层存在过滤遗漏，问题源头即可追溯至此处的入口分发。
+    roles:
+    - entrypoint
+    - trace
+  - file: /internal/agent/tools/database_query.go
+    lines:
+      start: 149
+      end: 149
+    code: "\tsecuredSQL, err := t.validateAndSecureSQL(input.SQL, tenantID)"
+    description: 随后，Execute 在内部调用 validateAndSecureSQL，将原始 SQL 字符串与已绑定的 tenantID 一同交出，进入工具层自有的 SQL 校验子流程。这是从
+      Execute（caller）流向 validateAndSecureSQL（callee）的第一跳：原始 SQL 在此正式进入安全管道，tenantID 作为隔离参数同步传递，为后续 utils
+      层的租户过滤注入提供依据。
+    roles:
+    - trace
+  - file: /internal/agent/tools/database_query.go
+    lines:
+      start: 257
+      end: 261
+    code: "\tsecuredSQL, validationResult, err := utils.ValidateAndSecureSQL(\n\t\tsqlQuery,\n\t\tutils.WithSecurityDefaults(tenantID),\n\
+      \t\tutils.WithInjectionRiskCheck(),\n\t)"
+    description: 在调用栈下游，validateAndSecureSQL 组装 WithSecurityDefaults(tenantID) 和 WithInjectionRiskCheck()
+      两个选项后，将 SQL 转发给公共工具层的 utils.ValidateAndSecureSQL。这是从工具层 caller 流向 utils 层 callee 的关键转接：选项的组合方式决定哪些表受到租户隔离保护；WithSecurityDefaults
+      在此被传入，但其内部对受保护表集合的不完整定义将在更深层引发过滤遗漏。
+    roles:
+    - trace
+  - file: /internal/utils/inject.go
+    lines:
+      start: 578
+      end: 578
+    code: func WithSecurityDefaults(tenantID uint64) SQLValidationOption {
+    description: WithSecurityDefaults 作为 SQLValidationOption 的工厂函数，将系统预设安全策略封装为可组合的选项，内部调用 WithTenantIsolation
+      并附加有限的允许表清单。该函数从调用侧（utils.ValidateAndSecureSQL 的参数构造阶段）流向选项定义层：它是租户隔离配置的组装入口，其所传入的表名列表决定 tablesWithTenantID
+      的覆盖范围，默认列表遗漏敏感表正是漏洞根因的配置源头。
+    roles:
+    - trace
+  - file: /internal/utils/inject.go
+    lines:
+      start: 555
+      end: 555
+    code: func WithTenantIsolation(tenantID uint64, tables ...string) SQLValidationOption {
+    description: WithTenantIsolation 接收 tenantID 与显式指定的表名列表，将它们写入 SQLValidationVisitor 的 tablesWithTenantID
+      映射，供后续 injectTenantConditions 判断哪些表需要注入过滤条件。该函数由 WithSecurityDefaults 调用，完成从「安全策略组装」到「具体隔离规则设定」的流转；其
+      tables 参数若未覆盖 messages 等敏感表，则 tablesWithTenantID 将缺少对应条目，导致注入阶段静默跳过这些表。
+    roles:
+    - trace
+  - file: /internal/utils/inject.go
+    lines:
+      start: 761
+      end: 761
+    code: func ValidateAndSecureSQL(sql string, opts ...SQLValidationOption) (string, *SQLValidationResult,
+      error) {
+    description: ValidateAndSecureSQL 是 utils 层的核心校验引擎，接收原始 SQL 与全部 SQLValidationOption 后，依次应用选项并驱动 injectTenantConditions
+      执行 WHERE 条件重写。该函数是从 database_query.go 调用侧流向 inject.go 执行侧的汇聚点：tablesWithTenantID 的内容在此决定过滤注入的最终范围；若选项携带的受保护表集合不完整，该函数将在不报错的情况下产出缺失租户过滤的
+      securedSQL。
+    roles:
+    - trace
+  - file: /internal/agent/tools/database_query.go
+    lines:
+      start: 164
+      end: 164
+    code: "\trows, err := t.db.WithContext(ctx).Raw(securedSQL).Rows()"
+    description: 随后，t.db.WithContext(ctx).Raw(securedSQL).Rows() 将安全管道最终输出的 securedSQL 直接提交给数据库并以原始行迭代器形式返回结果。这是整条调用链从校验阶段流向数据库
+      I/O 的最终节点：securedSQL 对未受保护的敏感表不含任何 tenant_id 过滤，因此该调用以无跨租户限制的裸查询落库，跨租户数据泄露的漏洞危害在此处实际落地。
+    roles:
+    - trace
+  - file: /internal/utils/inject.go
+    lines:
+      start: 819
+      end: 826
+    code: "\tfor tableName, alias := range tablesInQuery {\n\t\tif v.tablesWithTenantID[tableName] {\n\
+      \t\t\tif tableName == \"tenants\" {\n\t\t\t\tconditions = append(conditions, fmt.Sprintf(\"%s.id\
+      \ = %d\", alias, v.tenantID))\n\t\t\t} else {\n\t\t\t\tconditions = append(conditions, fmt.Sprintf(\"\
+      %s.tenant_id = %d\", alias, v.tenantID))\n\t\t\t}\n\t\t}"
+    description: 在调用栈下游的 injectTenantConditions 内，该 for 循环对 SQL 所涉及的每张表逐一比对 tablesWithTenantID，仅为已注册表追加
+      alias.tenant_id = tenantID 或 alias.id = tenantID 的过滤条件。这是 trace 的末端节点，与 critical_operation 重合：循环因
+      messages、embeddings、models 不在 tablesWithTenantID 中而静默跳过它们，所产出的 securedSQL 随后被 Raw().Rows() 执行，最终造成跨租户数据可被完整读取。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /internal/utils/inject.go
+    lines:
+      start: 819
+      end: 826
+    code: "\tfor tableName, alias := range tablesInQuery {\n\t\tif v.tablesWithTenantID[tableName] {\n\
+      \t\t\tif tableName == \"tenants\" {\n\t\t\t\tconditions = append(conditions, fmt.Sprintf(\"%s.id\
+      \ = %d\", alias, v.tenantID))\n\t\t\t} else {\n\t\t\t\tconditions = append(conditions, fmt.Sprintf(\"\
+      %s.tenant_id = %d\", alias, v.tenantID))\n\t\t\t}\n\t\t}"
+    description: injectTenantConditions 内的 for 循环逐一遍历 SQL 所引用的全部表名，当且仅当表名出现在 tablesWithTenantID 映射中时，才向
+      WHERE 条件集合追加 alias.tenant_id = tenantID 的过滤子句。这是租户隔离机制的核心执行节点，也是漏洞的直接根因：messages、embeddings、models
+      三张敏感表未被注册至 tablesWithTenantID，致使循环对它们静默跳过，产出缺少租户过滤的 SQL，最终允许跨租户数据被完整读取。
+  vulnerability:
+    title: WeKnora Tenant Isolation Bypass Allowing Cross-Tenant Data Exposure
+    category_l1: 业务逻辑
+    category_l2: BL-MULTI-TENANT(多租户/隔离失效)
+    ids:
+    - CVE-2026-30859
+    - GHSA-2F4C-VRJQ-RCGV
+    source_link: https://github.com/advisories/GHSA-2f4c-vrjq-rcgv
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: de06bb24d319da975ce51bd9668047fe4010e867
+    entry_ids:
+    - entry-00275
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: WeKnora
+    repo_url: https://github.com/Tencent/WeKnora
+    report_id: GHSA-2F4C-VRJQ-RCGV
+    source_link: https://github.com/advisories/GHSA-2f4c-vrjq-rcgv
+    vuln_ids:
+    - CVE-2026-30859
+    - GHSA-2F4C-VRJQ-RCGV
+    vuln_title: WeKnora Tenant Isolation Bypass Allowing Cross-Tenant Data Exposure
+  filter: verify == 1

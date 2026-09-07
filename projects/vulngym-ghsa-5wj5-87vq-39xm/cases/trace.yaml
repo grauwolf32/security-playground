@@ -1,0 +1,142 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00424
+  intent: Trace externally influenced data beginning at /src/gateway/server/ws-connection/message-handler.ts:384
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 384
+      end: 384
+    code: '        const connectParams = frame.params as ConnectParams;'
+  expected_trace:
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 384
+      end: 384
+    code: '        const connectParams = frame.params as ConnectParams;'
+    description: connectParams 将 WebSocket connect 帧的 frame.params 类型断言为 ConnectParams 结构体，其中 commands
+      数组字段由远端节点自由填写，服务端在此步骤不做任何过滤。该赋值是客户端声明扩展命令集（含 system.run 等高权限命令）进入服务端解析流程的入口节点，是整条权限绕过链路的数据来源起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 1130
+      end: 1130
+    code: '        if (role === "node") {'
+    description: if (role === "node") 分支判断当前 WebSocket 连接是否为节点角色，随后仅对 role=node 的连接进入节点配对协调逻辑。在漏洞链路中，这一分支将
+      message-handler 路由至包含缺陷校验逻辑的 reconcileNodePairingOnConnect 调用，是流程从通用消息处理转入节点专用路径的分叉点。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 1131
+      end: 1131
+    code: '          const reconciliation = await reconcileNodePairingOnConnect({'
+    description: reconcileNodePairingOnConnect 被 await 调用，connectParams（含攻击者声明的 commands）、持久化查询结果 pairedNode
+      及配置从 message-handler 流向协调函数。在调用栈下游，正是这次跨模块调用触发了缺少已批准命令集校验的重连分支，扩展命令集由此进入协调逻辑。
+    roles:
+    - trace
+  - file: /src/gateway/node-connect-reconcile.ts
+    lines:
+      start: 56
+      end: 56
+    code: '  const declared = normalizeDeclaredNodeCommands({'
+    description: normalizeDeclaredNodeCommands 被调用，将 params.connectParams.commands 与平台 allowlist 对比后赋值给
+      declared。随后 declared 将被直接用作 effectiveCommands；此处仅做白名单过滤，未与原配对记录中的已批准命令集进行差集校验，是命令升级漏洞得以成立的关键前提步骤。
+    roles:
+    - trace
+  - file: /src/gateway/node-connect-reconcile.ts
+    lines:
+      start: 63
+      end: 63
+    code: '  if (!params.pairedNode) {'
+    description: if (!params.pairedNode) 判断节点是否为首次配对：仅当 pairedNode 为 null 时才进入重新配对流程并向 operator.admin
+      申请授权。随后，对于已配对节点（pairedNode 非 null），程序跳过此块——正是这段缺失的 else 分支检查，使扩展命令集的升级审批从未被触发，形成认证绕过的结构性缺口。
+    roles:
+    - trace
+  - file: /src/gateway/node-connect-reconcile.ts
+    lines:
+      start: 79
+      end: 79
+    code: '  return {'
+    description: 'return { nodeId, effectiveCommands: declared } 将未经越权校验的 declared 作为 effectiveCommands
+      返回给调用方 message-handler。在调用栈下游，该返回值被直接写入 connectParams.commands，完成命令集升级的关键传递；此处是漏洞链路中权限提升实际生效的位置，与
+      critical_operation 锚点对应。'
+    roles:
+    - trace
+    - critical_operation
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 1144
+      end: 1144
+    code: '          connectParams.commands = reconciliation.effectiveCommands;'
+    description: connectParams.commands = reconciliation.effectiveCommands 将协调函数返回的 effectiveCommands（含新增高权限命令）写回
+      connectParams。随后 connectParams 作为参数流入 nodeRegistry 注册逻辑，完成扩展命令集从协调层到会话持久化层的跨模块传播，为后续 NodeSession
+      写入提供污染数据。
+    roles:
+    - trace
+  - file: /src/gateway/node-registry.ts
+    lines:
+      start: 49
+      end: 49
+    code: '    const commands = Array.isArray((connect as { commands?: string[] }).commands)'
+    description: commands 变量通过 Array.isArray 类型判断与断言从 connect.commands 中提取命令数组，此时该数组已包含重连时声明的高权限命令。在调用栈下游，该提取结果将被持久化到
+      NodeSession，是扩展命令集从连接参数流向会话状态的关键过渡步骤。
+    roles:
+    - trace
+  - file: /src/gateway/node-registry.ts
+    lines:
+      start: 75
+      end: 75
+    code: '      commands,'
+    description: commands 以属性字面量形式写入 NodeSession 对象，将含高权限执行命令的命令集固化到节点会话状态中。在漏洞链路中，此步骤将命令集扩展的效果从单次连接参数持久化至整个会话生命周期，为随后所有命令调用检查提供了被污染的会话级数据源。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/nodes.ts
+    lines:
+      start: 936
+      end: 936
+    code: '      const allowed = isNodeCommandAllowed({'
+    description: isNodeCommandAllowed 以 command、nodeSession.commands 及 allowlist 为参数被调用，仅检查目标命令是否同时在 allowlist
+      与 nodeSession.commands 中声明。由于 nodeSession.commands 已在上游被写入扩展命令，此处检查必然通过，高权限执行命令得以成功调用——这是整条漏洞链路的最终收敛点。
+    roles:
+    - trace
+  critical_operation:
+    file: /src/gateway/node-connect-reconcile.ts
+    lines:
+      start: 79
+      end: 79
+    code: '  return {'
+    description: reconcileNodePairingOnConnect 函数在已配对节点重连路径上执行此 return 语句，将 declared（客户端声明的命令集）直接赋给 effectiveCommands
+      并返回给调用方，未校验 declared 是否超出原批准命令集。该返回点是整条漏洞链路的核心触发处，新增的高权限执行命令在此被无条件接纳，构成认证绕过的实际生效位置。
+  vulnerability:
+    title: 'OpenClaw: Node Pairing Reconnect Command Escalation Bypasses operator.admin Scope Requirement'
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - GHSA-5WJ5-87VQ-39XM
+    source_link: https://github.com/advisories/GHSA-5wj5-87vq-39xm
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 93ab2ac69d25521f285c8c0489b330342980af22
+    entry_ids:
+    - entry-00424
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-5WJ5-87VQ-39XM
+    source_link: https://github.com/advisories/GHSA-5wj5-87vq-39xm
+    vuln_ids:
+    - GHSA-5WJ5-87VQ-39XM
+    vuln_title: 'OpenClaw: Node Pairing Reconnect Command Escalation Bypasses operator.admin Scope Requirement'
+  filter: verify == 1

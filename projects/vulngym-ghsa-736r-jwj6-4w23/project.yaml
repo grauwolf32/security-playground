@@ -1,0 +1,36 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-736r-jwj6-4w23
+name: VulnGym GHSA-736R-JWJ6-4W23
+description: Human-verified VulnGym trace case for openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: 777c6f7580918e6711c4457cbd91161cbaefe311
+  sparse_paths:
+  - src/agents/bash-tools.exec-runtime.ts
+  - src/agents/exec-defaults.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-736R-JWJ6-4W23
+  vulnerability_ids:
+  - GHSA-736R-JWJ6-4W23
+  upstream_project: openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: 777c6f7580918e6711c4457cbd91161cbaefe311
+  verified_entries: 2
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 777c6f7580918e6711c4457cbd91161cbaefe311
+  source_path: data/entries.jsonl
+  report_id: GHSA-736R-JWJ6-4W23
+  entry_ids:
+  - entry-00496
+  - entry-00497
+  license: CC-BY-4.0

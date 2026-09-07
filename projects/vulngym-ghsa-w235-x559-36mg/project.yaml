@@ -1,0 +1,38 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-w235-x559-36mg
+name: VulnGym GHSA-W235-X559-36MG
+description: Human-verified VulnGym trace case for openclaw at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/openclaw/openclaw
+  revision: d4bdcda32403cb8d1f100ae9e27a82f0ffaa04ca
+  sparse_paths:
+  - src/agents/sandbox/docker.ts
+  - src/config/zod-schema.agent-runtime.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-W235-X559-36MG
+  vulnerability_ids:
+  - CVE-2026-27002
+  - GHSA-W235-X559-36MG
+  upstream_project: openclaw
+  repo_url: https://github.com/openclaw/openclaw
+  commit_sha: d4bdcda32403cb8d1f100ae9e27a82f0ffaa04ca
+  verified_entries: 3
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: d4bdcda32403cb8d1f100ae9e27a82f0ffaa04ca
+  source_path: data/entries.jsonl
+  report_id: GHSA-W235-X559-36MG
+  entry_ids:
+  - entry-00168
+  - entry-00169
+  - entry-00170
+  license: CC-BY-4.0

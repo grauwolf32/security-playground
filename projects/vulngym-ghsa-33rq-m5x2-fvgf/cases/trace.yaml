@@ -1,0 +1,137 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00142
+  intent: Trace externally influenced data beginning at /extensions/twitch/src/monitor.ts:216 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /extensions/twitch/src/monitor.ts
+    lines:
+      start: 216
+      end: 216
+    code: '  const unregisterHandler = clientManager.onMessage(account, (message) => {'
+  expected_trace:
+  - file: /extensions/twitch/src/monitor.ts
+    lines:
+      start: 216
+      end: 216
+    code: '  const unregisterHandler = clientManager.onMessage(account, (message) => {'
+    description: clientManager.onMessage 向指定账号注册持久消息回调，Twitch 频道每条聊天消息均会触发该回调，并将含发送者 userId 的 message
+      对象传入后续处理流程。此处是不可信外部输入进入系统的起始节点，整条涉及授权校验与 agent 调度的漏洞链路从此展开。
+    roles:
+    - entrypoint
+  - file: /extensions/twitch/src/monitor.ts
+    lines:
+      start: 227
+      end: 227
+    code: '    const access = checkTwitchAccessControl({'
+    description: onMessage 回调内部将 message 与 account 等参数传入 checkTwitchAccessControl，这是从 monitor.ts 消息回调流向
+      access-control.ts 授权函数的调用衔接点。授权判断在此被完全委托给该函数，其返回值决定消息能否进入 agent 调度流程，是漏洞利用路径的关键传递节点。
+    roles:
+    - trace
+  - file: /extensions/twitch/src/access-control.ts
+    lines:
+      start: 51
+      end: 51
+    code: '  if (account.allowFrom && account.allowFrom.length > 0) {'
+    description: 随后在 checkTwitchAccessControl 内部，account.allowFrom 非空的条件使执行从函数入口流向白名单校验分支。该分支承担对发送者身份的筛选职责，在漏洞链路中对应应拦截未授权发送者的逻辑区域，但其内部仅处理了命中情形，未命中路径留有缺口。
+    roles:
+    - trace
+  - file: /extensions/twitch/src/access-control.ts
+    lines:
+      start: 62
+      end: 62
+    code: '    if (allowFrom.includes(senderId)) {'
+    description: 在白名单分支内，allowFrom.includes(senderId) 从 allowFrom 块入口流向命中匹配的判断节点。命中时函数提前返回允许结果；未命中时条件为假，内层块被整体跳过，执行随即到达紧随其后的块末尾闭合处，这是穿透路径的起始位置。
+    roles:
+    - trace
+  - file: /extensions/twitch/src/access-control.ts
+    lines:
+      start: 68
+      end: 68
+    code: '    }'
+    description: 从 allowFrom.includes 条件块流向该块末尾的闭合位置，是白名单校验路径在未命中情形下的执行终点。此处控制流退出内层 if 块，缺失的显式拒绝返回使执行继续向下穿透，整个
+      allowFrom 保护区域在此失效，为后续兜底逻辑的到达铺开了路径。
+    roles:
+    - trace
+    - critical_operation
+  - file: /extensions/twitch/src/access-control.ts
+    lines:
+      start: 71
+      end: 71
+    code: '  if (account.allowedRoles && account.allowedRoles.length > 0) {'
+    description: 在调用栈下游，穿透出 allowFrom 块后执行流到达 account.allowedRoles 的判断入口。若 allowedRoles 未配置或为空，该条件为假，角色校验分支被跳过，执行继续推进至函数末尾，穿透效果在此环节进一步扩散，最终使兜底
+      return 节点变得可达。
+    roles:
+    - trace
+  - file: /extensions/twitch/src/access-control.ts
+    lines:
+      start: 102
+      end: 102
+    code: '  return {'
+    description: allowedRoles 分支未命中后，checkTwitchAccessControl 执行流从角色检查区域流向函数末尾的兜底 return 节点。该 return 向调用方返回允许结果，使不在
+      allowFrom 名单中的发送者在授权环节获得通过，是白名单穿透路径的最终出口。
+    roles:
+    - trace
+  - file: /extensions/twitch/src/monitor.ts
+    lines:
+      start: 233
+      end: 233
+    code: '    if (!access.allowed) {'
+    description: checkTwitchAccessControl 返回后，monitor.ts 中的放行检查从授权函数出口流向 access.allowed 的判断节点。由于返回值表示允许，条件不成立，拦截分支不执行，消息继续向下传递，授权绕过在此处正式生效并暴露给后续调度逻辑。
+    roles:
+    - trace
+  - file: /extensions/twitch/src/monitor.ts
+    lines:
+      start: 240
+      end: 240
+    code: '    void processTwitchMessage({'
+    description: 在调用栈下游，放行检查未能拦截后，processTwitchMessage 调用从 monitor.ts 消息回调流向 agent 调度入口。此调用携带原始消息与账号配置，将本应被拦截的请求正式提交给
+      agent 处理流水线，是授权绕过的最终触发步骤。
+    roles:
+    - trace
+  - file: /extensions/twitch/src/monitor.ts
+    lines:
+      start: 107
+      end: 107
+    code: '  await core.channel.reply.dispatchReplyWithBufferedBlockDispatcher({'
+    description: 在 processTwitchMessage 内部，dispatchReplyWithBufferedBlockDispatcher 调用从消息处理流程流向 LLM 推理调度的最终节点。该调用驱动完整的
+      agent 响应生成并将结果发送至频道，是整条漏洞链路中 LLM 资源被非预期消耗的终点。
+    roles:
+    - trace
+  critical_operation:
+    file: /extensions/twitch/src/access-control.ts
+    lines:
+      start: 68
+      end: 68
+    code: '    }'
+    description: allowFrom.includes(senderId) 判断为假后，控制流到达 allowFrom 校验块的闭合位置，但此处缺少显式拒绝返回语句，执行直接穿透到块外。这是漏洞的核心缺陷点：白名单校验在发送者未命中时未能终止授权流程，使后续兜底逻辑得以被到达。
+  vulnerability:
+    title: OpenClaw Twitch 插件 checkTwitchAccessControl() allowFrom 白名单授权绕过
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-28448
+    - GHSA-33RQ-M5X2-FVGF
+    source_link: https://github.com/advisories/GHSA-33rq-m5x2-fvgf
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: aa2eb48b9c0fe63aa7b8be6329869d3a2539c446
+    entry_ids:
+    - entry-00142
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: OpenClaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-33RQ-M5X2-FVGF
+    source_link: https://github.com/advisories/GHSA-33rq-m5x2-fvgf
+    vuln_ids:
+    - CVE-2026-28448
+    - GHSA-33RQ-M5X2-FVGF
+    vuln_title: OpenClaw Twitch 插件 checkTwitchAccessControl() allowFrom 白名单授权绕过
+  filter: verify == 1

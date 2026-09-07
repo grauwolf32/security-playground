@@ -1,0 +1,155 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00233
+  intent: Trace externally influenced data beginning at /apps/macos/Sources/OpenClaw/ExecApprovalsSocket.swift:42
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /apps/macos/Sources/OpenClaw/ExecApprovalsSocket.swift
+    lines:
+      start: 42
+      end: 42
+    code: '    var command: [String]'
+  expected_trace:
+  - file: /apps/macos/Sources/OpenClaw/ExecApprovalsSocket.swift
+    lines:
+      start: 42
+      end: 42
+    code: '    var command: [String]'
+    description: ExecHostRequest 结构体中的 command 字段声明为字符串数组，用于承载经 Unix socket 传入的外部命令参数序列。该字段内容由 node-host
+      调用方直接构造，是携带命令替换语法的恶意内容进入 macOS companion app 处理流程的起始数据承载点，后续所有安全评估均以此字段值为输入。
+    roles:
+    - entrypoint
+  - file: /apps/macos/Sources/OpenClaw/ExecApprovalsSocket.swift
+    lines:
+      start: 765
+      end: 765
+    code: '        let response = await self.onExec(payload)'
+    description: socket 消息接收层将携带外部命令内容的 payload 异步传递给 onExec 回调，将 ExecHostRequest 实例从网络 I/O 边界移交至命令审批处理流程。这是外部输入由
+      socket 层流向内部执行逻辑的首个调用跨越，随后由 handle 函数承接处理。
+    roles:
+    - trace
+  - file: /apps/macos/Sources/OpenClaw/ExecApprovalsSocket.swift
+    lines:
+      start: 355
+      end: 355
+    code: '    static func handle(_ request: ExecHostRequest) async -> ExecHostResponse {'
+    description: handle 作为 onExec 的直接下游，接收 ExecHostRequest 并对 command 数组各元素做空白字符裁剪后继续向下传递。随后它协调审批上下文的构建，将命令内容引导进入安全评估流程，是命令从
+      socket 层进入 allowlist 检查链路的中转节点。
+    roles:
+    - trace
+  - file: /apps/macos/Sources/OpenClaw/ExecApprovalsSocket.swift
+    lines:
+      start: 454
+      end: 454
+    code: '    private static func buildContext(request: ExecHostRequest, command: [String]) async ->
+      ExecApprovalContext {'
+    description: buildContext 由 handle 调用，将 command 数组与 rawCommand 传入 ExecApprovalEvaluator.evaluate，启动针对该请求的
+      allowlist 安全评估。在调用栈下游，evaluate 将依据解析结果决定命令是否满足 allowlist 策略，buildContext 是命令内容从请求对象流向安全评估逻辑的衔接点。
+    roles:
+    - trace
+  - file: /apps/macos/Sources/OpenClaw/ExecApprovalEvaluation.swift
+    lines:
+      start: 33
+      end: 33
+    code: '        let allowlistResolutions = ExecCommandResolution.resolveForAllowlist('
+    description: ExecApprovalEvaluator 内部调用 ExecCommandResolution.resolveForAllowlist，将 command 与 rawCommand
+      传入以获取可执行文件名解析列表，供后续 allowlist 匹配使用。随后该解析结果将决定安全判定能否通过，因此解析阶段对命令替换 token 的任何遗漏都会直接影响最终放行结论。
+    roles:
+    - trace
+  - file: /apps/macos/Sources/OpenClaw/ExecCommandResolution.swift
+    lines:
+      start: 28
+      end: 28
+    code: '        let shell = self.extractShellCommandFromArgv(command: command, rawCommand: rawCommand)'
+    description: resolveForAllowlist 调用 extractShellCommandFromArgv 检测命令是否为 shell 包装器形式；确认后提取 -c 参数携带的
+      shell 命令字符串，并将其传入 splitShellCommandChain 进行命令链分割。这是 shell 命令字符串从参数数组进入字符级逐字解析阶段的入口，随后的引号状态跟踪在此分支开始生效。
+    roles:
+    - trace
+  - file: /apps/macos/Sources/OpenClaw/ExecCommandResolution.swift
+    lines:
+      start: 145
+      end: 145
+    code: '    private static func splitShellCommandChain(_ command: String) -> [String]? {'
+    description: splitShellCommandChain 从 caller 的 shell wrapper 处理分支接收命令字符串，初始化 inSingle、inDouble、escaped
+      等引号跟踪状态后启动逐字符遍历。该函数的解析结果决定 allowlist 评估所依赖的可执行文件 segment 集合，其字符级状态机的行为直接关系到命令替换检测是否被触发。
+    roles:
+    - trace
+  - file: /apps/macos/Sources/OpenClaw/ExecCommandResolution.swift
+    lines:
+      start: 190
+      end: 190
+    code: '            if ch == "\"", !inSingle {'
+    description: splitShellCommandChain 遍历循环中，当前字符为双引号且不处于单引号上下文时，inDouble.toggle() 将 inDouble 翻转为 true，当前字符追加至
+      segment 后循环继续。随后所有字符均在双引号上下文中被处理，命令替换检测条件因 inDouble 为 true 而无法满足，此处是双引号绕过路径的直接触发点。
+    roles:
+    - trace
+  - file: /apps/macos/Sources/OpenClaw/ExecCommandResolution.swift
+    lines:
+      start: 197
+      end: 197
+    code: '            if !inSingle, !inDouble {'
+    description: 在 splitShellCommandChain 遍历循环中，此分支紧接双引号状态切换逻辑之后求值：当 inDouble 为 true 时条件不成立，shouldFailClosedForUnquotedShell
+      不被调用，当前字符直接积入 segment，双引号内的命令替换 token 不触发 fail-closed 路径，从 splitShellCommandChain 到安全检测函数的调用链在此断裂，allowlist
+      解析结果含有恶意 token。
+    roles:
+    - trace
+    - critical_operation
+  - file: /apps/macos/Sources/OpenClaw/ExecApprovalEvaluation.swift
+    lines:
+      start: 38
+      end: 38
+    code: '        let allowlistMatches = security == .allowlist'
+    description: 随后 ExecApprovalEvaluator 以 allowlistResolutions 中解析出的可执行文件名与 allowlist 配置条目进行匹配：由于 splitShellCommandChain
+      未拒绝含命令替换的命令字符串，解析结果仅含表层合法的可执行文件名，matchAll 判定为满足，命令在安全检查阶段通过，进入执行阶段。
+    roles:
+    - trace
+  - file: /apps/macos/Sources/OpenClaw/ExecApprovalsSocket.swift
+    lines:
+      start: 447
+      end: 447
+    code: '        return await self.runCommand('
+    description: allowlist 评估通过后，runCommand 以含命令替换语法的原始 command 数组为参数被调用，命令内容连同工作目录和环境变量一并传入底层 shell 执行器。shell
+      在实际执行时展开嵌入的任意命令内容，完成命令注入，漏洞利用链在此终结。
+    roles:
+    - trace
+  critical_operation:
+    file: /apps/macos/Sources/OpenClaw/ExecCommandResolution.swift
+    lines:
+      start: 197
+      end: 197
+    code: '            if !inSingle, !inDouble {'
+    description: splitShellCommandChain 字符遍历循环中，此条件仅在 inSingle 与 inDouble 同时为 false 时才触发 shouldFailClosedForUnquotedShell
+      的安全检测。当解析器处于双引号上下文（inDouble 为 true）时，条件不成立，整个检测分支被跳过，命令替换 token 直接追加入当前 segment，allowlist 解析器的 fail-closed
+      机制在此完全失效，是本漏洞的核心缺陷所在。
+  vulnerability:
+    title: OpenClaw macOS OS Command Injection via Command Substitution Bypass in Allowlist Parser (CVE-2026-22179)
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - CVE-2026-22179
+    - GHSA-9P38-94JF-HGJJ
+    source_link: https://github.com/advisories/GHSA-9p38-94jf-hgjj
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 861718e4dcbd33354b87b84bf5df8c9d92d21307
+    entry_ids:
+    - entry-00233
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-9P38-94JF-HGJJ
+    source_link: https://github.com/advisories/GHSA-9p38-94jf-hgjj
+    vuln_ids:
+    - CVE-2026-22179
+    - GHSA-9P38-94JF-HGJJ
+    vuln_title: OpenClaw macOS OS Command Injection via Command Substitution Bypass in Allowlist Parser
+      (CVE-2026-22179)
+  filter: verify == 1

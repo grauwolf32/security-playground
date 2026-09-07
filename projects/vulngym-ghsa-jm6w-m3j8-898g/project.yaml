@@ -1,0 +1,35 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-jm6w-m3j8-898g
+name: VulnGym GHSA-JM6W-M3J8-898G
+description: Human-verified VulnGym trace case for nltk at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/nltk/nltk
+  revision: 40d0bc1d484a3458d6a63ecb5ba4957ab16ba14e
+  sparse_paths:
+  - nltk/app/wordnet_app.py
+metadata:
+  language: python
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-JM6W-M3J8-898G
+  vulnerability_ids:
+  - CVE-2026-33231
+  - GHSA-JM6W-M3J8-898G
+  upstream_project: nltk
+  repo_url: https://github.com/nltk/nltk
+  commit_sha: 40d0bc1d484a3458d6a63ecb5ba4957ab16ba14e
+  verified_entries: 1
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 40d0bc1d484a3458d6a63ecb5ba4957ab16ba14e
+  source_path: data/entries.jsonl
+  report_id: GHSA-JM6W-M3J8-898G
+  entry_ids:
+  - entry-00319
+  license: CC-BY-4.0

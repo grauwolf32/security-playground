@@ -1,0 +1,122 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00226
+  intent: Trace externally influenced data beginning at /src/infra/archive.ts:526 through validation and
+    security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/infra/archive.ts
+    lines:
+      start: 526
+      end: 526
+    code: 'export async function extractArchive(params: {'
+  expected_trace:
+  - file: /src/infra/archive.ts
+    lines:
+      start: 526
+      end: 526
+    code: 'export async function extractArchive(params: {'
+    description: extractArchive 是归档解压的公开入口函数，接收 archivePath 与 destDir 等参数后按 kind 分发到对应处理分支。当归档类型为 zip
+      时，内部 extractZip 以 for-of 循环处理每个条目：循环体内先 await prepareZipOutputPath 执行路径校验，再 await writeZipFileEntry
+      执行写入，两次 await 之间存在可被并发操作利用的事件循环间隙，是整条竞态漏洞链路的结构性根源。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/infra/archive.ts
+    lines:
+      start: 439
+      end: 439
+    code: '    await prepareZipOutputPath({'
+    description: prepareZipOutputPath 在 extractZip 条目循环体内被 await 调用，此步骤是从 extractZip（caller）流向 prepareZipOutputPath（callee）的跨越，携带
+      outPath、relPath 与 destinationRealDir 等关键参数。该函数内部依次完成符号链接遍历检测与父目录边界校验；函数正常返回后，控制权回到 extractZip 循环体，在继续执行
+      writeZipFileEntry 之前产生事件循环间隙，此间隙即竞态漏洞的核心窗口。
+    roles:
+    - trace
+  - file: /src/infra/archive.ts
+    lines:
+      start: 352
+      end: 352
+    code: '  await assertNoSymlinkTraversal({'
+    description: assertNoSymlinkTraversal 在 prepareZipOutputPath（caller）内部被 await 调用，此步骤从 prepareZipOutputPath
+      流向该遍历检测函数（callee）。函数将 relPath 按路径分隔符拆分，逐段拼接后以 fs.lstat 检查每个已存在分量；若任一分量为符号链接则立即抛出错误。随后控制权返回 prepareZipOutputPath
+      继续执行 assertResolvedInsideDestination；该结论基于 lstat 的瞬时快照，无法约束后续写入阶段的文件系统状态。
+    roles:
+    - trace
+  - file: /src/infra/archive.ts
+    lines:
+      start: 370
+      end: 370
+    code: '  await assertResolvedInsideDestination({'
+    description: assertResolvedInsideDestination 在 prepareZipOutputPath（caller）内部被 await 调用，紧接 assertNoSymlinkTraversal
+      之后执行，此步骤从 prepareZipOutputPath 流向该边界校验函数（callee）。函数以 fs.realpath 解析 parentDir 的真实路径，验证结果位于 destinationRealDir
+      之内。prepareZipOutputPath 在此步骤后即正常返回，但该校验结论不具有持续约束力：函数返回后，parentDir 在文件系统中的实际指向可能已被替换。
+    roles:
+    - trace
+  - file: /src/infra/archive.ts
+    lines:
+      start: 451
+      end: 451
+    code: '    await writeZipFileEntry({'
+    description: writeZipFileEntry 在 extractZip 条目循环体内紧接 prepareZipOutputPath 之后被 await 调用，此步骤从 extractZip（caller）流向
+      writeZipFileEntry（callee），标志调用链从校验阶段跨越到写入阶段。在调用栈下游，writeZipFileEntry 将立即以相同的 outPath 调用 openZipOutputFile；此处是竞态窗口的结束边界——若父目录在
+      prepareZipOutputPath 返回后已被替换为越界符号链接，此调用将直接触发越界写入。
+    roles:
+    - trace
+  - file: /src/infra/archive.ts
+    lines:
+      start: 382
+      end: 382
+    code: '  const handle = await openZipOutputFile(params.outPath, params.entry.name);'
+    description: openZipOutputFile 在 writeZipFileEntry（caller）内部被 await 调用，此步骤从 writeZipFileEntry 流向 openZipOutputFile（callee），携带经路径校验阶段确认的
+      outPath 与 entry.name。随后 openZipOutputFile 以 OPEN_WRITE_FLAGS 调用 fs.open，并仅对最终路径分量为符号链接时返回的 isSymlinkOpenError
+      执行兜底拦截；对父目录已被替换为越界符号链接的情形，此处不再执行任何路径合法性重验证。
+    roles:
+    - trace
+  - file: /src/infra/archive.ts
+    lines:
+      start: 280
+      end: 280
+    code: '    return await fs.open(outPath, OPEN_WRITE_FLAGS, 0o666);'
+    description: fs.open 以 OPEN_WRITE_FLAGS 对 outPath 发起内核文件打开调用，此步骤从 openZipOutputFile（caller）流向操作系统文件系统层（callee），是整条调用链的终端节点。OPEN_WRITE_FLAGS
+      在非 Windows 平台上条件性包含 O_NOFOLLOW，仅当末级路径分量本身为符号链接时触发 ELOOP；若越界符号链接位于父目录层级，内核路径解析已先行跟随该链接，O_NOFOLLOW
+      不再有效，文件将被创建或截断于目标目录之外，与 critical_operation 指示的危险写入点完全对应。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/infra/archive.ts
+    lines:
+      start: 280
+      end: 280
+    code: '    return await fs.open(outPath, OPEN_WRITE_FLAGS, 0o666);'
+    description: fs.open 以 OPEN_WRITE_FLAGS 对 outPath 执行文件打开操作；该标志集在非 Windows 平台上条件性包含 O_NOFOLLOW，能检测最终路径分量本身为符号链接的情况并触发
+      ELOOP。然而 O_NOFOLLOW 仅保护末级分量：若 outPath 任一父目录在校验后被替换为越界符号链接，内核在解析父目录分段时仍会跟随该链接，导致文件创建或截断发生在目标目录之外，此处是漏洞利用链路的实际执行终点。
+  vulnerability:
+    title: OpenClaw ZIP 解压 TOCTOU 竞态条件路径穿越（CVE-2026-28483）
+    category_l1: 路径穿越
+    category_l2: ZIP解压路径穿越
+    ids:
+    - CVE-2026-28483
+    - GHSA-R54R-WMMQ-MH84
+    source_link: https://github.com/advisories/GHSA-r54r-wmmq-mh84
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: eb35fb745de55194ab39b124de12c4ecbf24597e
+    entry_ids:
+    - entry-00226
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-R54R-WMMQ-MH84
+    source_link: https://github.com/advisories/GHSA-r54r-wmmq-mh84
+    vuln_ids:
+    - CVE-2026-28483
+    - GHSA-R54R-WMMQ-MH84
+    vuln_title: OpenClaw ZIP 解压 TOCTOU 竞态条件路径穿越（CVE-2026-28483）
+  filter: verify == 1

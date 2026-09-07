@@ -1,0 +1,167 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00224
+  intent: Trace externally influenced data beginning at /src/gateway/server-http.ts:426 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-http.ts
+    lines:
+      start: 426
+      end: 426
+    code: '      const requestPath = new URL(req.url ?? "/", "http://localhost").pathname;'
+  expected_trace:
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 426
+      end: 426
+    code: '      const requestPath = new URL(req.url ?? "/", "http://localhost").pathname;'
+    description: requestPath 由 new URL 构造器对 req.url 执行一次标准解析后提取 pathname 所得。URL 构造器内置的路径规范化仅消除一层 percent-encoding，多重编码的斜杠变体在此之后仍以编码形式留存。该行是整条链路的数据流起点，编码深度超出后续解码预算的
+      pathname 在此处从外部请求流入 server-http.ts 的内部处理上下文，为下游鉴权判断埋下隐患。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/security-path.ts
+    lines:
+      start: 125
+      end: 125
+    code: 'export function isProtectedPluginRoutePath(pathname: string): boolean {'
+    description: 随后，server-http.ts L514 将 requestPath 作为 pathname 实参传入 isProtectedPluginRoutePath，完成从请求处理层到安全模块的第一个跨文件
+      caller→callee 跳转。该函数是插件路由安全检查的对外接口，内部将对 pathname 生成规范化候选集合并调用前缀比对子函数；其返回值将直接决定鉴权是否生效，未充分规范化的路径由此进入安全判断逻辑。
+    roles:
+    - trace
+  - file: /src/gateway/security-path.ts
+    lines:
+      start: 107
+      end: 107
+    code: 'export function isPathProtectedByPrefixes(pathname: string, prefixes: readonly string[]): boolean
+      {'
+    description: 在调用栈下游，isProtectedPluginRoutePath 将 pathname 与受保护前缀集合 prefixes 同时传递给 isPathProtectedByPrefixes，完成安全模块内第二层
+      caller→callee 跳转。isPathProtectedByPrefixes 随即调用规范化函数产生候选集，再对所有候选执行前缀匹配；此处是深度编码路径进入实际规范化管道的入口边界，候选集合是否完整取决于此后的解码深度上限。
+    roles:
+    - trace
+  - file: /src/gateway/security-path.ts
+    lines:
+      start: 84
+      end: 84
+    code: 'export function canonicalizePathForSecurity(pathname: string): SecurityPathCanonicalization
+      {'
+    description: 进一步向下，isPathProtectedByPrefixes 调用 canonicalizePathForSecurity，将 pathname 传入并使用默认解码轮次上限，期望收到包含所有等价规范化形式的
+      SecurityPathCanonicalization 对象。该函数是调用链中唯一负责多轮 percent-decode 展开的环节；当输入的编码层数超出内部循环所允许的轮次时，返回的候选集合将遗漏完全还原后的受保护前缀形式，直接导致后续比对失败。
+    roles:
+    - trace
+  - file: /src/gateway/security-path.ts
+    lines:
+      start: 8
+      end: 8
+    code: const MAX_PATH_DECODE_PASSES = 3;
+    description: MAX_PATH_DECODE_PASSES 在模块顶部以常量形式声明，值为 3，为 canonicalizePathForSecurity 的解码循环提供最大迭代次数。此常量是整条链路的量化约束：任何需要超过
+      3 轮 percent-decode 才能还原出受保护明文前缀的路径，都将因此上限使安全函数生成不完整的候选集。它是链路中从设计层面限制规范化深度的根源性节点。
+    roles:
+    - trace
+  - file: /src/gateway/security-path.ts
+    lines:
+      start: 53
+      end: 53
+    code: '  for (let pass = 0; pass < maxDecodePasses; pass++) {'
+    description: for (let pass = 0; pass < maxDecodePasses; pass++) 构成 canonicalizePathForSecurity 的核心解码循环，每轮对当前路径执行一次
+      percent-decode 并将结果追加至候选集合。循环仅以计数器 pass 为退出条件，不检测路径是否已完全还原；对于四层以上编码的输入，循环在轮次耗尽时提前终止，候选集中仍不含受保护前缀的明文形式，绕过路径在此于运行时确立。
+    roles:
+    - trace
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 514
+      end: 514
+    code: '        if ((shouldEnforcePluginGatewayAuth ?? isProtectedPluginRoutePath)(requestPath)) {'
+    description: 最终，调用链回到 server-http.ts L514 的条件表达式，isProtectedPluginRoutePath 对编码路径所返回的 false 经空值合并后被消费，使鉴权谓词整体为假。条件分支不成立，鉴权代码块被跳过，请求以未认证状态继续向下处理。这是整条
+      caller-return 链路的终端节点，所有上游解码深度不足的累积效应在此转化为可观测的认证绕过行为。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/server-http.ts
+    lines:
+      start: 514
+      end: 514
+    code: '        if ((shouldEnforcePluginGatewayAuth ?? isProtectedPluginRoutePath)(requestPath)) {'
+    description: (shouldEnforcePluginGatewayAuth ?? isProtectedPluginRoutePath)(requestPath) 通过空值合并选取有效的插件路由鉴权谓词，并以
+      requestPath 调用以决定是否强制认证。当外部注入谓词缺席时系统回退至 isProtectedPluginRoutePath；若该函数因内部解码轮次耗尽而对编码路径误判返回 false，此处的分支条件不成立，请求跳过鉴权块继续下行，是漏洞链路中鉴权决策的最终节点。
+  vulnerability:
+    title: openclaw Authentication Bypass via Deeply Encoded Alternate Path (Multi-encoded slash variants)
+      - server-http.ts
+    category_l1: 认证绕过
+    category_l2: 编码路径绕过（Alternate Path / Channel）
+    ids:
+    - CVE-2026-32004
+    - GHSA-V865-P3GQ-HW6M
+    source_link: https://github.com/advisories/GHSA-v865-p3gq-hw6m
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00225
+  intent: Trace externally influenced data beginning at /src/gateway/server-http.ts:513 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/server-http.ts
+    lines:
+      start: 513
+      end: 513
+    code: '      if (handlePluginRequest) {'
+  expected_trace:
+  - file: /src/gateway/server-http.ts
+    lines:
+      start: 513
+      end: 513
+    code: '      if (handlePluginRequest) {'
+    description: 该条件分支位于网关 HTTP 请求处理器中，对 handlePluginRequest 做非空检测，若为真值则将请求导入插件处理流程。条件成立后，紧随其后的鉴权块将决定请求能否免凭证通过。在漏洞链路中，此处是深度多重编码路径进入插件子系统的关键入口：当上游路径规范化深度不足时，鉴权判断被绕过，执行流将无阻地抵达插件路由匹配逻辑。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/server/plugins-http.ts
+    lines:
+      start: 35
+      end: 35
+    code: export function shouldEnforceGatewayAuthForPluginPath(
+    description: 此步骤覆盖从 server-http.ts 的插件鉴权调度逻辑（caller）流向 shouldEnforceGatewayAuthForPluginPath 函数体（callee）的调用段。该函数导出定义是鉴权强制执行逻辑的入口，内部对路径进行有界次数的规范化解码；在调用栈上游已进入插件处理块的请求，在此处接受最终的受保护前缀匹配判定，路径解码深度不足将导致判定误为无需鉴权，漏洞链路的核心绕过由此完成。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/server/plugins-http.ts
+    lines:
+      start: 35
+      end: 35
+    code: export function shouldEnforceGatewayAuthForPluginPath(
+    description: shouldEnforceGatewayAuthForPluginPath 函数被导出，作为网关插件路由的鉴权强制执行判定入口。该函数对请求路径进行有界次数的 URI 解码与规范化，将结果与受保护前缀集合做匹配，决定是否需要强制鉴权。在漏洞链路中，此函数是路径规范化深度不足缺陷的直接承载点：当编码深度超出解码上限时，函数可能返回无需鉴权的错误结论，使未经认证的请求得以通过网关进入插件路由层。
+  vulnerability:
+    title: openclaw Authentication Bypass via Deeply Encoded Alternate Path (Multi-encoded slash variants)
+      - plugins-http.ts
+    category_l1: 认证绕过
+    category_l2: 编码路径绕过（Alternate Path / Channel）
+    ids:
+    - CVE-2026-32004
+    - GHSA-V865-P3GQ-HW6M
+    source_link: https://github.com/advisories/GHSA-v865-p3gq-hw6m
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 44270c533b09e8d7e87fbeecc0b1c69a6ee98452
+    entry_ids:
+    - entry-00224
+    - entry-00225
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-V865-P3GQ-HW6M
+    source_link: https://github.com/advisories/GHSA-v865-p3gq-hw6m
+    vuln_ids:
+    - CVE-2026-32004
+    - GHSA-V865-P3GQ-HW6M
+    vuln_title: openclaw Authentication Bypass via Deeply Encoded Alternate Path (Multi-encoded slash
+      variants)
+  filter: verify == 1

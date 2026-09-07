@@ -1,0 +1,271 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00066
+  intent: Trace externally influenced data beginning at /libs/core/langchain_core/prompts/prompt.py:251
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /libs/core/langchain_core/prompts/prompt.py
+    lines:
+      start: 251
+      end: 251
+    code: '    @classmethod'
+  expected_trace:
+  - file: /libs/core/langchain_core/prompts/prompt.py
+    lines:
+      start: 251
+      end: 251
+    code: '    @classmethod'
+    description: '@classmethod 修饰符将 from_template 声明为 PromptTemplate 的工厂类方法，外部调用者可向其传入任意字符串作为模板内容。该方法在实例化阶段不对模板字段名执行标识符合法性验证，使携带属性遍历路径的模板字符串可无阻通过构造流程，是漏洞利用链中外部可控输入进入系统的初始入口。'
+    roles:
+    - entrypoint
+    - trace
+  - file: /libs/core/langchain_core/prompts/prompt.py
+    lines:
+      start: 289
+      end: 289
+    code: '        input_variables = get_template_variables(template, template_format)'
+    description: from_template 内部随后调用 get_template_variables(template, template_format)，将模板字符串与格式类型一并传入并将返回的变量名列表赋给
+      input_variables。此处本应是构造期对模板字段名的拦截点，但 f-string 分支依赖 Formatter().parse() 枚举字段名而不验证标识符合法性，含属性遍历路径的字段名被原样保留，为调用栈下游的
+      format() 阶段埋下隐患。
+    roles:
+    - trace
+  - file: /libs/core/langchain_core/prompts/string.py
+    lines:
+      start: 266
+      end: 266
+    code: '    elif template_format == "f-string":'
+    description: get_template_variables 内部的 elif template_format == "f-string" 分支将字段提取逻辑路由至 f-string 专用处理路径。随后该路径调用
+      Python 原生 Formatter().parse() 逐一提取字段名，不要求字段名为简单标识符；含点分隔符的多级属性路径因此被视为合法变量，在调用栈下游的 format() 渲染阶段可被格式化机制按链式
+      getattr 依次求值。
+    roles:
+    - trace
+  - file: /libs/core/langchain_core/prompts/prompt.py
+    lines:
+      start: 188
+      end: 188
+    code: '    def format(self, **kwargs: Any) -> str:'
+    description: PromptTemplate.format 方法接收运行时 **kwargs，是从构造阶段过渡至渲染执行阶段的关键边界。调用者将变量键值对传入此处，format 内部随后将
+      self.template 与 kwargs 一并交付 DEFAULT_FORMATTER_MAPPING 中对应的格式化引擎，驱动存储模板的实际展开，使构造阶段未被拦截的属性遍历字段名在此步正式进入求值路径。
+    roles:
+    - trace
+  - file: /libs/core/langchain_core/utils/formatting.py
+    lines:
+      start: 33
+      end: 33
+    code: '        return super().vformat(format_string, args, kwargs)'
+    description: 自定义格式化器内部的 super().vformat(format_string, args, kwargs) 将格式字符串的解析委托给 Python 标准库 string.Formatter.vformat。标准
+      vformat 对形如 {a.b.c} 的字段名按点号逐级执行 getattr，不对属性名做合法性检查；在从 format() 经 DEFAULT_FORMATTER_MAPPING 流向此处的调用路径上，含属性遍历语法的字段名在这一步被最终求值，是注入生效的执行终点。
+    roles:
+    - trace
+  - file: /libs/core/langchain_core/prompts/prompt.py
+    lines:
+      start: 198
+      end: 198
+    code: '        return DEFAULT_FORMATTER_MAPPING[self.template_format](self.template, **kwargs)'
+    description: DEFAULT_FORMATTER_MAPPING[self.template_format](self.template, **kwargs) 在 format() 末尾执行，将
+      self.template 与 kwargs 传入对应引擎，是 format() 向底层格式化器传递控制权的调度节点。底层引擎接收未净化的模板字符串后继续向调用栈深处传递，随后在 vformat
+      层对属性遍历字段名执行链式 getattr，与 critical_operation 指向同一语句，共同标记注入路径的终点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /libs/core/langchain_core/prompts/prompt.py
+    lines:
+      start: 198
+      end: 198
+    code: '        return DEFAULT_FORMATTER_MAPPING[self.template_format](self.template, **kwargs)'
+    description: DEFAULT_FORMATTER_MAPPING 以 self.template_format 为键查找对应格式化函数，随即将 self.template 与 kwargs
+      传入执行。此处是将存储模板交付底层引擎的核心调度点：f-string、Mustache、Jinja2 三条路径均在此将未经字段名净化的模板字符串转交引擎，模板中嵌入的属性遍历表达式在此被实际触发求值，是注入语义生效的直接触发位置。
+  vulnerability:
+    title: LangChain Template Injection via Attribute Access in Prompt Templates (GHSA-6qv9-48xg-fc7f)
+      - prompt.py
+    category_l1: 模板注入
+    category_l2: 服务端模板注入 (SSTI)
+    ids:
+    - CVE-2025-65106
+    - GHSA-6QV9-48XG-FC7F
+    source_link: https://github.com/advisories/GHSA-6qv9-48xg-fc7f
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00067
+  intent: Trace externally influenced data beginning at /libs/core/langchain_core/prompts/string.py:111
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /libs/core/langchain_core/prompts/string.py
+    lines:
+      start: 111
+      end: 111
+    code: 'def mustache_formatter(template: str, /, **kwargs: Any) -> str:'
+  expected_trace:
+  - file: /libs/core/langchain_core/prompts/string.py
+    lines:
+      start: 111
+      end: 111
+    code: 'def mustache_formatter(template: str, /, **kwargs: Any) -> str:'
+    description: mustache_formatter 是 Mustache 模板渲染的公开接口函数，以位置参数接收外部传入的 template 字符串，以 **kwargs 接收任意键值对作为渲染上下文。函数体不对模板内容作任何语法或语义校验，直接将输入下发至内部
+      mustache 引擎。在漏洞链路中，此函数是不可信模板字符串的流入节点：若调用方将外部字符串作为模板传入，其中携带的点分属性路径将从此处无阻进入渲染流程。
+    roles:
+    - entrypoint
+    - trace
+  - file: /libs/core/langchain_core/prompts/string.py
+    lines:
+      start: 121
+      end: 121
+    code: '    return mustache.render(template, kwargs)'
+    description: mustache.render(template, kwargs) 将未经清洗的模板字符串和数据字典整体交给 mustache 引擎的核心渲染函数，标志调用栈从 prompts/string.py
+      跨越至 utils/mustache.py。模板字符串的控制权在此完全移交底层引擎，随后的 tokenize 与变量解析将决定点分路径如何被处理；这是漏洞路径从接口层向核心执行层传递的关键跳转，也是调用链中最后一个可插入验证逻辑的上层节点。
+    roles:
+    - trace
+  - file: /libs/core/langchain_core/utils/mustache.py
+    lines:
+      start: 482
+      end: 482
+    code: '        tokens = tokenize(template, def_ldel, def_rdel)'
+    description: tokenize(template, def_ldel, def_rdel) 将原始模板字符串解析为 (tag_type, key) 令牌流，其中变量标签的 key 保留完整点分路径原文（如
+      __class__.__name__），不作标识符合法性校验。随后这些令牌被 render() 主循环逐一消费；每个 variable 类型令牌的点分 key 将被原样传入 _get_key()，使恶意属性路径在此环节得以完整保存，为下游属性遍历提供未经过滤的输入。
+    roles:
+    - trace
+  - file: /libs/core/langchain_core/utils/mustache.py
+    lines:
+      start: 513
+      end: 513
+    code: '            thing = _get_key('
+    description: _get_key(key, scopes, ...) 调用点将当前 variable 令牌的完整点分路径 key 连同作用域栈 scopes 传入键解析函数，是 render()
+      主循环向属性遍历逻辑的分发节点。在调用栈下游，_get_key 将对 key 逐段解析；若路径含攻击者注入的属性名，执行流自此进入实际 Python 对象属性访问路径，是漏洞从渲染主循环向底层
+      getattr 逻辑扩散的关键跳转点。
+    roles:
+    - trace
+  - file: /libs/core/langchain_core/utils/mustache.py
+    lines:
+      start: 371
+      end: 371
+    code: '            for child in key.split("."):'
+    description: key.split(".") 将点分路径拆解为独立片段，for child in ... 循环驱动 _get_key() 对每个 child 依次推进当前作用域对象的解析。此循环是多级属性遍历成为可能的结构根源：路径
+      a.b.c 产生三次独立迭代，每次均执行下标访问或 getattr 尝试。在漏洞链路中，正是这一循环使 __class__.__name__ 等嵌套敏感路径能被逐级穿透，随后每次迭代的兜底 getattr
+      依次暴露对象内部状态。
+    roles:
+    - trace
+  - file: /libs/core/langchain_core/utils/mustache.py
+    lines:
+      start: 377
+      end: 377
+    code: '                try:'
+    description: 内层 try 块为每个路径片段 child 建立双重降级策略：首先尝试 dict 下标访问（resolved_scope[child]），捕获 TypeError 或 AttributeError
+      后进入嵌套 try，再尝试 getattr(resolved_scope, child)，仍失败则回退列表整数下标。这套无限制降级机制使字典之外的任意 Python 对象成为属性遍历的目标；在漏洞链路中，此
+      try 块是 getattr 被触发的直接前驱：渲染上下文含非字典对象时执行流必然进入 getattr 分支。
+    roles:
+    - trace
+  - file: /libs/core/langchain_core/utils/mustache.py
+    lines:
+      start: 382
+      end: 382
+    code: '                        resolved_scope = getattr(resolved_scope, child)'
+    description: getattr(resolved_scope, child) 作为下标访问失败后的兜底被无条件执行，child 直接取自点分路径的当前片段，无任何合法性校验，访问结果被赋回
+      resolved_scope 供后续循环迭代继续向下遍历。在调用栈的最底层，此行实现对当前作用域对象的任意属性读取，是整条调用链的最终执行位置：含 __class__ 等敏感属性名的路径至此被
+      Python 运行时直接解析，内部对象状态随渲染结果暴露给调用方。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /libs/core/langchain_core/utils/mustache.py
+    lines:
+      start: 382
+      end: 382
+    code: '                        resolved_scope = getattr(resolved_scope, child)'
+    description: getattr(resolved_scope, child) 在 dict 下标访问抛出 TypeError 或 AttributeError 后作为兜底手段被无条件执行，child
+      直接取自模板点分路径的当前片段，未经类型检查或名称白名单过滤。这是整条漏洞链路的最终汇聚点：当模板路径含 __class__ 等 Python 内置属性名时，getattr 直接对渲染上下文中的任意对象执行属性访问，致使对象内部状态通过渲染结果外泄。
+  vulnerability:
+    title: LangChain Template Injection via Attribute Access in Prompt Templates (GHSA-6qv9-48xg-fc7f)
+      - mustache.py
+    category_l1: 模板注入
+    category_l2: 服务端模板注入 (SSTI)
+    ids:
+    - CVE-2025-65106
+    - GHSA-6QV9-48XG-FC7F
+    source_link: https://github.com/advisories/GHSA-6qv9-48xg-fc7f
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00068
+  intent: Trace externally influenced data beginning at /libs/core/langchain_core/prompts/string.py:32
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /libs/core/langchain_core/prompts/string.py
+    lines:
+      start: 32
+      end: 32
+    code: 'def jinja2_formatter(template: str, /, **kwargs: Any) -> str:'
+  expected_trace:
+  - file: /libs/core/langchain_core/prompts/string.py
+    lines:
+      start: 32
+      end: 32
+    code: 'def jinja2_formatter(template: str, /, **kwargs: Any) -> str:'
+    description: jinja2_formatter 是 LangChain Jinja2 渲染路径的公开入口，以 positional-only 方式接收模板字符串，并通过 **kwargs
+      收集渲染上下文对象。外部可控的模板文本与上下文在此汇聚，是属性遍历型模板注入漏洞链路的起始位置。
+    roles:
+    - entrypoint
+    - trace
+  - file: /libs/core/langchain_core/prompts/string.py
+    lines:
+      start: 54
+      end: 54
+    code: '    if not _HAS_JINJA2:'
+    description: 链路第二步：函数检查 _HAS_JINJA2 标志以确认 jinja2 库是否已安装；此分支仅作可用性守卫，不对 template 内容或 kwargs 对象施加任何安全过滤，检测通过后执行流直接向下进入存在属性遍历风险的渲染逻辑。
+    roles:
+    - trace
+  - file: /libs/core/langchain_core/prompts/string.py
+    lines:
+      start: 71
+      end: 71
+    code: '    return SandboxedEnvironment().from_string(template).render(**kwargs)'
+    description: 链路末端：SandboxedEnvironment 被实例化并将 template 编译后以 kwargs 渲染，传入的对象直接暴露给模板引擎。沙箱仅屏蔽 dunder
+      方法，普通属性访问完全开放，{{ obj.attr }} 形式的表达式在此得以实际执行，对象内部状态可在此步骤被读取。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /libs/core/langchain_core/prompts/string.py
+    lines:
+      start: 71
+      end: 71
+    code: '    return SandboxedEnvironment().from_string(template).render(**kwargs)'
+    description: 此处实例化 SandboxedEnvironment，将 template 编译为模板对象后立即以 kwargs 渲染并返回结果。该沙箱仅拦截危险 dunder 方法，不限制普通属性读取与方法调用，致使
+      {{ obj.attr }} 形式的表达式可访问注入对象的内部状态，是漏洞的实际触发点。
+  vulnerability:
+    title: LangChain Template Injection via Attribute Access in Prompt Templates (GHSA-6qv9-48xg-fc7f)
+      - string.py
+    category_l1: 模板注入
+    category_l2: 服务端模板注入 (SSTI)
+    ids:
+    - CVE-2025-65106
+    - GHSA-6QV9-48XG-FC7F
+    source_link: https://github.com/advisories/GHSA-6qv9-48xg-fc7f
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: b7d1831f9d3560ed4fb45134861eef3f4544eff3
+    entry_ids:
+    - entry-00066
+    - entry-00067
+    - entry-00068
+    num_entries: 3
+    origin: GitHub Advisory Database (reviewed)
+    project: langchain-core
+    repo_url: https://github.com/langchain-ai/langchain
+    report_id: GHSA-6QV9-48XG-FC7F
+    source_link: https://github.com/advisories/GHSA-6qv9-48xg-fc7f
+    vuln_ids:
+    - CVE-2025-65106
+    - GHSA-6QV9-48XG-FC7F
+    vuln_title: LangChain Template Injection via Attribute Access in Prompt Templates (GHSA-6qv9-48xg-fc7f)
+  filter: verify == 1

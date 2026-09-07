@@ -1,0 +1,502 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00245
+  intent: Trace externally influenced data beginning at /src/node-host/invoke-system-run.ts:262 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 262
+      end: 262
+    code: 'export async function handleSystemRunInvoke(opts: HandleSystemRunInvokeOptions): Promise<void>
+      {'
+  expected_trace:
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 262
+      end: 262
+    code: 'export async function handleSystemRunInvoke(opts: HandleSystemRunInvokeOptions): Promise<void>
+      {'
+    description: handleSystemRunInvoke 是系统命令执行请求的顶层入口函数，负责编排从参数准备、allowlist 策略评估到最终命令执行的完整流程。当 autoAllowSkills=true
+      配置生效时，此函数内部将构建 bins 集合并向下游白名单评估路径传递，为后续 basename 碰撞绕过提供初始激活条件。
+    roles:
+    - entrypoint
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 313
+      end: 313
+    code: '  const bins = autoAllowSkills ? await opts.skillBins.current() : new Set<string>();'
+    description: 当 autoAllowSkills 标志为 true 时，此赋值语句通过 opts.skillBins.current() 异步拉取当前已注册 skill 可执行文件的
+      basename 集合，并将其传递给下游 allowlist 评估路径；若为 false 则传入空集合从而完全绕开 skills 白名单分支。这是漏洞链路中首个影响后续 basename 比对的条件节点，决定了
+      skillBins 是否在下游被激活。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 138
+      end: 138
+    code: 'function evaluateSystemRunAllowlist(params: {'
+    description: evaluateSystemRunAllowlist 是从 handleSystemRunInvoke 调用栈向下传递的中间包装函数，将 bins（skill 可执行文件
+      basename 集合）、命令参数及安全策略参数聚合为结构化入参，随后转发给 evaluateSegments 做逐段评估。此函数在调用栈中充当入口层与核心评估层之间的参数聚合桥梁，其传入的
+      skillBins 直接影响下游 basename 匹配结果。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 108
+      end: 108
+    code: function evaluateSegments(
+    description: evaluateSegments 接收完整的命令分段列表，对每个段依次提取 rawExecutable、计算 executableName，再逐项与 listAllowed、skillBins
+      等规则进行比对，最终汇总返回 allowlistSatisfied 布尔值。在调用栈下游，此函数是漏洞的直接承载体——仅依赖 basename 字符串匹配而非完整路径验证的逻辑缺陷正位于此处，随后将影响上游的审批决策。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 155
+      end: 155
+    code: '    const rawExecutable = segment.resolution?.rawExecutable?.trim() ?? "";'
+    description: rawExecutable 从 segment.resolution 中取出命令段对应的原始可执行文件字符串（如 ./skill-bin 或 /tmp/skill-bin），经
+      trim() 处理后作为后续 basename 提取的输入。随后在调用栈下游，resolveCommandResolutionFromArgv 将对此值执行 path.basename() 运算，丢弃路径前缀，使相对路径与任意绝对路径均能折叠为与合法
+      skill 相同的短名称，为碰撞比对埋下条件。
+    roles:
+    - trace
+  - file: /src/infra/exec-command-resolution.ts
+    lines:
+      start: 110
+      end: 110
+    code: export function resolveCommandResolutionFromArgv(
+    description: resolveCommandResolutionFromArgv 负责将 argv 中的可执行文件参数解析为命令解析结构体，其中包含对原始路径执行 path.basename()
+      所得的 executableName 字段。正是在这一步，./skill-bin 与受信任的 skill-bin 被折叠为相同的短名称，为上层 evaluateSegments 的 skillBins.has()
+      检查埋下路径碰撞条件，构成本次路径作用域绕过的技术基础。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 166
+      end: 166
+    code: '      skillAllow = Boolean(params.skillBins?.has(executableName));'
+    description: skillAllow 赋值语句是白名单评估中的核心判断：仅以 executableName（basename 层面的短名称）为键查询 skillBins 集合，而不核验该可执行文件的完整解析路径是否指向受信任目录。当
+      ./skill-bin 经 basename 折叠后恰好命中集合中的合法条目时，skillAllow 被错误置为 true，漏洞链路的关键条件在此处满足。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 168
+      end: 168
+    code: '    const by: ExecSegmentSatisfiedBy = match'
+    description: by 变量通过模式匹配根据 skillAllow、listAllowed 等标志确定当前命令段的满足原因标记。当上一步 skillAllow 被错误置为 true 后，by
+      随之被设为 skills，该标记汇入 allowlistSatisfied 的计算，使整段命令被判定为受信任；在调用栈上游，这将阻止 requiresAsk 触发操作员确认流程。
+    roles:
+    - trace
+  - file: /src/node-host/exec-policy.ts
+    lines:
+      start: 85
+      end: 85
+    code: '  const requiresAsk = requiresExecApproval({'
+    description: requiresExecApproval 根据上层返回的 allowlist 评估结果计算 requiresAsk 布尔值，决定当前命令是否需要操作员确认。当上游 evaluateSegments
+      因 basename 碰撞错误地将 allowlistSatisfied 置为 true 后，requiresAsk 被计算为 false，使 ask=on-miss 策略下本应触发的审批提示被静默跳过，为最终无提示执行命令铺平道路。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 465
+      end: 465
+    code: '  const result = await opts.runCommand('
+    description: opts.runCommand 是整条调用链的终点，在此处实际执行系统命令。由于上游 requiresAsk 已被 basename 碰撞绕过降为 false，命令在未经操作员审批的情况下直接运行，完成本次路径匹配绕过漏洞链路的最终环节，实现无提示的本地命令执行。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 159
+      end: 159
+    code: '    if ('
+    description: evaluateSegments 内部的条件分支负责判断当前命令段是否由 skills 白名单满足：此处对 executableName 调用 skillBins.has()
+      做集合查找，缺少对完整解析路径是否属于受信任安装目录的校验。恰恰是这个缺失的路径作用域约束，使任意具备相同 basename 的可执行文件均可将 skillAllow 置为 true，进而令整条
+      allowlist 评估返回满足状态，绕过 ask=on-miss 审批流程。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 159
+      end: 159
+    code: '    if ('
+    description: evaluateSegments 内部的条件分支负责判断当前命令段是否由 skills 白名单满足：此处对 executableName 调用 skillBins.has()
+      做集合查找，缺少对完整解析路径是否属于受信任安装目录的校验。恰恰是这个缺失的路径作用域约束，使任意具备相同 basename 的可执行文件均可将 skillAllow 置为 true，进而令整条
+      allowlist 评估返回满足状态，绕过 ask=on-miss 审批流程。
+  vulnerability:
+    title: openclaw Incorrect Authorization via basename allowlist matching (GHSA-7ff8-xjh3-mgh6) - exec-approvals-allowlist.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - GHSA-7FF8-XJH3-MGH6
+    source_link: https://github.com/advisories/GHSA-7ff8-xjh3-mgh6
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00246
+  intent: Trace externally influenced data beginning at /src/node-host/invoke-system-run.ts:262 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 262
+      end: 262
+    code: 'export async function handleSystemRunInvoke(opts: HandleSystemRunInvokeOptions): Promise<void>
+      {'
+  expected_trace:
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 262
+      end: 262
+    code: 'export async function handleSystemRunInvoke(opts: HandleSystemRunInvokeOptions): Promise<void>
+      {'
+    description: handleSystemRunInvoke 是处理 system.run 命令调用的顶层导出函数，负责接收并分发包含命令名称、参数及环境变量覆盖在内的全部外部可控输入。在漏洞利用链中，此处是攻击者注入恶意
+      env.PATH 的入口起点；opts 中携带的环境变量将沿调用栈向下传递，最终影响可执行文件的路径解析结果。
+    roles:
+    - entrypoint
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 304
+      end: 304
+    code: const envOverrides = sanitizeSystemRunEnvOverrides({
+    description: 此步骤位于 handleSystemRunInvoke 内部，是入口函数将外部传入的 env 覆盖项向下游传递的第一个中间环节。调用 sanitizeSystemRunEnvOverrides
+      对请求方提供的 env 字段做清洗，但该清洗不足以过滤攻击者精心构造的恶意 PATH 值；随后经过 sanitizeEnv 进一步处理后，带有恶意路径前缀的 env 对象将流入命令参数解析阶段，为后续的路径劫持埋下条件。
+    roles:
+    - trace
+  - file: /src/infra/exec-command-resolution.ts
+    lines:
+      start: 51
+      end: 51
+    code: 'function resolveExecutablePath(rawExecutable: string, cwd?: string, env?: NodeJS.ProcessEnv)
+      {'
+    description: resolveExecutablePath 是从 handleSystemRunInvoke 传递过来的 env 对象首次被实际消费的位置，属于调用栈从入口函数流向命令路径解析层的关键跨越。该函数依据传入
+      env 中的 PATH 变量逐条搜索目录，将无前缀命令名匹配到第一个存在的可执行文件并返回其绝对路径。当 PATH 被攻击者篡改为指向恶意目录时，此处的解析结果将指向攻击者控制的同名文件，为后续
+      basename 比对制造虚假吻合。
+    roles:
+    - trace
+  - file: /src/infra/exec-command-resolution.ts
+    lines:
+      start: 121
+      end: 121
+    code: const resolvedPath = resolveExecutablePath(rawExecutable, cwd, env);
+    description: 在调用栈下游，命令路径解析模块通过此语句取得路径解析函数返回的完整绝对路径，随后调用 path.basename 提取可执行文件的短名称，作为 executableName
+      向上层 allowlist 评估传递。恶意路径在此处被裁剪为与合法 skill 完全一致的短名称，使后续的集合成员检查无法分辨真实 skill 与同名恶意文件之间的差异，是漏洞利用链中混淆路径身份的关键步骤。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 166
+      end: 166
+    code: skillAllow = Boolean(params.skillBins?.has(executableName));
+    description: 此赋值语句位于漏洞根因所在的条件分支内部，通过集合成员查询确认 executableName 是否属于已注册的 skill binary 列表，并将结果写入 skillAllow
+      标志。由于传入的 executableName 来自上游恶意路径的 basename，集合查询将返回肯定结果，skillAllow 被置为 true，评估器将该命令段标记为已通过 skills
+      白名单，命令在无需操作员确认的情况下进入执行阶段。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 465
+      end: 465
+    code: const result = await opts.runCommand(
+    description: 漏洞利用链的终点，位于 handleSystemRunInvoke 的命令执行阶段。在 allowlist 评估已被绕过、skillAllow 错误为真后，此处调用 runCommand
+      正式发起命令执行；实际运行的可执行文件并非受信任 skill 目录下的正版程序，而是攻击者通过 PATH 劫持植入的同名恶意文件。至此，攻击者在操作员毫不知情的情况下完成了本地命令执行，整条利用链闭合。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 159
+      end: 159
+    code: if (
+    description: allowlist 评估器中对 skills 白名单进行判断的条件分支起点，负责决定是否启用 skill 自动放行逻辑。该条件成立后将执行下游的 basename 集合比对，但整个分支缺少对已解析可执行路径所在目录是否可信的验证；正是这一校验缺失，使攻击者可以凭借与合法
+      skill 同名的任意目录下的可执行文件，绕过操作员确认流程。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 159
+      end: 159
+    code: if (
+    description: allowlist 评估器中对 skills 白名单进行判断的条件分支起点，负责决定是否启用 skill 自动放行逻辑。该条件成立后将执行下游的 basename 集合比对，但整个分支缺少对已解析可执行路径所在目录是否可信的验证；正是这一校验缺失，使攻击者可以凭借与合法
+      skill 同名的任意目录下的可执行文件，绕过操作员确认流程。
+  vulnerability:
+    title: openclaw Incorrect Authorization via basename allowlist matching (GHSA-7ff8-xjh3-mgh6) - exec-approvals-allowlist.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - GHSA-7FF8-XJH3-MGH6
+    source_link: https://github.com/advisories/GHSA-7ff8-xjh3-mgh6
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00247
+  intent: Trace externally influenced data beginning at /src/node-host/invoke-system-run.ts:262 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 262
+      end: 262
+    code: 'export async function handleSystemRunInvoke(opts: HandleSystemRunInvokeOptions): Promise<void>
+      {'
+  expected_trace:
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 262
+      end: 262
+    code: 'export async function handleSystemRunInvoke(opts: HandleSystemRunInvokeOptions): Promise<void>
+      {'
+    description: handleSystemRunInvoke 是处理 system.run 调用的入口函数，接收外部传入的 opts（含 params.command / params.rawCommand），将其解析为可执行命令后启动后续执行流程。外部
+      argv 在此进入系统，是漏洞链路中可控输入的起点，后续所有 allowlist 评估均以此处解析的命令数据为基础。
+    roles:
+    - entrypoint
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 313
+      end: 313
+    code: 'const bins = autoAllowSkills ? await opts.skillBins.current() : new Set<string>();'
+    description: handleSystemRunInvoke 在此处根据 autoAllowSkills 标志决定是否调用 opts.skillBins.current() 获取已注册 skill
+      bin 名称集合，结果赋给 bins，随即作为 skillBins 参数传入 evaluateSystemRunAllowlist。bins 是仅含 basename 字符串的 Set，不携带任何路径信息，这一数据形态是漏洞链路从
+      caller 流向 callee 时 basename 碰撞可行的根本前提。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 138
+      end: 138
+    code: 'function evaluateSystemRunAllowlist(params: {'
+    description: evaluateSystemRunAllowlist 是 handleSystemRunInvoke 调用的中间层函数，接收 shellCommand、argv、skillBins（basename
+      Set）与 autoAllowSkills 等参数，将它们原样转发给底层的 allowlist 评估函数。作为 caller 到 callee 的数据中继，该函数在不对 skillBins 做路径扩充的情况下将不完整的信息透传至漏洞触发层。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 108
+      end: 108
+    code: function evaluateSegments(
+    description: evaluateSegments 由 evaluateSystemRunAllowlist 间接调用，接收命令段列表及含 skillBins 与 autoAllowSkills
+      的参数，在函数入口处计算 allowSkills 标志（须 autoAllowSkills 为 true 且 skillBins 非空同时满足）。该函数是 allowlist 评估的核心执行体，从
+      caller 传入的 basename Set 在此展开逐段匹配，漏洞的直接触发逻辑位于本函数内部。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 155
+      end: 155
+    code: const rawExecutable = segment.resolution?.rawExecutable?.trim() ?? "";
+    description: evaluateSegments 在逐段处理时，从 segment.resolution 中提取 rawExecutable（原始命令字符串 trim 后）和 executableName（basename），并通过
+      isPathScopedExecutableToken 判断 rawExecutable 是否含路径分隔符以设置 usesExplicitPath。这些局部变量为紧随其后的 if 条件块（critical_operation）提供输入：executableName
+      仅为 basename，是名称碰撞在此处具备可行性的关键因素。
+    roles:
+    - trace
+  - file: /src/infra/exec-command-resolution.ts
+    lines:
+      start: 110
+      end: 110
+    code: export function resolveCommandResolutionFromArgv(
+    description: resolveCommandResolutionFromArgv 被上层调用，根据 argv 通过 resolveExecutablePath 解析出 resolvedPath（完整可执行路径），再以
+      path.basename(resolvedPath) 计算 executableName。当传入相对路径或任意绝对路径时，basename 可与合法 skill bin 完全相同，该函数是
+      executableName 碰撞的根源，为后续 skillBins.has(executableName) 做出错误判断提供了条件。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 166
+      end: 166
+    code: skillAllow = Boolean(params.skillBins?.has(executableName));
+    description: if 条件块通过后，skillAllow 被赋值为 Boolean(params.skillBins?.has(executableName))，以 basename 字符串查询
+      skillBins Set。当传入的可执行路径其 basename 与已注册 skill bin 名称一致时，has 返回 true，skillAllow 被错误置为 true；缺失对 resolvedPath
+      是否归属受信任目录的验证，是此处权限绕过的直接根因。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 168
+      end: 168
+    code: 'const by: ExecSegmentSatisfiedBy = match'
+    description: ExecSegmentSatisfiedBy 的赋值逻辑按优先级依次检查 match、safe、skillAllow：当前两者为 false 而 skillAllow 为
+      true 时，by 被置为 "skills"，segmentSatisfiedBy 记录该段已通过 skills 满足，函数返回 true。由此 allowlistSatisfied 被置为
+      true，漏洞链路在此完成错误的满足标记，直接导致后续确认提示被跳过。
+    roles:
+    - trace
+  - file: /src/node-host/exec-policy.ts
+    lines:
+      start: 85
+      end: 85
+    code: const requiresAsk = requiresExecApproval({
+    description: requiresExecApproval 在 ask=on-miss、security=allowlist 配置下评估是否需要操作员确认：当传入的 allowlistSatisfied
+      为 true 时函数返回 false，requiresAsk 为 false，确认提示不被触发。前序步骤中被错误置位的 allowlistSatisfied 在此直接作用于执行决策，是漏洞链路中绕过确认的最终判定点。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 465
+      end: 465
+    code: const result = await opts.runCommand(
+    description: opts.runCommand 在此以 execArgv、cwd、env 及 timeoutMs 执行命令，由于 requiresAsk 已被前序错误评估置为 false，执行前不存在任何拦截逻辑。这是漏洞链路的终点：basename
+      碰撞绕过 allowlist 评估、跳过操作员确认后，可执行文件在此被直接运行，完成授权绕过。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 159
+      end: 159
+    code: if (
+    description: evaluateSegments 内的 if 条件块在 allowSkills 为真、resolvedPath 存在、rawExecutable 非空且 !usesExplicitPath
+      均满足后，调用 skillBins.has(executableName) 做 basename 层面的字符串匹配以决定 skillAllow。此处仅凭名称比对而未验证 resolvedPath
+      是否属于受信任的 skill 安装目录，是权限绕过漏洞的核心缺陷：路径不受信任的可执行文件可借 basename 碰撞通过此门控。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 159
+      end: 159
+    code: if (
+    description: evaluateSegments 内的 if 条件块在 allowSkills 为真、resolvedPath 存在、rawExecutable 非空且 !usesExplicitPath
+      均满足后，调用 skillBins.has(executableName) 做 basename 层面的字符串匹配以决定 skillAllow。此处仅凭名称比对而未验证 resolvedPath
+      是否属于受信任的 skill 安装目录，是权限绕过漏洞的核心缺陷：路径不受信任的可执行文件可借 basename 碰撞通过此门控。
+  vulnerability:
+    title: openclaw Incorrect Authorization via basename allowlist matching (GHSA-7ff8-xjh3-mgh6) - exec-approvals-allowlist.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - GHSA-7FF8-XJH3-MGH6
+    source_link: https://github.com/advisories/GHSA-7ff8-xjh3-mgh6
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00248
+  intent: Trace externally influenced data beginning at /src/node-host/invoke-system-run.ts:262 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 262
+      end: 262
+    code: 'export async function handleSystemRunInvoke(opts: HandleSystemRunInvokeOptions): Promise<void>
+      {'
+  expected_trace:
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 262
+      end: 262
+    code: 'export async function handleSystemRunInvoke(opts: HandleSystemRunInvokeOptions): Promise<void>
+      {'
+    description: handleSystemRunInvoke 是 system.run 调用链的顶层入口函数，接收包含命令参数、工作目录、超时及环境变量覆盖的 opts 结构。该函数协调
+      argv 解析、执行环境准备与命令分发，是整条漏洞触发路径的起点——外部传入的可执行文件名称与环境变量在此处进入后续处理流程，为下游的路径解析与权限评估提供原始输入。
+    roles:
+    - entrypoint
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 304
+      end: 304
+    code: "  const envOverrides = sanitizeSystemRunEnvOverrides({\n    overrides: opts.params.env ?? undefined,\n\
+      \    shellWrapper: shellCommand !== null,\n  });\n  const env = opts.sanitizeEnv(envOverrides);"
+    description: handleSystemRunInvoke 向 sanitizeSystemRunEnvOverrides 传递 opts.params.env 覆盖项，由该函数完成清洗后再经
+      opts.sanitizeEnv 处理，得到最终的 env 对象。此步骤是 caller handleSystemRunInvoke 将外部环境参数向下游传递的第一个节点，env 中的 PATH
+      字段此后将流入 resolveExecutablePath，决定命令名称映射到哪个文件系统路径。
+    roles:
+    - trace
+  - file: /src/infra/exec-command-resolution.ts
+    lines:
+      start: 51
+      end: 51
+    code: "function resolveExecutablePath(rawExecutable: string, cwd?: string, env?: NodeJS.ProcessEnv)\
+      \ {\n  const expanded = rawExecutable.startsWith(\"~\") ? expandHomePrefix(rawExecutable) : rawExecutable;\n\
+      \  if (expanded.includes(\"/\") || expanded.includes(\"\\\\\")) {\n    if (path.isAbsolute(expanded))\
+      \ {\n      return isExecutableFile(expanded) ? expanded : undefined;\n    }\n    const base = cwd\
+      \ && cwd.trim() ? cwd.trim() : process.cwd();\n    const candidate = path.resolve(base, expanded);\n\
+      \    return isExecutableFile(candidate) ? candidate : undefined;\n  }\n  const envPath = env?.PATH\
+      \ ?? env?.Path ?? process.env.PATH ?? process.env.Path ?? \"\";"
+    description: 调用栈随后进入 resolveExecutablePath，由上游 caller 传入 rawExecutable、cwd 和 env 参数。该函数依次处理波浪号展开和路径分隔符检测：若
+      rawExecutable 不含斜杠，则从 env 的 PATH 字段逐目录搜索可执行文件。此步骤将命令名称映射为文件系统完整路径，其返回值是下游 basename 提取的直接来源，也是 basename
+      碰撞绕过得以实施的路径解析基础。
+    roles:
+    - trace
+  - file: /src/infra/exec-command-resolution.ts
+    lines:
+      start: 121
+      end: 121
+    code: "  const resolvedPath = resolveExecutablePath(rawExecutable, cwd, env);\n  const executableName\
+      \ = resolvedPath ? path.basename(resolvedPath) : rawExecutable;"
+    description: 在调用栈下游，resolveExecutablePath 的返回值被赋给 resolvedPath，随后通过 path.basename(resolvedPath) 提取出
+      executableName。若 rawExecutable 为形如 ./skill-bin 的路径限定形式，basename 运算后 executableName 仍为 skill-bin，与合法注册
+      skill bin 的名称完全一致，从而为下游 allowlist 评估器的 has(executableName) 检查埋下误匹配前提。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 166
+      end: 166
+    code: '      skillAllow = Boolean(params.skillBins?.has(executableName));'
+    description: 调用栈进入 critical_operation 所在 if 分支的内部赋值语句，skillAllow 被设置为 params.skillBins?.has(executableName)
+      的布尔结果。has 检查仅做 basename 字符串比对，无法区分 executableName 来自受信任 skill 目录还是任意路径；当其与 skillBins 集合中某条目匹配时即返回
+      true，skillAllow 置为 true，对应命令段标记为 skill-auto-allowed，绕过了 ask=on-miss 应触发的操作员确认流程。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run.ts
+    lines:
+      start: 465
+      end: 465
+    code: "  const result = await opts.runCommand(\n    execArgv,\n    opts.params.cwd?.trim() || undefined,\n\
+      \    env,\n    opts.params.timeoutMs ?? undefined,\n  );"
+    description: 漏洞链路的终点，handleSystemRunInvoke 以 execArgv、工作目录、env 及超时参数向 opts.runCommand 发起实际命令执行调用。上游
+      allowlist 评估已将 skillAllow 置为 true 并跳过确认提示，此处调用在操作员未审批的情况下直接执行，完成整条 basename 碰撞绕过路径，造成未经授权的本地命令执行。
+    roles:
+    - trace
+  - file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 159
+      end: 159
+    code: "    if (\n      allowSkills &&\n      segment.resolution?.resolvedPath &&\n      rawExecutable.length\
+      \ > 0 &&\n      !usesExplicitPath &&\n      executableName\n    ) {\n      skillAllow = Boolean(params.skillBins?.has(executableName));\n\
+      \    }"
+    description: 此条件分支是 allowlist 评估器决定 skillAllow 取值的核心位置。当 allowSkills 为真、rawExecutable 不含显式路径分隔符（!usesExplicitPath）且
+      executableName 非空时，评估器仅凭 params.skillBins?.has(executableName) 做 basename 层面的字符串比对来设置 skillAllow。该逻辑缺少对
+      resolvedPath 所属目录是否属于受信任 skill 安装路径的验证，是整条绕过链路的核心缺陷所在。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/infra/exec-approvals-allowlist.ts
+    lines:
+      start: 159
+      end: 159
+    code: "    if (\n      allowSkills &&\n      segment.resolution?.resolvedPath &&\n      rawExecutable.length\
+      \ > 0 &&\n      !usesExplicitPath &&\n      executableName\n    ) {\n      skillAllow = Boolean(params.skillBins?.has(executableName));\n\
+      \    }"
+    description: 此条件分支是 allowlist 评估器决定 skillAllow 取值的核心位置。当 allowSkills 为真、rawExecutable 不含显式路径分隔符（!usesExplicitPath）且
+      executableName 非空时，评估器仅凭 params.skillBins?.has(executableName) 做 basename 层面的字符串比对来设置 skillAllow。该逻辑缺少对
+      resolvedPath 所属目录是否属于受信任 skill 安装路径的验证，是整条绕过链路的核心缺陷所在。
+  vulnerability:
+    title: openclaw Incorrect Authorization via basename allowlist matching (GHSA-7ff8-xjh3-mgh6) - exec-approvals-allowlist.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - GHSA-7FF8-XJH3-MGH6
+    source_link: https://github.com/advisories/GHSA-7ff8-xjh3-mgh6
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 204d9fb404838221df19cc46b30e4cf53209d038
+    entry_ids:
+    - entry-00245
+    - entry-00246
+    - entry-00247
+    - entry-00248
+    num_entries: 4
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-7FF8-XJH3-MGH6
+    source_link: https://github.com/advisories/GHSA-7ff8-xjh3-mgh6
+    vuln_ids:
+    - GHSA-7FF8-XJH3-MGH6
+    vuln_title: openclaw Incorrect Authorization via basename allowlist matching (GHSA-7ff8-xjh3-mgh6)
+  filter: verify == 1

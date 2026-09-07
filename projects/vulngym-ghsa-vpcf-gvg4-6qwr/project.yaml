@@ -1,0 +1,44 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-vpcf-gvg4-6qwr
+name: VulnGym GHSA-VPCF-GVG4-6QWR
+description: Human-verified VulnGym trace case for n8n at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/n8n-io/n8n
+  revision: 8e81f3e31398b04fd6f8cc27cf844980cd382117
+  sparse_paths:
+  - packages/@n8n/task-runner-python/src/constants.py
+  - packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+  - packages/workflow/src/expression-evaluator-proxy.ts
+  - packages/workflow/src/expression-sandboxing.ts
+  - packages/workflow/src/expression.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-VPCF-GVG4-6QWR
+  vulnerability_ids:
+  - CVE-2026-27577
+  - GHSA-VPCF-GVG4-6QWR
+  upstream_project: n8n
+  repo_url: https://github.com/n8n-io/n8n
+  commit_sha: 8e81f3e31398b04fd6f8cc27cf844980cd382117
+  verified_entries: 6
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 8e81f3e31398b04fd6f8cc27cf844980cd382117
+  source_path: data/entries.jsonl
+  report_id: GHSA-VPCF-GVG4-6QWR
+  entry_ids:
+  - entry-00177
+  - entry-00178
+  - entry-00179
+  - entry-00180
+  - entry-00181
+  - entry-00182
+  license: CC-BY-4.0

@@ -1,0 +1,238 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00506
+  intent: Trace externally influenced data beginning at /src/http-server-single-session.ts:1266 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/http-server-single-session.ts
+    lines:
+      start: 1266
+      end: 1266
+    code: '    app.delete(''/mcp'', async (req: express.Request, res: express.Response): Promise<void>
+      => {'
+  expected_trace:
+  - file: /src/http-server-single-session.ts
+    lines:
+      start: 1266
+      end: 1266
+    code: '    app.delete(''/mcp'', async (req: express.Request, res: express.Response): Promise<void>
+      => {'
+    description: DELETE /mcp 路由被直接挂载到 Express 应用实例，注册语句中未前置任何鉴权中间件。同文件受保护路由注册时均附带速率限制守卫与 authenticateRequest()
+      调用，而此处完全省略这两道防线，意味着处理器回调在被触发时不受任何访问控制约束。这是整条未授权会话终止链路在代码结构层面的入口缺陷所在。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/http-server-single-session.ts
+    lines:
+      start: 1267
+      end: 1267
+    code: '      const mcpSessionId = req.headers[''mcp-session-id''] as string;'
+    description: 紧随路由回调的入口，执行流从 Express 请求对象流向业务参数提取层：处理器首行直接读取 mcp-session-id 请求头并强制转型为字符串赋值给 mcpSessionId。此时尚未执行任何身份验证逻辑，该变量的值完全由外部请求方控制；它随即成为后续会话查找与销毁操作的唯一凭据，是用户可控数据进入业务逻辑的关键接入节点。
+    roles:
+    - trace
+  - file: /src/http-server-single-session.ts
+    lines:
+      start: 1295
+      end: 1295
+    code: '      if (this.transports[mcpSessionId]) {'
+    description: 执行流从参数提取层流向内部状态查找层：处理器以 mcpSessionId 为键检索 this.transports 映射，判断目标会话是否存在。此次查找不附带任何权限比对，仅以会话标识符存在性作为放行门槛；该标识符可能已由未受保护的健康检查端点对外泄露，无需额外侦察即可满足本步骤的唯一进入条件，进一步降低后续破坏操作的实施门槛。
+    roles:
+    - trace
+  - file: /src/http-server-single-session.ts
+    lines:
+      start: 1298
+      end: 1298
+    code: '          await this.removeSession(mcpSessionId, ''manual_termination'');'
+    description: 执行流从会话存在性判断层流向资源清理执行层：条件分支通过后，处理器调用 removeSession 并以 manual_termination 标注原因，异步完成会话数据的销毁与资源回收。整条调用链至此终结，从路由注册到最终销毁全程无身份校验介入；该步骤是链路的落地点，未经认证的请求在此完成对活跃会话的实质性破坏。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/http-server-single-session.ts
+    lines:
+      start: 1298
+      end: 1298
+    code: '          await this.removeSession(mcpSessionId, ''manual_termination'');'
+    description: removeSession 以 manual_termination 为原因异步销毁目标会话并释放相关资源，最终向请求方返回 204 状态码。由于整条处理链路自注册到此步骤均未插入任何身份凭证校验，这一销毁调用成为未经认证的请求方能够直接触达的资源破坏终点，构成可用性损失的实际执行位置。
+  vulnerability:
+    title: n8n-mcp HTTP 传输层 GET/DELETE /mcp 缺失 Bearer Token 认证及 /health 敏感信息泄露 (GHSA-75hx-xj24-mqrw) -
+      http-server-single-session.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - GHSA-75HX-XJ24-MQRW
+    source_link: https://github.com/advisories/GHSA-75hx-xj24-mqrw
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00507
+  intent: Trace externally influenced data beginning at /src/http-server-single-session.ts:1067 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/http-server-single-session.ts
+    lines:
+      start: 1067
+      end: 1067
+    code: '    app.get(''/mcp'', async (req, res) => {'
+  expected_trace:
+  - file: /src/http-server-single-session.ts
+    lines:
+      start: 1067
+      end: 1067
+    code: '    app.get(''/mcp'', async (req, res) => {'
+    description: app.get 在 Express 实例上注册 GET /mcp 路由处理器，此注册步骤缺少前置鉴权中间件，与同文件中 POST /mcp、GET /sse 等已受保护路由的注册模式不一致。路由一旦被触发，请求将不经任何凭证核验直接流入处理器主体，这是整条未授权访问链路的入口节点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/http-server-single-session.ts
+    lines:
+      start: 1069
+      end: 1069
+    code: '      const sessionId = req.headers[''mcp-session-id''] as string | undefined;'
+    description: const sessionId 从请求头 mcp-session-id 中读取会话标识符，其值完全由请求方自行提供，服务端不作来源校验。随后该值将被传入 transport
+      映射查找逻辑，这一步将调用链从请求头解析层引向服务端持久化的会话状态层，扩大了未授权访问的可控范围，是从路由处理器流向内部 transport 字典查找的过渡段。
+    roles:
+    - trace
+  - file: /src/http-server-single-session.ts
+    lines:
+      start: 1070
+      end: 1070
+    code: '      const existingTransport = sessionId ? this.transports[sessionId] : undefined;'
+    description: const existingTransport 以 sessionId 为键在 this.transports 字典中查找已注册的 transport 实例，若命中则将其引用带入后续分支。由于此前未进行任何凭证验证，这一查找操作将外部可控的
+      session ID 直接映射到服务端活跃会话对象，在调用栈下游为未授权请求提供了操控目标 session 的句柄，是从 session ID 读取流向会话对象引用的关键一段。
+    roles:
+    - trace
+  - file: /src/http-server-single-session.ts
+    lines:
+      start: 1071
+      end: 1071
+    code: '      if (existingTransport && existingTransport instanceof StreamableHTTPServerTransport)
+      {'
+    description: if 条件对查找结果进行存在性与类型双重检验，仅确认该 transport 实例为 StreamableHTTPServerTransport 类型后即允许进入下一步处理。此判断只作类型过滤、未作权限过滤，在调用栈下游为通过了类型检查的未授权请求敞开了通往
+      handleRequest 的大门，是从会话对象引用流向最终 handleRequest 调用的中间守卫段，但该守卫不含任何认证逻辑。
+    roles:
+    - trace
+  - file: /src/http-server-single-session.ts
+    lines:
+      start: 1074
+      end: 1074
+    code: '          await existingTransport.handleRequest(req, res, undefined);'
+    description: await existingTransport.handleRequest 将控制权从路由处理器移交给目标会话的 StreamableHTTPServerTransport，第三个参数为
+      undefined，无认证上下文随调用传递。这是调用链的终端：整条链路自 app.get 注册起，历经身份验证缺失、session ID 读取、transport 查找、类型验证，最终在此将未经鉴权的请求完整注入活跃会话的消息处理流程，与
+      critical_operation 形成闭合的漏洞利用路径。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/http-server-single-session.ts
+    lines:
+      start: 1074
+      end: 1074
+    code: '          await existingTransport.handleRequest(req, res, undefined);'
+    description: existingTransport.handleRequest 将未经鉴权的 HTTP 请求直接委托给活跃 MCP 会话的 StreamableHTTPServerTransport
+      实例处理，第三个参数传入 undefined 而非有效的认证上下文。这是漏洞链路的终点——来自任意调用方的请求在此获得与合法客户端完全相同的会话级交互能力，导致未授权方可与目标会话的服务端流进行实质性通信。
+  vulnerability:
+    title: n8n-mcp HTTP 传输层 GET/DELETE /mcp 缺失 Bearer Token 认证及 /health 敏感信息泄露 (GHSA-75hx-xj24-mqrw) -
+      http-server-single-session.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - GHSA-75HX-XJ24-MQRW
+    source_link: https://github.com/advisories/GHSA-75hx-xj24-mqrw
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00508
+  intent: Trace externally influenced data beginning at /src/http-server-single-session.ts:985 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/http-server-single-session.ts
+    lines:
+      start: 985
+      end: 985
+    code: '    app.get(''/health'', (req, res) => {'
+  expected_trace:
+  - file: /src/http-server-single-session.ts
+    lines:
+      start: 985
+      end: 985
+    code: '    app.get(''/health'', (req, res) => {'
+    description: 此处注册 GET /health 路由处理函数，整个注册过程未配置任何鉴权中间件，与同文件中 POST /mcp 等路由已有的认证保护模式形成缺口。作为漏洞入口锚点，任何能到达该
+      HTTP 服务的请求者均可无凭证触发后续处理逻辑，进而获取服务器内部的会话与安全元数据。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/http-server-single-session.ts
+    lines:
+      start: 986
+      end: 986
+    code: '      const activeTransports = Object.keys(this.transports);'
+    description: 调用链进入处理器后首先从 this.transports 字典提取所有存活传输层的键，即当前活跃 MCP 会话的标识符列表。这是处理器内第一个敏感数据采集步骤，所得 activeTransports
+      数组随后将直接写入响应体的 sessionIds 字段，成为攻击者枚举会话的直接来源。
+    roles:
+    - trace
+  - file: /src/http-server-single-session.ts
+    lines:
+      start: 988
+      end: 988
+    code: '      const sessionMetrics = this.getSessionMetrics();'
+    description: 随后处理器向 this.getSessionMetrics() 发起方法调用，流向聚合会话统计的 callee。返回的指标对象包含当前活跃会话数、历史累计数及已过期数量等内部运行数据，这些字段同样将流入下游的响应体，进一步扩大了单次未授权请求所能获取的服务器状态信息范围。
+    roles:
+    - trace
+  - file: /src/http-server-single-session.ts
+    lines:
+      start: 990
+      end: 990
+    code: '      const isDefaultToken = this.authToken === ''REPLACE_THIS_AUTH_TOKEN_32_CHARS_MIN_abcdefgh'';'
+    description: 在会话指标采集完毕之后，将实例持有的 authToken 与内置默认占位串做等值比较，计算布尔标记 isDefaultToken。该比较结果揭示是否仍在使用未替换的默认凭证配置，连同
+      tokenLength 共同构成认证配置安全状态的评估数据，二者将随后汇入响应体对外公开。
+    roles:
+    - trace
+  - file: /src/http-server-single-session.ts
+    lines:
+      start: 992
+      end: 992
+    code: '      res.json({ '
+    description: 调用链在此处汇聚所有上游采集的运行时状态，经 res.json 序列化后将数据流回发起请求的 HTTP 客户端，完成从入口到输出的完整执行路径。会话标识、内存指标与 token
+      安全状态等多类敏感字段在未经鉴权拦截的情况下同步输出，构成信息泄露漏洞执行路径的末端汇聚节点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/http-server-single-session.ts
+    lines:
+      start: 992
+      end: 992
+    code: '      res.json({ '
+    description: res.json 将前序步骤收集的运行时数据组装为单一对象后写入未鉴权的 HTTP 响应，完成信息外泄的实质动作。响应体涵盖活跃会话标识列表、堆内存用量、token 安全标记等多个敏感字段，是漏洞链路中数据实际流出服务端的关键操作锚点。
+  vulnerability:
+    title: n8n-mcp HTTP 传输层 GET/DELETE /mcp 缺失 Bearer Token 认证及 /health 敏感信息泄露 (GHSA-75hx-xj24-mqrw) -
+      http-server-single-session.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-MISSING(授权缺失)
+    ids:
+    - GHSA-75HX-XJ24-MQRW
+    source_link: https://github.com/advisories/GHSA-75hx-xj24-mqrw
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: ff486ea04f0b20460141e5ef2be3d518e1772b80
+    entry_ids:
+    - entry-00506
+    - entry-00507
+    - entry-00508
+    num_entries: 3
+    origin: GitHub Advisory Database (reviewed)
+    project: n8n-mcp
+    repo_url: https://github.com/czlonkowski/n8n-mcp
+    report_id: GHSA-75HX-XJ24-MQRW
+    source_link: https://github.com/advisories/GHSA-75hx-xj24-mqrw
+    vuln_ids:
+    - GHSA-75HX-XJ24-MQRW
+    vuln_title: n8n-mcp HTTP 传输层 GET/DELETE /mcp 缺失 Bearer Token 认证及 /health 敏感信息泄露 (GHSA-75hx-xj24-mqrw)
+  filter: verify == 1

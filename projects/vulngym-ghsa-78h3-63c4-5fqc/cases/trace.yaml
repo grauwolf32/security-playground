@@ -1,0 +1,175 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00080
+  intent: Trace externally influenced data beginning at /internal/handler/mcp_service.go:41 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /internal/handler/mcp_service.go
+    lines:
+      start: 41
+      end: 41
+    code: "\tif err := c.ShouldBindJSON(&service); err != nil {"
+  expected_trace:
+  - file: /internal/handler/mcp_service.go
+    lines:
+      start: 41
+      end: 41
+    code: "\tif err := c.ShouldBindJSON(&service); err != nil {"
+    description: 在 CreateMCPService handler 中，ShouldBindJSON 将 HTTP 请求体反序列化到 service 结构体，stdio_config.command
+      与 args 字段以用户可控的原始值首次进入服务端数据流，缺乏白名单过滤，构成命令注入漏洞链路的污点入口。
+    roles:
+    - entrypoint
+    - trace
+  - file: /internal/handler/mcp_service.go
+    lines:
+      start: 325
+      end: 334
+    code: "\tresult, err := h.mcpServiceService.TestMCPService(ctx, tenantID, serviceID)\n\tif err !=\
+      \ nil {\n\t\tlogger.ErrorWithFields(ctx, err, map[string]interface{}{\"service_id\": secutils.SanitizeForLog(serviceID)})\n\
+      \t\tc.JSON(http.StatusOK, gin.H{\n\t\t\t\"success\": true,\n\t\t\t\"data\": types.MCPTestResult{\n\
+      \t\t\t\tSuccess: false,\n\t\t\t\tMessage: \"Test failed: \" + err.Error(),\n\t\t\t},\n\t\t})"
+    description: TestMCPService 被 handler 层调用，从上下文中提取 tenantID 与 serviceID 后向下游业务层发出测试请求；这是从 Gin 路由 caller
+      到 mcpServiceService callee 的控制流转移，触发阶段将数据库中存储的恶意 stdio 配置激活。
+    roles:
+    - trace
+  - file: /internal/application/service/mcp_service.go
+    lines:
+      start: 246
+      end: 251
+    code: "\t// Create temporary client for testing\n\tconfig := &mcp.ClientConfig{\n\t\tService: service,\n\
+      \t}\n\n\tclient, err := mcp.NewMCPClient(config)"
+    description: 在业务层 TestMCPService 中，从数据库取回的 service 对象被封装为 mcp.ClientConfig，随后调用 mcp.NewMCPClient；command
+      与 args 字段至此仍未净化，完成从 service 层 caller 向 mcp 包 callee 的数据传递，下一步即触发子进程。
+    roles:
+    - trace
+  - file: /internal/mcp/client.go
+    lines:
+      start: 133
+      end: 133
+    code: "\t\tmcpClient, err = client.NewStdioMCPClientWithOptions("
+    description: NewStdioMCPClientWithOptions 接收由业务层传入的 command 与 args，通过 stdio transport 触发 os/exec 在服务器上启动子进程；这是调用链的最终执行点，创建阶段写入的恶意字符串在此兑现为
+      OS 命令执行。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /internal/mcp/client.go
+    lines:
+      start: 133
+      end: 133
+    code: "\t\tmcpClient, err = client.NewStdioMCPClientWithOptions("
+    description: 在 NewMCPClient 的 stdio 分支中，NewStdioMCPClientWithOptions 接收从数据库读取并经调用链传递的 command 与 args
+      字段，通过 stdio transport 以 os/exec 启动子进程——这是整条漏洞链路的命令执行终点，恶意字符串在此真正落地运行。
+  vulnerability:
+    title: WeKnora MCP stdio 配置命令注入 (CVE-2026-22688) - client.go
+    category_l1: 命令注入
+    category_l2: OS 命令注入
+    ids:
+    - CVE-2026-22688
+    - GHSA-78H3-63C4-5FQC
+    source_link: https://github.com/advisories/GHSA-78h3-63c4-5fqc
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00081
+  intent: Trace externally influenced data beginning at /internal/handler/mcp_service.go:356 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /internal/handler/mcp_service.go
+    lines:
+      start: 356
+      end: 356
+    code: func (h *MCPServiceHandler) GetMCPServiceTools(c *gin.Context) {
+  expected_trace:
+  - file: /internal/handler/mcp_service.go
+    lines:
+      start: 356
+      end: 356
+    code: func (h *MCPServiceHandler) GetMCPServiceTools(c *gin.Context) {
+    description: GetMCPServiceTools 是 MCPServiceHandler 对外暴露的 HTTP 处理函数，负责响应对 /:id/tools 端点的 GET 请求，从路由参数中解析服务标识符，并将其交给应用服务层执行工具列表查询。作为整条漏洞触发链路的外层起点，该函数的调用将最终导致系统从数据库中读取持久化的
+      stdio 配置并发起子进程。
+    roles:
+    - entrypoint
+    - trace
+  - file: /internal/application/service/mcp_service.go
+    lines:
+      start: 321
+      end: 323
+    code: "\t// Get or create client\n\tclient, err := s.mcpManager.GetOrCreateClient(service)\n\tif err\
+      \ != nil {"
+    description: 随后，应用服务层通过 s.mcpManager.GetOrCreateClient(service) 将调用从 HTTP 处理层延伸至 MCP 管理组件：该函数以携带未经校验
+      stdio 配置的服务对象为参数，由 manager 层判断是否需要新建客户端实例。在新建路径上，service.StdioConfig 中的 command 与 args 原始值将随对象继续向下传递，成为最终
+      stdio 子进程启动命令的直接来源，构成命令注入数据流的中间传输段。
+    roles:
+    - trace
+  - file: /internal/mcp/manager.go
+    lines:
+      start: 47
+      end: 48
+    code: "\tif service.TransportType == types.MCPTransportStdio {\n\t\treturn m.createStdioClient(service)"
+    description: 在调用栈下游，manager.go 对 service.TransportType 的类型判断将执行路径明确导向 stdio 分支：检测到传输类型为 types.MCPTransportStdio
+      后，立即以该服务对象为参数调用 m.createStdioClient(service)，将含有未经验证的命令字段的配置一并交给 stdio 客户端工厂。这一分支承担从类型路由到底层实例化的过渡，漏洞链路在此进入最终构造阶段。
+    roles:
+    - trace
+  - file: /internal/mcp/client.go
+    lines:
+      start: 120
+      end: 128
+    code: "\tcase types.MCPTransportStdio:\n\t\tif config.Service.StdioConfig == nil {\n\t\t\treturn nil,\
+      \ fmt.Errorf(\"stdio_config is required for stdio transport\")\n\t\t}\n\n\t\t// Convert env vars\
+      \ map to []string format (KEY=value)\n\t\tenvVars := make([]string, 0, len(config.Service.EnvVars))\n\
+      \t\tfor key, value := range config.Service.EnvVars {\n\t\t\tenvVars = append(envVars, fmt.Sprintf(\"\
+      %s=%s\", key, value))"
+    description: client.go 的 types.MCPTransportStdio 分支负责对 stdio 传输配置进行就绪性验证与参数整理：首先确认 StdioConfig 不为空，随即将
+      config.Service.EnvVars 中的键值对展开为 KEY=value 格式的字符串切片。这一预处理阶段是漏洞链路的临界环节，未经任何白名单或格式校验的 command 与 args
+      在此与环境变量汇集，最终被传入底层 stdio 客户端工厂以启动子进程，完成从受污染配置到命令执行的最终转化。
+    roles:
+    - trace
+  - file: /internal/mcp/client.go
+    lines:
+      start: 120
+      end: 120
+    code: "\tcase types.MCPTransportStdio:"
+    description: NewMCPClient 内的 types.MCPTransportStdio case 匹配是命令注入链路的关键决策点：一旦传输类型被识别为 stdio，执行流进入该分支，后续代码将直接取用
+      StdioConfig 中未经校验的 command 与 args 字段，经环境变量整理后驱动底层 stdio 客户端工厂启动子进程。这一 case 分支的选中，标志着不可信输入从存储态进入执行态的转折。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /internal/mcp/client.go
+    lines:
+      start: 120
+      end: 120
+    code: "\tcase types.MCPTransportStdio:"
+    description: NewMCPClient 内的 types.MCPTransportStdio case 匹配是命令注入链路的关键决策点：一旦传输类型被识别为 stdio，执行流进入该分支，后续代码将直接取用
+      StdioConfig 中未经校验的 command 与 args 字段，经环境变量整理后驱动底层 stdio 客户端工厂启动子进程。这一 case 分支的选中，标志着不可信输入从存储态进入执行态的转折。
+  vulnerability:
+    title: WeKnora MCP stdio 配置命令注入 (CVE-2026-22688) - client.go
+    category_l1: 命令注入
+    category_l2: OS 命令注入
+    ids:
+    - CVE-2026-22688
+    - GHSA-78H3-63C4-5FQC
+    source_link: https://github.com/advisories/GHSA-78h3-63c4-5fqc
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: a20541cd9d0a54dbff0b9112f1299c64347370ff
+    entry_ids:
+    - entry-00080
+    - entry-00081
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: Tencent/WeKnora
+    repo_url: https://github.com/Tencent/WeKnora
+    report_id: GHSA-78H3-63C4-5FQC
+    source_link: https://github.com/advisories/GHSA-78h3-63c4-5fqc
+    vuln_ids:
+    - CVE-2026-22688
+    - GHSA-78H3-63C4-5FQC
+    vuln_title: WeKnora MCP stdio 配置命令注入 (CVE-2026-22688)
+  filter: verify == 1

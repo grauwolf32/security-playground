@@ -1,0 +1,136 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00406
+  intent: Trace externally influenced data beginning at /src/infra/heartbeat-runner.ts:652 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/infra/heartbeat-runner.ts
+    lines:
+      start: 652
+      end: 652
+    code: const ctx = {
+  expected_trace:
+  - file: /src/infra/heartbeat-runner.ts
+    lines:
+      start: 652
+      end: 652
+    code: const ctx = {
+    description: heartbeat-runner 在 exec-event 触发路径上构造 ctx 对象（MsgContext），将 delivery 解析出的 sender 标识分别赋给
+      From 和 To 字段，Provider 标记为 exec-event，但字面量中未包含 ForceSenderIsOwnerFalse 字段。这是漏洞链的起点：携带 owner 身份语义的
+      ctx 在此成形，将随调用链流向下游权限判定模块。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/infra/heartbeat-runner.ts
+    lines:
+      start: 514
+      end: 514
+    code: const hasExecCompletion = pendingEvents.some(isExecCompletionEvent);
+    description: heartbeat 轮询循环调用 pendingEvents.some(isExecCompletionEvent) 检测 exec 完成事件，结果存入 hasExecCompletion。该标志随后控制
+      Provider 字段被赋值为 exec-event，使 ctx 构造走入缺少 owner 身份隔离逻辑的分支，是整条漏洞链的第一个判定触发点。
+    roles:
+    - trace
+  - file: /src/infra/heartbeat-runner.ts
+    lines:
+      start: 635
+      end: 635
+    code: const { sender } = resolveHeartbeatSenderContext({ cfg, entry, delivery });
+    description: 随后，heartbeat-runner 调用 resolveHeartbeatSenderContext，从 cfg、entry 和 delivery 中解析出 sender
+      标识符，通常与配置中的 owner 账号完全一致。该返回值将被写入 ctx.From 和 ctx.To，从 caller（heartbeat-runner）向后续步骤提供 owner 账号标识，是
+      owner 身份流入消息上下文的传递节点。
+    roles:
+    - trace
+  - file: /src/infra/heartbeat-runner.ts
+    lines:
+      start: 732
+      end: 732
+    code: const replyResult = await getReplyFromConfig(ctx, replyOpts, cfg);
+    description: heartbeat-runner 以携带 owner 身份语义的 ctx 作为首参，调用 getReplyFromConfig 发起 agent 运行请求。从 caller（heartbeat-runner）流向
+      callee（getReplyFromConfig）的这一段，是 owner 身份语义越过 heartbeat 基础设施边界、进入 reply 处理管线的关键跃迁节点。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/commands-context.ts
+    lines:
+      start: 18
+      end: 18
+    code: const auth = resolveCommandAuthorization({
+    description: 在调用栈下游，commands-context 调用 resolveCommandAuthorization，将 ctx（含 From=sender）连同 cfg 和 commandAuthorized
+      传入。从 caller（commands-context）流向 callee（resolveCommandAuthorization）的这一段，将 ctx.From 的 owner 账号标识导入授权计算模块，触发后续的
+      ownerList 身份匹配，是 heartbeat 上下文与权限逻辑的接合点。
+    roles:
+    - trace
+  - file: /src/auto-reply/command-auth.ts
+    lines:
+      start: 575
+      end: 575
+    code: const senderIsOwnerByIdentity = Boolean(matchedSender);
+    description: resolveCommandAuthorization 内部对 ctx.From 执行 ownerList 成员检索，将结果包装为 matchedSender，再经 Boolean
+      转型得到 senderIsOwnerByIdentity。由于 ctx.From 持有 owner 账号标识，匹配非空，senderIsOwnerByIdentity=true，为下一行逻辑或运算提供
+      true 操作数，是身份误判链中身份匹配成功的核心节点。
+    roles:
+    - trace
+  - file: /src/auto-reply/reply/commands-context.ts
+    lines:
+      start: 37
+      end: 37
+    code: 'senderIsOwner: auth.senderIsOwner,'
+    description: resolveCommandAuthorization 返回后，commands-context 将 auth.senderIsOwner（此时为 true）写入命令上下文对象的同名字段，完成从
+      callee 返回 caller 后的权限结论固化。该字段随对象向下游 agent 工具策略层传递，使 senderIsOwner=true 的错误断言获得跨层传播能力。
+    roles:
+    - trace
+  - file: /src/agents/tool-policy.ts
+    lines:
+      start: 46
+      end: 46
+    code: 'export function applyOwnerOnlyToolPolicy(tools: AnyAgentTool[], senderIsOwner: boolean) {'
+    description: applyOwnerOnlyToolPolicy 接收 senderIsOwner=true，在工具列表完成 wrapOwnerOnlyToolExecution 包装后直接返回完整工具集，跳过过滤
+      ownerOnly 工具的 filter 分支。从 caller 流向此 callee 的这一段是漏洞链的终点（sink）：错误的 owner 身份断言在此转化为可实际调用的高权限工具访问能力，沙箱隔离被完整穿透。
+    roles:
+    - trace
+  - file: /src/auto-reply/command-auth.ts
+    lines:
+      start: 581
+      end: 581
+    code: const senderIsOwner = senderIsOwnerByIdentity || senderIsOwnerByScope || ownerAllowAll;
+    description: resolveCommandAuthorization 通过逻辑或合并三条子路径的结果计算 senderIsOwner，此处缺少对上游 ctx 是否来自 heartbeat
+      的前置检查。由于 senderIsOwnerByIdentity 已为 true（sender 与 ownerList 匹配），senderIsOwner 被置为 true，是权限被错误提升的最终判定节点，直接决定下游工具层能否访问高权限工具集。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/auto-reply/command-auth.ts
+    lines:
+      start: 581
+      end: 581
+    code: const senderIsOwner = senderIsOwnerByIdentity || senderIsOwnerByScope || ownerAllowAll;
+    description: resolveCommandAuthorization 通过逻辑或合并三条子路径的结果计算 senderIsOwner，此处缺少对上游 ctx 是否来自 heartbeat
+      的前置检查。由于 senderIsOwnerByIdentity 已为 true（sender 与 ownerList 匹配），senderIsOwner 被置为 true，是权限被错误提升的最终判定节点，直接决定下游工具层能否访问高权限工具集。
+  vulnerability:
+    title: openclaw heartbeat context inheritance 沙箱绕过 / senderIsOwner 权限提升
+    category_l1: 业务逻辑
+    category_l2: BL-PRIV-ESC(特权提升)
+    ids:
+    - CVE-2026-41329
+    - GHSA-G5CG-8X5W-7JPM
+    source_link: https://github.com/advisories/GHSA-g5cg-8x5w-7jpm
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 91f7a6b0fd67b703897e6e307762d471ca09333d
+    entry_ids:
+    - entry-00406
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-G5CG-8X5W-7JPM
+    source_link: https://github.com/advisories/GHSA-g5cg-8x5w-7jpm
+    vuln_ids:
+    - CVE-2026-41329
+    - GHSA-G5CG-8X5W-7JPM
+    vuln_title: openclaw heartbeat context inheritance 沙箱绕过 / senderIsOwner 权限提升
+  filter: verify == 1

@@ -1,0 +1,37 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-c5cp-vx83-jhqx
+name: VulnGym GHSA-C5CP-VX83-JHQX
+description: Human-verified VulnGym trace case for langflow at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/langflow-ai/langflow
+  revision: 908c141d972118286d682124ce53ced16a4140ea
+  sparse_paths:
+  - src/backend/base/langflow/api/v1/monitor.py
+metadata:
+  language: python
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-C5CP-VX83-JHQX
+  vulnerability_ids:
+  - CVE-2026-21445
+  - GHSA-C5CP-VX83-JHQX
+  upstream_project: langflow
+  repo_url: https://github.com/langflow-ai/langflow
+  commit_sha: 908c141d972118286d682124ce53ced16a4140ea
+  verified_entries: 3
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 908c141d972118286d682124ce53ced16a4140ea
+  source_path: data/entries.jsonl
+  report_id: GHSA-C5CP-VX83-JHQX
+  entry_ids:
+  - entry-00071
+  - entry-00072
+  - entry-00073
+  license: CC-BY-4.0

@@ -1,0 +1,164 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00505
+  intent: Trace externally influenced data beginning at /src/node-host/invoke-system-run-plan.ts:1164
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 1164
+      end: 1164
+    code: 'export function buildSystemRunApprovalPlan(params: {'
+  expected_trace:
+  - file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 1164
+      end: 1164
+    code: 'export function buildSystemRunApprovalPlan(params: {'
+    description: buildSystemRunApprovalPlan 是对外暴露的执行审批入口，接收 agent 提交的命令请求（含 command / rawCommand 等原始参数），负责将请求转化为内部的执行计划。在漏洞链路中，这是含有
+      busybox applet 的恶意命令首次进入审批评估流程的起点，后续所有分类失误均以此函数为起源向下传播。
+    roles:
+    - entrypoint
+  - file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 1171
+      end: 1171
+    code: '  const command = resolveSystemRunCommandRequest({'
+    description: buildSystemRunApprovalPlan 内部首先调用 resolveSystemRunCommandRequest，将 params.command 与 params.rawCommand
+      解析为结构化命令对象。这是漏洞调用链的第一步，busybox 参数序列在此被规范化，随后作为结构化数据流入下游的 hardening 与操作数解析阶段。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 1195
+      end: 1195
+    code: '  const mutableFileOperand = resolveMutableFileOperandSnapshotSync({'
+    description: 随后，resolveMutableFileOperandSnapshotSync 被调用，以 hardening.argv 和工作目录为参数，判断命令中是否存在可变文件操作数。这一步是设计上应当识别多路复用器身份并执行拒绝的位置，但由于上游
+      unwrap 不传递多路复用器标记，此函数无法感知 argv 来自 busybox 剥包，继续以正常路径向下执行。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 926
+      end: 926
+    code: '  const argvIndex = resolveMutableFileOperandIndex(params.argv, params.cwd);'
+    description: 在调用栈下游，resolveMutableFileOperandSnapshotSync 内部调用 resolveMutableFileOperandIndex，以 argv
+      和 cwd 为参数定位可变文件操作数的下标。此步骤是触发 busybox 剥包逻辑之前的直接前驱，将上层快照请求与下层 unwrap 索引计算串联起来，推动控制流进入漏洞核心路径。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 749
+      end: 749
+    code: 'function resolveMutableFileOperandIndex(argv: string[], cwd: string | undefined): number |
+      null {'
+    description: resolveMutableFileOperandIndex 接收 argv 后立即调用 unwrapArgvForMutableOperand 进行剥包。在漏洞链路中，这是上层索引查询与底层多路复用器剥包之间的桥梁；其返回类型
+      number | null 没有任何信道可上报本次解析遭遇了 multi-call binary 这一事实，信息截断在此正式形成。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 296
+      end: 296
+    code: '    const shellMultiplexerUnwrap = unwrapKnownShellMultiplexerInvocation(current);'
+    description: unwrapArgvForMutableOperand 的循环体内，unwrapKnownShellMultiplexerInvocation 被调用检测当前 argv
+      头部。当返回 kind 为 'unwrapped' 时，current 被静默替换为剥包后的 applet argv，baseIndex 相应递增——此分支中没有任何代码将已遇到多路复用器记入局部状态或返回结构，形成漏洞链路的信息丢失关键点。
+    roles:
+    - trace
+  - file: /src/infra/shell-wrapper-resolution.ts
+    lines:
+      start: 161
+      end: 161
+    code: export function unwrapKnownShellMultiplexerInvocation(
+    description: 'unwrapKnownShellMultiplexerInvocation 检测 argv[0] 是否属于已知多路复用器集合，若匹配则提取 applet argv 并返回
+      { kind: ''unwrapped'', wrapper, argv }。该函数准确识别了 busybox/toybox 身份，但其职责仅限于解包，不在返回结构中附带来自不透明 multi-call
+      binary 的语义标志，导致调用方在获得 applet argv 的同时永久失去多路复用器上下文。'
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 745
+      end: 745
+    code: 'function isMutableScriptRunner(executable: string): boolean {'
+    description: 剥包完成后，applet 名称（如 awk）进入 isMutableScriptRunner 进行分类判断，该函数依次检查 GENERIC_MUTABLE_SCRIPT_RUNNERS
+      集合与 isInterpreterLikeSafeBin。由于此时已丢失多路复用器上下文，awk 被当作独立解释器评估，两条路径均可返回 true，将其错误归类为可安全绑定的脚本执行器，推动漏洞链路向批准方向收束。
+    roles:
+    - trace
+  - file: /src/infra/exec-safe-bin-runtime-policy.ts
+    lines:
+      start: 23
+      end: 23
+    code: const INTERPRETER_LIKE_SAFE_BINS = new Set([
+    description: INTERPRETER_LIKE_SAFE_BINS 是一个静态 Set，将多路复用器本体（busybox、toybox）和其携带的危险 applet（awk、ash、sh
+      等）扁平化地收录在同一集合中。这种设计使剥包后的 applet 与独立解释器在分类层面无法区分，为 isInterpreterLikeSafeBin 的后续误判提供了数据层面的根基，是漏洞成立的基础条件之一。
+    roles:
+    - trace
+  - file: /src/infra/exec-safe-bin-runtime-policy.ts
+    lines:
+      start: 69
+      end: 69
+    code: 'export function isInterpreterLikeSafeBin(raw: string): boolean {'
+    description: isInterpreterLikeSafeBin 对传入名称规范化后在 INTERPRETER_LIKE_SAFE_BINS 中查表；awk 命中该集合，函数返回 true。这一结果向上传递，使
+      isMutableScriptRunner 确认该 applet 为安全可变脚本执行器，exec approval binding 因此被错误建立，applet 的危险性被完全遮蔽在合法外衣之下。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 1200
+      end: 1200
+    code: '  if (!mutableFileOperand.ok) {'
+    description: '最终，控制流回到 buildSystemRunApprovalPlan 的返回分支：由于 mutableFileOperand.ok 为 true，拒绝分支不触发，函数以
+      ok: true 返回完整的 SystemRunApprovalPlan。至此绕过完成——含 busybox applet 的危险命令被封装进已批准执行计划并提交运行，整条 exec approval
+      机制对此类多路复用器调用全面失效。'
+    roles:
+    - trace
+  - file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 286
+      end: 286
+    code: 'function unwrapArgvForMutableOperand(argv: string[]): { argv: string[]; baseIndex: number }
+      {'
+    description: unwrapArgvForMutableOperand 循环调用 unwrapKnownShellMultiplexerInvocation，将 busybox/toybox
+      外壳从 argv 中剥离，返回 { argv, baseIndex }。此函数是漏洞的核心缺陷所在：剥包后的返回类型不携带任何多路复用器身份标记，导致下游调用链将被剥出的 applet 当作普通可执行文件处理，exec
+      approval 评估因此基于错误的身份信息展开。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/node-host/invoke-system-run-plan.ts
+    lines:
+      start: 286
+      end: 286
+    code: 'function unwrapArgvForMutableOperand(argv: string[]): { argv: string[]; baseIndex: number }
+      {'
+    description: unwrapArgvForMutableOperand 循环调用 unwrapKnownShellMultiplexerInvocation，将 busybox/toybox
+      外壳从 argv 中剥离，返回 { argv, baseIndex }。此函数是漏洞的核心缺陷所在：剥包后的返回类型不携带任何多路复用器身份标记，导致下游调用链将被剥出的 applet 当作普通可执行文件处理，exec
+      approval 评估因此基于错误的身份信息展开。
+  vulnerability:
+    title: openclaw multi-call binary exec approval bypass (GHSA-2cq5-mf3v-mx44)
+    category_l1: 业务逻辑
+    category_l2: BL-AGENT-CAPABILITY(AI/Agent能力边界绕过)
+    ids:
+    - GHSA-2CQ5-MF3V-MX44
+    source_link: https://github.com/advisories/GHSA-2cq5-mf3v-mx44
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 0a105c0900de701d2ee9f1abc96b017afbd0afdd
+    entry_ids:
+    - entry-00505
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-2CQ5-MF3V-MX44
+    source_link: https://github.com/advisories/GHSA-2cq5-mf3v-mx44
+    vuln_ids:
+    - GHSA-2CQ5-MF3V-MX44
+    vuln_title: openclaw multi-call binary exec approval bypass (GHSA-2cq5-mf3v-mx44)
+  filter: verify == 1

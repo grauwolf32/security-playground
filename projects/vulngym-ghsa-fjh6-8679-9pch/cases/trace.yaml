@@ -1,0 +1,206 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00065
+  intent: Trace externally influenced data beginning at /packages/ui/src/views/account/index.jsx:741 through
+    validation and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /packages/ui/src/views/account/index.jsx
+    lines:
+      start: 741
+      end: 741
+    code: id='newPassword'
+  expected_trace:
+  - file: /packages/ui/src/views/account/index.jsx
+    lines:
+      start: 741
+      end: 741
+    code: id='newPassword'
+    description: 'The newPassword input field in the Flowise account settings view accepts the user-supplied
+      replacement password. This is the vulnerability entry point: no current-password input exists on
+      this form, so the UI omits any ownership-proof step before sending the new value downstream to the
+      update API.'
+    roles:
+    - entrypoint
+  - file: /packages/ui/src/views/account/index.jsx
+    lines:
+      start: 741
+      end: 741
+    code: '                                                id=''newPassword'''
+    description: 'The newPassword React input element marks the start of the taint chain: user-supplied
+      plaintext password originates here and enters component state. The form includes no current-password
+      input alongside it. This trace step anchors the vulnerability path at the UI-layer origin, confirming
+      that untrusted credential data enters the system before any ownership verification can occur.'
+    roles:
+    - trace
+  - file: /packages/ui/src/views/account/index.jsx
+    lines:
+      start: 241
+      end: 241
+    code: const savePassword = async () => {
+    description: The savePassword async function initiates the password-change request from the account
+      view. When called, it captures newPassword and confirmPassword from component state and validates
+      only that they match. The function never reads or requires a current-password field, making it a
+      direct pass-through that forwards the new credential to the API without any prior-ownership check.
+    roles:
+    - trace
+  - file: /packages/ui/src/views/account/index.jsx
+    lines:
+      start: 244
+      end: 244
+    code: if (newPassword !== confirmPassword) {
+    description: 'This conditional checks that the new password and confirm-password inputs match before
+      proceeding. It is the sole front-end validation: it compares only the two new-password copies and
+      never checks the new value against any stored current password. Passing this check allows execution
+      to proceed to payload construction without the user proving knowledge of the existing credential.'
+    roles:
+    - trace
+  - file: /packages/ui/src/views/account/index.jsx
+    lines:
+      start: 268
+      end: 268
+    code: const obj = {
+    description: 'The obj literal assembles the request body for the update endpoint, bundling account
+      fields including the new password into a plain object. The absence of any currentPassword property
+      is critical: the payload is constructed with only identity and new-credential data, so the old password
+      is never transmitted and server-side prior-credential verification becomes impossible.'
+    roles:
+    - trace
+  - file: /packages/ui/src/views/account/index.jsx
+    lines:
+      start: 272
+      end: 272
+    code: const saveProfileResp = await userApi.updateUser(obj)
+    description: The call to userApi.updateUser dispatches the assembled payload to the backend over HTTP,
+      transitioning the vulnerability from the UI layer to the network layer. The new-password value leaves
+      the browser without any accompanying current-password token, and the server receives a request it
+      will process as legitimate. The missing credential check must exist server-side or the account is
+      exposed.
+    roles:
+    - trace
+  - file: /packages/ui/src/api/user.js
+    lines:
+      start: 5
+      end: 5
+    code: const updateUser = (body) => client.put(`/user`, body)
+    description: The updateUser API helper issues an HTTP PUT request to the /user endpoint with the caller-supplied
+      body verbatim. As the client-side network bridge, it forwards the payload without inspection. Because
+      the body contains no current-password field, the server receives a request that lacks the credential
+      needed to prove ownership, completing the front-end side of the unverified change.
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/controllers/user.controller.ts
+    lines:
+      start: 52
+      end: 52
+    code: 'public async update(req: Request, res: Response, next: NextFunction) {'
+    description: The update controller method receives the incoming PUT request as the server-side entry
+      point for account updates. The method extracts the target user id and performs a narrow identity
+      check; this is the first server-side opportunity to validate the current password, yet the method
+      signature and body perform no such validation, allowing the request to proceed to the service layer
+      unchallenged.
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/controllers/user.controller.ts
+    lines:
+      start: 60
+      end: 60
+    code: if (currentUser.id !== id) {
+    description: 'This conditional compares the session user id against the request id, blocking cross-account
+      modifications. It enforces account isolation but not credential ownership: the caller proves they
+      own the target record, not that they know its current password. As the final guard before the service
+      call, this is the controller''s last missed opportunity to enforce prior-credential verification.'
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/controllers/user.controller.ts
+    lines:
+      start: 63
+      end: 63
+    code: const user = await userService.updateUser(req.body)
+    description: 'The controller passes the full request body to userService.updateUser without pre-processing.
+      This is the handoff from the HTTP layer to business logic: req.body arrives intact with the new
+      password and no current-password field. The service method receiving this call is the last opportunity
+      to enforce credential verification before the password is overwritten.'
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/services/user.service.ts
+    lines:
+      start: 137
+      end: 137
+    code: 'public async updateUser(newUserData: Partial<User> & { password?: string }) {'
+    description: The updateUser service method receives the request body and owns the credential-update
+      logic. Its signature accepts an optional password field but no currentPassword parameter, making
+      it structurally incapable of verifying ownership of the existing credential. This is the last server-side
+      location before the hash operation; the vulnerability's missing check should be placed here.
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/services/user.service.ts
+    lines:
+      start: 161
+      end: 161
+    code: if (newUserData.password) {
+    description: This conditional verifies only that a new password field exists in the request body,
+      then enters the credential-replacement block. It never compares the incoming value against the stored
+      credential or requires a current-password proof. As the immediate gate before the critical hash
+      operation, this existence-only check is the final missed opportunity to enforce ownership verification.
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/services/user.service.ts
+    lines:
+      start: 164
+      end: 164
+    code: '                const hash = bcrypt.hashSync(newUserData.password, salt)'
+    description: 'The bcrypt.hashSync call hashes the caller-supplied password and overwrites the stored
+      credential. No current-password verification has occurred anywhere in the call stack at this point:
+      the hash proceeds for any authenticated user regardless of existing-credential knowledge. This trace
+      step is co-located with the critical-operation anchor and marks the end of the taint path.'
+    roles:
+    - trace
+  - file: /packages/server/src/enterprise/services/user.service.ts
+    lines:
+      start: 164
+      end: 164
+    code: const hash = bcrypt.hashSync(newUserData.password, salt)
+    description: 'The bcrypt.hashSync call irreversibly replaces the stored credential with the attacker-supplied
+      password. As the critical operation, this is where unauthorized account takeover is completed: because
+      no current-password comparison preceded this call, any authenticated user who submitted a replacement
+      value reaches this point and permanently changes the password without proving prior ownership.'
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /packages/server/src/enterprise/services/user.service.ts
+    lines:
+      start: 164
+      end: 164
+    code: const hash = bcrypt.hashSync(newUserData.password, salt)
+    description: 'The bcrypt.hashSync call irreversibly replaces the stored credential with the attacker-supplied
+      password. As the critical operation, this is where unauthorized account takeover is completed: because
+      no current-password comparison preceded this call, any authenticated user who submitted a replacement
+      value reaches this point and permanently changes the password without proving prior ownership.'
+  vulnerability:
+    title: Flowise 修改密码接口缺失旧密码验证导致账户接管（CWE-620 / GHSA-fjh6-8679-9pch）
+    category_l1: 业务逻辑
+    category_l2: BL-WORKFLOW-VIOLATION(业务流程/状态机违规)
+    ids:
+    - GHSA-FJH6-8679-9PCH
+    source_link: https://github.com/advisories/GHSA-fjh6-8679-9pch
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 1ae1638ed972bcc913611ae9268a972d0ae127ec
+    entry_ids:
+    - entry-00065
+    num_entries: 1
+    origin: GitHub Advisory Database (reviewed)
+    project: FlowiseAI/Flowise
+    repo_url: https://github.com/FlowiseAI/Flowise
+    report_id: GHSA-FJH6-8679-9PCH
+    source_link: https://github.com/advisories/GHSA-fjh6-8679-9pch
+    vuln_ids:
+    - GHSA-FJH6-8679-9PCH
+    vuln_title: Flowise 修改密码接口缺失旧密码验证导致账户接管（CWE-620 / GHSA-fjh6-8679-9pch）
+  filter: verify == 1

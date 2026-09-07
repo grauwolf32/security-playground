@@ -1,0 +1,158 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00213
+  intent: Trace externally influenced data beginning at /src/gateway/server/ws-connection/message-handler.ts:846
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 846
+      end: 849
+    code: "            platform: connectParams.client.platform,\n            deviceFamily: connectParams.client.deviceFamily,\n\
+      \            modelIdentifier: connectParams.client.modelIdentifier,\n            mode: connectParams.client.mode,"
+  expected_trace:
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 846
+      end: 849
+    code: "            platform: connectParams.client.platform,\n            deviceFamily: connectParams.client.deviceFamily,\n\
+      \            modelIdentifier: connectParams.client.modelIdentifier,\n            mode: connectParams.client.mode,"
+    description: 这四行赋值将来自客户端连接请求的 platform、deviceFamily、modelIdentifier 与 mode 直接写入节点会话上下文，服务端在此处既不核验这些字段与配对时存储的元数据是否一致，也不对其内容做任何合法性约束。伪造的平台标识由此越过信任边界，成为后续命令白名单计算的直接数据来源，是漏洞链路的起始接入点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/node-command-policy.ts
+    lines:
+      start: 98
+      end: 104
+    code: "function normalizePlatformId(platform?: string, deviceFamily?: string): string {\n  const raw\
+      \ = (platform ?? \"\").trim().toLowerCase();\n  if (raw.startsWith(\"ios\")) {\n    return \"ios\"\
+      ;\n  }\n  if (raw.startsWith(\"android\")) {\n    return \"android\";"
+    description: 此函数是从上游 message-handler（caller）流向命令策略模块（callee）调用链中的中间段：normalizePlatformId 接收 connectParams.client
+      传来的原始 platform 字符串，仅做前缀匹配——以 "ios" 开头返回 "ios"，以 "android" 开头返回 "android"——不验证字段来源的可信度。在调用栈下游，规范化后的标识符直接驱动
+      resolveNodeCommandAllowlist 的平台分支选择；任何包含目标前缀的伪造字符串均可通过此关卡，进而触发相应平台的扩展命令集。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 806
+      end: 815
+    code: "        if (role === \"node\") {\n          const cfg = loadConfig();\n          const allowlist\
+      \ = resolveNodeCommandAllowlist(cfg, {\n            platform: connectParams.client.platform,\n \
+      \           deviceFamily: connectParams.client.deviceFamily,\n          });\n          const declared\
+      \ = Array.isArray(connectParams.commands) ? connectParams.commands : [];\n          const filtered\
+      \ = declared\n            .map((cmd) => cmd.trim())\n            .filter((cmd) => cmd.length > 0\
+      \ && allowlist.has(cmd));"
+    description: 在调用栈下游的最终段，此段代码将经规范化的平台标识传入 resolveNodeCommandAllowlist，触发与该平台匹配的命令白名单生成；随后 declared
+      中声明的命令经 .trim() 清洗和 allowlist.has 过滤，写入 filtered 完成最终授权。伪造标识在此处完成从虚假元数据到超出实际设备权限的命令集的转化，是整条链路中命令策略绕过落地的终点。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/server/ws-connection/message-handler.ts
+    lines:
+      start: 806
+      end: 815
+    code: "        if (role === \"node\") {\n          const cfg = loadConfig();\n          const allowlist\
+      \ = resolveNodeCommandAllowlist(cfg, {\n            platform: connectParams.client.platform,\n \
+      \           deviceFamily: connectParams.client.deviceFamily,\n          });\n          const declared\
+      \ = Array.isArray(connectParams.commands) ? connectParams.commands : [];\n          const filtered\
+      \ = declared\n            .map((cmd) => cmd.trim())\n            .filter((cmd) => cmd.length > 0\
+      \ && allowlist.has(cmd));"
+    description: 当 role 为 "node" 时，此段代码以客户端自报的 platform 与 deviceFamily 为入参调用 resolveNodeCommandAllowlist，所得白名单决定本次连接可执行的命令范围；declared
+      列表经 allowlist.has 过滤后写入 filtered，完成命令授权。由于两个平台字段未经服务端签名绑定或存档比对，持有合法私钥但伪造了设备类型的节点在此获得超越其实际角色的命令集，策略绕过在此步骤最终生效。
+  vulnerability:
+    title: openclaw paired node platform/deviceFamily metadata spoofing bypasses node command policy (CVE-2026-32014)
+      - message-handler.ts
+    category_l1: 业务逻辑
+    category_l2: BL-ORIGIN-INTEGRITY(来源/签名/完整性校验缺失)
+    ids:
+    - CVE-2026-32014
+    - GHSA-R65X-2HQR-J5HF
+    source_link: https://github.com/advisories/GHSA-r65x-2hqr-j5hf
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00214
+  intent: Trace externally influenced data beginning at /src/gateway/client.ts:272 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/client.ts
+    lines:
+      start: 272
+      end: 272
+    code: '      const payload = buildDeviceAuthPayload({'
+  expected_trace:
+  - file: /src/gateway/client.ts
+    lines:
+      start: 272
+      end: 272
+    code: '      const payload = buildDeviceAuthPayload({'
+    description: 客户端重连流程在 client.ts 第272行调用 buildDeviceAuthPayload，将连接参数组装为 v2 签名载荷并赋给 payload 变量。此时传入的参数对象不包含
+      platform 与 deviceFamily，两字段自构造之初便游离于签名范围之外，是整条漏洞链路的起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /src/gateway/device-auth.ts
+    lines:
+      start: 12
+      end: 12
+    code: 'export function buildDeviceAuthPayload(params: DeviceAuthPayloadParams): string {'
+    description: buildDeviceAuthPayload 函数在 device-auth.ts 第12行声明，接收 DeviceAuthPayloadParams 类型的参数并返回
+      string 类型的编码载荷。函数签名本身揭示了缺口：DeviceAuthPayloadParams 中未定义 platform 与 deviceFamily，函数体在此将 deviceId、clientId、role、scopes
+      等字段序列化为签名载荷，platform/deviceFamily 的缺席在调用链中间环节被固化，无法在后续签名验证时被约束。
+    roles:
+    - trace
+  - file: /src/gateway/server/ws-connection/auth-context.ts
+    lines:
+      start: 195
+      end: 195
+    code: '    const tokenCheck = await params.verifyDeviceToken({'
+    description: 调用链在 auth-context.ts 第195行汇聚，tokenCheck 通过 await params.verifyDeviceToken 完成签名验证。由于上游载荷从未包含
+      platform 与 deviceFamily，此处的验证通过仅证明私钥持有者身份合法，对元数据的完整性无任何约束能力；伪造的 platform/deviceFamily 随即随 tokenCheck
+      结果一并被接受，漏洞在此最终成立。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/gateway/server/ws-connection/auth-context.ts
+    lines:
+      start: 195
+      end: 195
+    code: '    const tokenCheck = await params.verifyDeviceToken({'
+    description: verifyDeviceToken 在服务端鉴权上下文中被 await 调用，对设备令牌执行 ECDSA 签名合法性校验，将结果存入 tokenCheck。校验逻辑仅确认公钥与签名匹配，不将连接中声明的
+      platform 及 deviceFamily 与配对记录中的存档值对比，伪造的元数据在此无障碍通过鉴权，是漏洞链路的收口。
+  vulnerability:
+    title: openclaw paired node platform/deviceFamily metadata spoofing bypasses node command policy (CVE-2026-32014)
+      - device-pairing.ts
+    category_l1: 业务逻辑
+    category_l2: BL-ORIGIN-INTEGRITY(来源/签名/完整性校验缺失)
+    ids:
+    - CVE-2026-32014
+    - GHSA-R65X-2HQR-J5HF
+    source_link: https://github.com/advisories/GHSA-r65x-2hqr-j5hf
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: cf311978ea6117256659f29c902a7a441f63def3
+    entry_ids:
+    - entry-00213
+    - entry-00214
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-R65X-2HQR-J5HF
+    source_link: https://github.com/advisories/GHSA-r65x-2hqr-j5hf
+    vuln_ids:
+    - CVE-2026-32014
+    - GHSA-R65X-2HQR-J5HF
+    vuln_title: openclaw paired node platform/deviceFamily metadata spoofing bypasses node command policy
+      (CVE-2026-32014)
+  filter: verify == 1

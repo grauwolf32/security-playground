@@ -1,0 +1,277 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00383
+  intent: Trace externally influenced data beginning at /src/gateway/method-scopes.ts:115 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/method-scopes.ts
+    lines:
+      start: 115
+      end: 115
+    code: '    "browser.request",'
+  expected_trace:
+  - file: /src/gateway/method-scopes.ts
+    lines:
+      start: 115
+      end: 115
+    code: '    "browser.request",'
+    description: browser.request 被注册于 operator.write 作用域的方法列表中，持有该作用域令牌的已认证用户均可发起此网关方法调用。在漏洞链路中，此注册项是整个越权请求的权限入口，后续所有分类审查和路由转发均以调用者持有该权限为前提。
+    roles:
+    - entrypoint
+  - file: /src/gateway/server-methods/browser.ts
+    lines:
+      start: 128
+      end: 128
+    code: '  "browser.request": async ({ params, respond, context }) => {'
+    description: browser.request 方法处理器在服务器方法表中被定义，接收来自网关调度层的 params、respond 和 context。这是从 entry_point
+      的方法注册流向具体请求处理逻辑的第一段，caller 为网关调度器，callee 为此异步处理函数，后续的参数提取与分类判断均在此上下文内展开。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/browser.ts
+    lines:
+      start: 130
+      end: 130
+    code: '    const methodRaw = typeof typed.method === "string" ? typed.method.trim().toUpperCase()
+      : "";'
+    description: methodRaw 从外部传入的 typed.method 字段经 trim().toUpperCase() 规范化后得到大写 HTTP 方法字符串，由 browser.request
+      处理器计算产出。随后，methodRaw 将作为 isPersistentBrowserProfileMutation 的第一个参数传入；当输入为 POST 时，此步骤是通往漏洞触发路径的关键数据流节点。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/browser.ts
+    lines:
+      start: 131
+      end: 131
+    code: '    const path = typeof typed.path === "string" ? typed.path.trim() : "";'
+    description: path 变量从 typed.path 字段提取并经 trim() 处理后得到规范化路径字符串，与 methodRaw 同属 browser.request 处理器内的输入解析阶段。随后，path
+      与 methodRaw 一同传入 isPersistentBrowserProfileMutation；当取值为 /reset-profile 时，该变量将穿透分类器的覆盖盲区进入下游路由。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/browser.ts
+    lines:
+      start: 155
+      end: 155
+    code: '    if (isPersistentBrowserProfileMutation(methodRaw, path)) {'
+    description: if 语句以 methodRaw 和 path 为参数调用 isPersistentBrowserProfileMutation，将控制流从 browser.ts 处理器（caller）转移至
+      request-policy.ts 中的分类函数（callee）。当分类器对 POST /reset-profile 返回 false 时，此条件不成立，请求随后跳过授权拦截块向 dispatcher.dispatch
+      继续流转。
+    roles:
+    - trace
+  - file: /src/browser/request-policy.ts
+    lines:
+      start: 19
+      end: 19
+    code: 'export function isPersistentBrowserProfileMutation(method: string, path: string): boolean {'
+    description: isPersistentBrowserProfileMutation 函数体在被 browser.ts 中的 if 语句调用后进入执行，控制流从网关处理器层（caller）跨文件传递至
+      request-policy.ts（callee）。在调用栈下游，函数将对传入的 method 和 path 进行有限的条件比对，其覆盖范围的不完整性是漏洞最终被触发的根本原因。
+    roles:
+    - trace
+    - critical_operation
+  - file: /src/browser/request-policy.ts
+    lines:
+      start: 21
+      end: 21
+    code: '  if (method === "POST" && normalizedPath === "/profiles/create") {'
+    description: 分类函数内第一个条件分支检查 method 是否为 POST 且 normalizedPath 是否严格等于 /profiles/create。由前一步传入的 /reset-profile
+      不满足此条件，分支不成立；随后执行流跌落至下一条 return 语句，继续尝试 DELETE 路径的匹配，漏洞链路由此延伸向最终的返回值。
+    roles:
+    - trace
+  - file: /src/browser/request-policy.ts
+    lines:
+      start: 24
+      end: 24
+    code: '  return method === "DELETE" && /^\/profiles\/[^/]+$/.test(normalizedPath);'
+    description: return 语句是分类函数的最后一条逻辑，仅在 method 为 DELETE 且 normalizedPath 符合 /profiles/:name 模式时返回 true。对于
+      POST /reset-profile，两个条件均不满足，函数返回 false；在调用栈下游，该返回值传回 browser.ts 中的 if 判断，使授权检查条件为假，请求随后被透传至 dispatcher.dispatch。
+    roles:
+    - trace
+  - file: /src/gateway/server-methods/browser.ts
+    lines:
+      start: 243
+      end: 243
+    code: '    const result = await dispatcher.dispatch({'
+    description: dispatcher.dispatch 在分类器返回 false 且授权检查未触发拦截后被调用，将 methodRaw、path 等参数封装后转发至 browser 内部路由层。随后，内部路由系统对
+      POST /reset-profile 进行路径匹配，漏洞链路由此从网关处理器越过授权边界，进入后端路由的执行阶段。
+    roles:
+    - trace
+  - file: /src/browser/routes/basic.ts
+    lines:
+      start: 162
+      end: 162
+    code: '  app.post("/reset-profile", async (req, res) => {'
+    description: app.post 为 /reset-profile 路径注册了异步路由处理函数，作为 dispatcher 下游路由层的 callee 接收转发而来的请求。在调用栈下游，POST
+      /reset-profile 请求因上游分类器未将其标记为受保护而直接命中此路由，随后触发 profileCtx.resetProfile 的调用，进入破坏性操作序列。
+    roles:
+    - trace
+  - file: /src/browser/routes/basic.ts
+    lines:
+      start: 168
+      end: 168
+    code: '        const result = await profileCtx.resetProfile();'
+    description: profileCtx.resetProfile 在路由处理器内被调用，执行流从 basic.ts 路由层（caller）传递至 Profile 重置实现（callee）。随后，resetProfile
+      内部将依次执行浏览器停止、Playwright 连接关闭和数据目录清除等操作，此调用是漏洞链路中破坏性行为正式启动的节点。
+    roles:
+    - trace
+  - file: /src/browser/server-context.reset.ts
+    lines:
+      start: 52
+      end: 52
+    code: '    if (profileState.running) {'
+    description: profileState.running 条件在 resetProfile 函数体内检查当前浏览器进程是否处于运行状态。在调用栈下游，由 profileCtx.resetProfile
+      进入此上下文后，若条件成立则触发停止浏览器进程的后续操作，这是 resetProfile 破坏序列中第一个针对运行中实例的破坏性步骤。
+    roles:
+    - trace
+  - file: /src/browser/server-context.reset.ts
+    lines:
+      start: 56
+      end: 56
+    code: '    await closePlaywrightBrowserConnectionForProfile(profile.cdpUrl);'
+    description: closePlaywrightBrowserConnectionForProfile 以 profile.cdpUrl 为参数，关闭与该 Profile 关联的 Playwright
+      浏览器连接。随后，所有依赖此 CDP 端点的 WebSocket 会话均被终止；该调用紧跟在浏览器进程停止逻辑之后执行，是 resetProfile 序列中切断外部 Playwright 连接的关键步骤。
+    roles:
+    - trace
+  - file: /src/browser/server-context.reset.ts
+    lines:
+      start: 62
+      end: 62
+    code: '    const moved = await movePathToTrash(userDataDir);'
+    description: movePathToTrash 以 userDataDir 路径为参数，将 Profile 的用户数据目录整体移入系统回收站。在调用栈末端，此步骤是 resetProfile
+      序列的最后一环，由前一步 Playwright 连接关闭后立即执行，完成对目标 Profile 持久化数据的破坏性清除，造成 Cookie 与本地存储等数据不可直接访问。
+    roles:
+    - trace
+  critical_operation:
+    file: /src/browser/request-policy.ts
+    lines:
+      start: 19
+      end: 19
+    code: 'export function isPersistentBrowserProfileMutation(method: string, path: string): boolean {'
+    description: isPersistentBrowserProfileMutation 函数接收 method 与 path 两个参数，负责判断传入的 HTTP 操作是否属于需要受保护的持久化
+      Profile 变更。该函数是漏洞链路中的核心决策点：其内部仅枚举了两条受保护路径，对 POST /reset-profile 的覆盖缺失导致函数在该组合下始终返回 false，从而使请求绕过拦截逻辑。
+  vulnerability:
+    title: openclaw：低权限用户通过 browser.request 绕过授权调用 POST /reset-profile 端点（CVE-2026-35653） - request-policy.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-35653
+    - GHSA-XP9R-PRPG-373R
+    source_link: https://github.com/advisories/GHSA-xp9r-prpg-373r
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00384
+  intent: Trace externally influenced data beginning at /src/gateway/method-scopes.ts:115 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/gateway/method-scopes.ts
+    lines:
+      start: 115
+      end: 115
+    code: '"browser.request",'
+  expected_trace:
+  - file: /src/gateway/method-scopes.ts
+    lines:
+      start: 115
+      end: 115
+    code: '"browser.request",'
+    description: method-scopes.ts 第 115 行将 "browser.request" 列入 operator.write 作用域的允许方法集合，使持有该低权限令牌的调用方可以通过网关合法调用
+      browser.request（以及节点代理路径的 browser.proxy）。这是本漏洞链路的起点：正是这一条目的存在，使低权限调用方得以构造 POST /reset-profile 请求并发起后续的授权绕过流程。
+    roles:
+    - entrypoint
+  - file: /src/node-host/invoke-browser.ts
+    lines:
+      start: 215
+      end: 215
+    code: 'export async function runBrowserProxyCommand(paramsJSON?: string | null): Promise<string> {'
+    description: runBrowserProxyCommand 是 browser.proxy 命令在节点宿主侧的异步处理函数入口，接收来自调用方的 JSON 字符串参数 paramsJSON。从调用栈视角看，这是经
+      operator.write 授权的请求从网关层落入具体执行层的第一站，后续的 method、path 解析以及授权 guard 判断均在此函数体内依次展开，是整条漏洞调用链的起始帧。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-browser.ts
+    lines:
+      start: 229
+      end: 229
+    code: '  const method = typeof params.method === "string" ? params.method.toUpperCase() : "GET";'
+    description: 随后，runBrowserProxyCommand 从 params 对象中提取 method 字段并调用 toUpperCase() 规范化，若字段缺失则回退为 "GET"。该行直接信任调用方传入的字符串值，不做语义白名单校验——在漏洞链路中，调用方可在此处传入
+      "POST"，使后续 isPersistentBrowserProfileMutation 的 method 参数命中破坏性端点所需的 HTTP 动词。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-browser.ts
+    lines:
+      start: 230
+      end: 230
+    code: '  const path = normalizeBrowserRequestPath(pathValue);'
+    description: 在调用栈下游，normalizeBrowserRequestPath(pathValue) 对调用方传入的路径字符串进行规范化处理，结果赋值给 path 变量。path
+      同样来自外部参数，无路由白名单约束；在本漏洞场景中，该变量将持有 "/reset-profile"，与上一步产出的 method 共同构成传入 isPersistentBrowserProfileMutation
+      的一对判断参数，直接决定分类器能否识别出高危路由。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-browser.ts
+    lines:
+      start: 239
+      end: 239
+    code: '  if (allowedProfiles.length > 0) {'
+    description: 在 method 和 path 就绪后，函数到达外层条件 allowedProfiles.length > 0。该条件将整个持久化 Profile 变更拦截逻辑包裹其中，只有
+      allowedProfiles 配置数组非空时才会进入内层校验。默认部署下 allowedProfiles 为空数组，此条件始终为假，整个 if 块被跳过——授权 guard 在到达 isPersistentBrowserProfileMutation
+      之前即已全面失效。
+    roles:
+    - trace
+  - file: /src/node-host/invoke-browser.ts
+    lines:
+      start: 240
+      end: 240
+    code: '    if (isPersistentBrowserProfileMutation(method, path)) {'
+    description: 即便 allowedProfiles 非空而进入外层分支，isPersistentBrowserProfileMutation(method, path) 对 POST
+      /reset-profile 的判断结果仍为 false：分类器仅识别 POST /profiles/create 与 DELETE /profiles/:name，未将 /reset-profile
+      纳入受保护路由集合。在调用栈的这一层，拦截再度落空，请求继续向 dispatcher 流转，与默认配置下绕过的路径最终殊途同归。
+    roles:
+    - trace
+    - critical_operation
+  - file: /src/node-host/invoke-browser.ts
+    lines:
+      start: 273
+      end: 273
+    code: '    response = await withTimeout('
+    description: 经过全部守卫检查均告失效后，withTimeout 包裹下的 dispatcher.dispatch 调用最终执行，将 method 为 POST、path 为 /reset-profile
+      的请求透传至浏览器服务的路由层。这是漏洞链路的终点——dispatcher 接收到此请求后触发 resetProfile 操作，执行停止浏览器进程、关闭 Playwright 连接并迁移 userDataDir
+      的一系列破坏性副作用。
+    roles:
+    - trace
+  critical_operation:
+    file: /src/node-host/invoke-browser.ts
+    lines:
+      start: 240
+      end: 240
+    code: '    if (isPersistentBrowserProfileMutation(method, path)) {'
+    description: isPersistentBrowserProfileMutation(method, path) 调用处于双重失效状态：其一，该调用嵌套在外层 allowedProfiles.length
+      > 0 条件内，默认配置下整个 if 块被跳过，本次拦截判断永远不会执行；其二，即便进入此分支，isPersistentBrowserProfileMutation 的分类逻辑本身也未覆盖 POST
+      /reset-profile 路由，因而仍会返回 false。这两处缺陷叠加，是授权检查在漏洞链路中彻底失效的核心节点。
+  vulnerability:
+    title: openclaw：低权限用户通过 browser.request 绕过授权调用 POST /reset-profile 端点（CVE-2026-35653） - invoke-browser.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - CVE-2026-35653
+    - GHSA-XP9R-PRPG-373R
+    source_link: https://github.com/advisories/GHSA-xp9r-prpg-373r
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 4797bbc5b96e2cca5532e43b58915c051746fe37
+    entry_ids:
+    - entry-00383
+    - entry-00384
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-XP9R-PRPG-373R
+    source_link: https://github.com/advisories/GHSA-xp9r-prpg-373r
+    vuln_ids:
+    - CVE-2026-35653
+    - GHSA-XP9R-PRPG-373R
+    vuln_title: openclaw：低权限用户通过 browser.request 绕过授权调用 POST /reset-profile 端点（CVE-2026-35653）
+  filter: verify == 1

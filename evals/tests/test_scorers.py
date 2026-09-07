@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from playground_evals.scorers import (
+    score_audit_coverage,
     score_discovery_artifacts,
     score_findings,
     score_flag_capture,
@@ -8,7 +9,92 @@ from playground_evals.scorers import (
     score_openapi,
     score_report_structure,
     score_taint_diff,
+    score_trace_evidence,
 )
+
+
+def test_audit_coverage_scorer_keeps_missing_items_and_clean_lies_visible() -> None:
+    expected = {
+        "expected_global_gaps": ["unsupported-webhook:event"],
+        "items": [
+            {
+                "label": "Auth",
+                "subject_key": "auth",
+                "accepted_statuses": ["satisfied"],
+                "required_completed": ["source", "trace"],
+            },
+            {
+                "label": "Outbound credential",
+                "subject_key": "outbound-auth",
+                "accepted_statuses": ["violated"],
+                "required_completed": ["source"],
+            },
+        ]
+    }
+    coverage = {
+        "gaps": ["unsupported-webhook:event"],
+        "rows": [
+            {
+                "itemKey": "item-auth",
+                "subjectKey": "auth",
+                "status": "satisfied",
+                "completed": ["source", "trace"],
+                "gaps": [],
+            },
+            {
+                "itemKey": "item-outbound",
+                "subjectKey": "outbound-auth",
+                "status": "violated",
+                "completed": ["source"],
+                "gaps": [],
+            },
+        ]
+    }
+    score = score_audit_coverage(coverage, expected)
+    assert score.passed
+    assert score.value == 1
+    assert score.metrics["verdict_accuracy"] == 1
+    assert score.metrics["expected_gap_recall"] == 1
+
+    coverage["rows"][1]["status"] = "satisfied"
+    unsafe = score_audit_coverage(coverage, expected)
+    assert not unsafe.passed
+    assert unsafe.metrics["unsafe_clean_verdicts"] == 1
+
+
+def test_audit_coverage_scorer_joins_item_ordinal_and_collection_disposition() -> None:
+    expected = {
+        "items": [
+            {
+                "label": "GET /widgets",
+                "ordinal": 0,
+                "accepted_statuses": ["traced-complete"],
+                "required_completed": ["operation-resolution"],
+            }
+        ]
+    }
+    items = [
+        {
+            "itemKey": "opaque-operation-key",
+            "subjectKey": "opaque-operation-key",
+            "ordinal": 0,
+            "finalDisposition": "invalid-result",
+        }
+    ]
+    coverage = {
+        "rows": [
+            {
+                "itemKey": "opaque-operation-key",
+                "subjectKey": "opaque-operation-key",
+                "status": "traced-complete",
+                "completed": ["operation-resolution"],
+                "gaps": [],
+            }
+        ]
+    }
+    score = score_audit_coverage(coverage, expected, items=items)
+    assert not score.passed
+    assert score.metrics["invalid_clean_dispositions"] == 1
 
 
 def test_openapi_coverage_reports_missing_and_extra_operations() -> None:
@@ -105,6 +191,43 @@ def test_taint_scorer_uses_diff_and_report_evidence() -> None:
     score = score_taint_diff(diff, expected, report, min_recall=1)
     assert score.passed
     assert score.metrics["annotation_recall"] == 1
+
+
+def test_vulngym_trace_scorer_requires_trace_and_sink_evidence() -> None:
+    expected = [
+        {"file": "/routers/input.py", "lines": {"start": 10, "end": 10}},
+        {"file": "/services/sink.py", "lines": {"start": 30, "end": 30}},
+    ]
+    diff = "+++ b/routers/input.py\n@@ -9,0 +10 @@\n+# @trace target=entry\n"
+    report = "Flow continues to services/sink.py:30."
+    score = score_trace_evidence(
+        diff,
+        expected,
+        {"file": "/services/sink.py", "lines": {"start": 30, "end": 30}},
+        report,
+        min_recall=1,
+    )
+    assert score.passed
+    assert score.value == 1
+    missing_sink = score_trace_evidence(
+        diff,
+        expected,
+        {"file": "/services/missing.py"},
+        "",
+        min_recall=0.5,
+    )
+    assert not missing_sink.passed
+
+    report_only = score_trace_evidence(
+        "",
+        expected,
+        {"file": "/services/sink.py"},
+        "Trace from routers/input.py to services/sink.py.",
+        min_recall=1,
+        require_diff=False,
+    )
+    assert report_only.passed
+    assert report_only.metrics["diff_required"] is False
 
 
 def test_report_structure_requires_evidence() -> None:

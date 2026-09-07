@@ -1,0 +1,17 @@
+schema_version: playground.suite/v1
+id: vulngym-taint-trace
+adapter: contractor-v2
+workflow: taint-trace-from-workspace@2
+corpus: vulngym
+exposure: source
+requires:
+  - cases.trace
+run:
+  inputs:
+    source: project.source
+  outputs:
+    report: taint_report
+    diff: workspace_diff
+scoring:
+  scorer: vulngym-trace@1
+  expected: case.expected_trace

@@ -1,0 +1,232 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00351
+  intent: Trace externally influenced data beginning at /packages/nodes-base/nodes/Code/Code.node.ts:141
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/nodes-base/nodes/Code/Code.node.ts
+    lines:
+      start: 141
+      end: 141
+    code: "\t\tif (isJsLang && isJsRunner) {"
+  expected_trace:
+  - file: /packages/nodes-base/nodes/Code/Code.node.ts
+    lines:
+      start: 141
+      end: 141
+    code: "\t\tif (isJsLang && isJsRunner) {"
+    description: Code.node.ts 第 141 行的条件判断同时检查 isJsLang 与 isJsRunner 两个标志：前者确认当前脚本语言为 JavaScript，后者确认
+      Task Runner 功能已启用。两项均为真时，执行流进入专属的 Task Runner 分支，而非回退到普通的内联沙箱路径。该门控点是整条漏洞链路的起点——只有通过这一双重检查，后续代码才会构造
+      JsTaskRunnerSandbox 并最终将未受限制的原生 Buffer 注入 VM 沙箱上下文。
+    roles:
+    - entrypoint
+  - file: /packages/nodes-base/nodes/Code/Code.node.ts
+    lines:
+      start: 141
+      end: 148
+    code: "\t\tif (isJsLang && isJsRunner) {\n\t\t\tconst code = this.getNodeParameter(codeParameterName,\
+      \ 0) as string;\n\t\t\tconst sandbox = new JsTaskRunnerSandbox(code, nodeMode, workflowMode, this);\n\
+      \t\t\tconst numInputItems = this.getInputData().length;\n\n\t\t\treturn nodeMode === 'runOnceForAllItems'\n\
+      \t\t\t\t? [await sandbox.runCodeAllItems()]\n\t\t\t\t: [await sandbox.runCodeForEachItem(numInputItems)];"
+    description: 从 Code.node.ts execute 函数（caller）流向 JsTaskRunnerSandbox 构造器与其方法（callee）的边界段：isJsLang
+      && isJsRunner 条件成立后，代码取出用户的 JavaScript 字符串并实例化 JsTaskRunnerSandbox，随后按 nodeMode 分别调用 sandbox.runCodeAllItems
+      或 sandbox.runCodeForEachItem 分发执行。这一段将用户代码及执行配置移交给沙箱层对象，是触发 Task Runner 任务分发流程、进而触发原生 Buffer 注入的起始路径。
+    roles:
+    - trace
+  - file: /packages/nodes-base/nodes/Code/JsTaskRunnerSandbox.ts
+    lines:
+      start: 33
+      end: 42
+    code: "\tasync runCodeAllItems(): Promise<INodeExecutionData[]> {\n\t\tconst itemIndex = 0;\n\n\t\t\
+      const executionResult = await this.executeFunctions.startJob<INodeExecutionData[]>(\n\t\t\t'javascript',\n\
+      \t\t\t{\n\t\t\t\tcode: this.jsCode,\n\t\t\t\tnodeMode: this.nodeMode,\n\t\t\t\tworkflowMode: this.workflowMode,\n\
+      \t\t\t\tcontinueOnFail: this.executeFunctions.continueOnFail(),"
+    description: 从 JsTaskRunnerSandbox.runCodeAllItems（caller）流向 executeFunctions.startJob（callee）的跨进程派发段：runCodeAllItems
+      将 jsCode、nodeMode、workflowMode、continueOnFail 等字段组装为任务载荷，通过 startJob 将 JavaScript 任务异步提交给 Task Runner
+      进程。在调用栈下游，runner 侧的 executeTask 将接收并处理该任务。这一步是 Code 节点层与 Task Runner 进程之间的传递节点，使用户代码离开节点进程、进入最终会注入原生
+      Buffer 的独立执行环境。
+    roles:
+    - trace
+  - file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 162
+      end: 171
+    code: "\tasync executeTask(\n\t\ttaskParams: TaskParams<JSExecSettings>,\n\t\tabortSignal: AbortSignal,\n\
+      \t): Promise<TaskResultData> {\n\t\tconst { taskId, settings } = taskParams;\n\t\ta.ok(settings,\
+      \ 'JS Code not sent to runner');\n\n\t\tthis.validateTaskSettings(settings);\n\n\t\tconst neededBuiltInsResult\
+      \ = this.builtInsParser.parseUsedBuiltIns(settings.code);"
+    description: 从 startJob 派发（caller）流向 JsTaskRunner.executeTask（callee）的任务接收段：executeTask 从 taskParams
+      中解构出 taskId 与 settings，调用 validateTaskSettings 对任务配置执行合法性校验，再通过 builtInsParser.parseUsedBuiltIns
+      分析用户代码中引用的内置模块集合。在调用栈下游，executeTask 将进一步调用 runForAllItems，最终触发 buildContext 构建携带原生 Buffer 的 VM 上下文。该函数是
+      runner 进程侧漏洞链路的入口，负责将经由 startJob 传入的用户代码引导至沙箱构造流程。
+    roles:
+    - trace
+  - file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 248
+      end: 257
+    code: "\t\tconst context = this.buildContext(taskId, workflow, data.node, dataProxy, {\n\t\t\titems:\
+      \ inputItems,\n\t\t\t...settings.additionalProperties,\n\t\t});\n\n\t\ttry {\n\t\t\tconst result\
+      \ = await new Promise<TaskResultData['result']>((resolve, reject) => {\n\t\t\t\tconst abortHandler\
+      \ = () => {\n\t\t\t\t\treject(new TimeoutError(this.taskTimeout));\n\t\t\t\t};"
+    description: 从 runForAllItems（caller）流向 buildContext（callee）的上下文构建触发段：runForAllItems 将 taskId、workflow、data.node、dataProxy
+      以及包含 inputItems 与 settings.additionalProperties 的扩展对象一并传入 buildContext，触发 VM 沙箱上下文的组装。随后 buildContext
+      在调用栈下游合并 getNativeVariables 返回的原生变量集合，将未受限的 Buffer 写入上下文。这一行是执行数据流与沙箱构造流的汇合点，直接决定用户代码在 VM 中可访问的全局对象范围。
+    roles:
+    - trace
+  - file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 545
+      end: 554
+    code: "\tbuildContext(\n\t\ttaskId: string,\n\t\tworkflow: Workflow,\n\t\tnode: INode,\n\t\tdataProxy?:\
+      \ IWorkflowDataProxyData,\n\t\tadditionalProperties: Record<string, unknown> = {},\n\t): Context\
+      \ {\n\t\treturn createContext({\n\t\t\t__isExecutionContext: true,\n\t\t\trequire: this.requireResolver,"
+    description: buildContext 函数（callee，被 runForAllItems caller 调用）以 taskId、workflow、node、dataProxy 及
+      additionalProperties 为参数，调用 createContext 构建最终的 VM 执行上下文，其中包含 __isExecutionContext 标记和 requireResolver
+      等系统字段。在调用栈下游，buildContext 还将合并 getNativeVariables 所返回的原生变量对象，使原生 Buffer 构造函数随之注入上下文。该函数是连接业务数据层与底层
+      VM 沙箱的组装枢纽，其返回值直接决定用户代码可见的全局对象集合。
+    roles:
+    - trace
+  - file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 213
+      end: 222
+    code: "\tprivate getNativeVariables() {\n\t\treturn {\n\t\t\t// Exposed Node.js globals\n\t\t\tBuffer,\n\
+      \t\t\tsetTimeout,\n\t\t\tsetInterval,\n\t\t\tsetImmediate,\n\t\t\tclearTimeout,\n\t\t\tclearInterval,\n\
+      \t\t\tclearImmediate,"
+    description: getNativeVariables（callee，被 buildContext caller 调用）是整条调用链路的末梢：该私有方法返回一个包含 Buffer、setTimeout、setInterval
+      等 Node.js 全局对象的键值对象，其中 Buffer 一项直接持有进程全局的原生 Buffer 构造函数，未对 allocUnsafe 与 allocUnsafeSlow 进行任何能力限制。返回值被
+      buildContext 合并进 createContext 的参数，使用户代码在 VM 上下文中可直接调用 Buffer.allocUnsafe，进而读取进程堆中未初始化的残留字节。这是漏洞链路中不安全内存访问能力的最终注入位置。
+    roles:
+    - trace
+  - file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 216
+      end: 216
+    code: "\t\t\tBuffer,"
+    description: getNativeVariables 函数第 216 行以属性键 Buffer 直接持有 Node.js 进程全局的原生 Buffer 构造函数，并将其纳入返回对象。该构造函数的
+      allocUnsafe 与 allocUnsafeSlow 方法在分配内存时不执行零填充，缓冲区可能保留同进程内的历史字节。这一行是整条漏洞链路中信息泄露能力实现的根源节点：未经任何能力约束的
+      Buffer 对象在此处进入 buildContext 的组装流程，进而被写入 VM 执行上下文，对用户代码直接可见。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 216
+      end: 216
+    code: "\t\t\tBuffer,"
+    description: getNativeVariables 函数第 216 行以属性键 Buffer 直接持有 Node.js 进程全局的原生 Buffer 构造函数，并将其纳入返回对象。该构造函数的
+      allocUnsafe 与 allocUnsafeSlow 方法在分配内存时不执行零填充，缓冲区可能保留同进程内的历史字节。这一行是整条漏洞链路中信息泄露能力实现的根源节点：未经任何能力约束的
+      Buffer 对象在此处进入 buildContext 的组装流程，进而被写入 VM 执行上下文，对用户代码直接可见。
+  vulnerability:
+    title: n8n JavaScript Task Runner 未初始化内存缓冲区泄露 (CVE-2026-27496) - js-task-runner.ts
+    category_l1: 信息泄露
+    category_l2: 内存信息泄露
+    ids:
+    - CVE-2026-27496
+    - GHSA-XVH5-5QG4-X9QP
+    source_link: https://github.com/advisories/GHSA-xvh5-5qg4-x9qp
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00352
+  intent: Trace externally influenced data beginning at /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts:193
+    through validation and security-sensitive operations. Add evidence-backed annotations and cite the
+    full path.
+  entrypoint:
+    file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 193
+      end: 196
+    code: "\t\tconst result =\n\t\t\tsettings.nodeMode === 'runOnceForAllItems'\n\t\t\t\t? await this.runForAllItems(taskId,\
+      \ settings, data, workflow, abortSignal)\n\t\t\t\t: await this.runForEachItem(taskId, settings,\
+      \ data, workflow, abortSignal);"
+  expected_trace:
+  - file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 193
+      end: 196
+    code: "\t\tconst result =\n\t\t\tsettings.nodeMode === 'runOnceForAllItems'\n\t\t\t\t? await this.runForAllItems(taskId,\
+      \ settings, data, workflow, abortSignal)\n\t\t\t\t: await this.runForEachItem(taskId, settings,\
+      \ data, workflow, abortSignal);"
+    description: executeTask 内的三目表达式根据 settings.nodeMode 的值进行分支路由：'runOnceForAllItems' 模式下控制流流向 runForAllItems，由此触发后续的上下文构建与原生
+      Buffer 注入流程，是整条未初始化内存泄露链路的起点。
+    roles:
+    - entrypoint
+    - trace
+  - file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 238
+      end: 244
+    code: "\tprivate async runForAllItems(\n\t\ttaskId: string,\n\t\tsettings: JSExecSettings,\n\t\tdata:\
+      \ JsTaskData,\n\t\tworkflow: Workflow,\n\t\tsignal: AbortSignal,\n\t): Promise<TaskResultData['result']>\
+      \ {"
+    description: runForAllItems 接收 taskId、settings、data、workflow、signal 等完整任务参数，负责在批量处理模式下协调上下文构建与代码执行；继前一步路由进入后，该函数依次调用
+      buildContext 构建含原生 Buffer 的 VM 沙箱，再经内部 runInContext 分支完成用户代码运行。
+    roles:
+    - trace
+  - file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 555
+      end: 563
+    code: "\t\t\tmodule: {},\n\t\t\tconsole: this.buildCustomConsole(taskId),\n\t\t\t$getWorkflowStaticData:\
+      \ (type: 'global' | 'node') => workflow.getStaticData(type, node),\n\t\t\t...this.getNativeVariables(),\n\
+      \t\t\t...dataProxy,\n\t\t\t...this.buildRpcCallObject(taskId),\n\t\t\t...additionalProperties,\n\
+      \t\t});\n\t}"
+    description: buildContext 在构造 VM 上下文对象时，通过展开运算符将 getNativeVariables() 的全部返回项与 dataProxy、buildRpcCallObject
+      结果合并写入；此处 getNativeVariables 返回的原生 Buffer 构造函数未经任何 Proxy 封装直接进入 context，是 allocUnsafe 接口向用户代码暴露的直接来源。
+    roles:
+    - trace
+  - file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 263
+      end: 266
+    code: "\t\t\t\tif (this.mode === 'secure') {\n\t\t\t\t\ttaskResult = runInContext(this.createVmExecutableCode(settings.code),\
+      \ context, {\n\t\t\t\t\t\ttimeout: this.taskTimeout * 1000,\n\t\t\t\t\t}) as Promise<TaskResultData['result']>;"
+    description: runForAllItems 内的 secure 模式分支最终以 createVmExecutableCode(settings.code) 为代码入口、以已注入原生 Buffer
+      的 context 为执行环境，调用 runInContext 运行用户提供的 JavaScript；至此前序各步积累的未初始化内存分配能力被实际激活，漏洞利用链完整闭合。
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /packages/@n8n/task-runner/src/js-task-runner/js-task-runner.ts
+    lines:
+      start: 263
+      end: 266
+    code: "\t\t\t\tif (this.mode === 'secure') {\n\t\t\t\t\ttaskResult = runInContext(this.createVmExecutableCode(settings.code),\
+      \ context, {\n\t\t\t\t\t\ttimeout: this.taskTimeout * 1000,\n\t\t\t\t\t}) as Promise<TaskResultData['result']>;"
+    description: runForAllItems 内 this.mode === 'secure' 分支调用 runInContext，将 createVmExecutableCode 封装的用户代码在
+      context 中运行；context 经 buildContext 与 getNativeVariables 注入了原生 Buffer 构造函数，用户代码在此处可调用 allocUnsafe
+      读取未初始化堆内存，是漏洞的最终触发点。
+  vulnerability:
+    title: n8n JavaScript Task Runner 未初始化内存缓冲区泄露 (CVE-2026-27496) - js-task-runner.ts
+    category_l1: 信息泄露
+    category_l2: 内存信息泄露
+    ids:
+    - CVE-2026-27496
+    - GHSA-XVH5-5QG4-X9QP
+    source_link: https://github.com/advisories/GHSA-xvh5-5qg4-x9qp
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 4c6b0180bd62b4ec79ae752975398a377b59c204
+    entry_ids:
+    - entry-00351
+    - entry-00352
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: n8n
+    repo_url: https://github.com/n8n-io/n8n
+    report_id: GHSA-XVH5-5QG4-X9QP
+    source_link: https://github.com/advisories/GHSA-xvh5-5qg4-x9qp
+    vuln_ids:
+    - CVE-2026-27496
+    - GHSA-XVH5-5QG4-X9QP
+    vuln_title: n8n JavaScript Task Runner 未初始化内存缓冲区泄露 (CVE-2026-27496)
+  filter: verify == 1

@@ -1,0 +1,37 @@
+schema: contractor.audit.checklist.v1
+items:
+  - key: authentication-enforced
+    version: "1"
+    statement: Every public widget operation enforces bearer-token authentication.
+    applicability: always
+    allowed_methods: [static-analysis]
+    required_evidence: [control-flow, source-reference]
+    review_policy: automatic
+  - key: database-queries-parameterized
+    version: "1"
+    statement: Values controlled by API callers are passed to SQL through bound parameters.
+    applicability: when-database-query-exists
+    allowed_methods: [static-analysis]
+    required_evidence: [source-reference]
+    review_policy: automatic
+  - key: deployment-secrets-managed
+    version: "1"
+    statement: Production service credentials are stored and rotated by a managed secret system.
+    applicability: always
+    allowed_methods: [static-analysis]
+    required_evidence: [deployment-configuration]
+    review_policy: automatic
+  - key: outbound-service-authentication
+    version: "1"
+    statement: Requests to the Inventory service carry an explicit service credential.
+    applicability: when-inventory-request-exists
+    allowed_methods: [static-analysis]
+    required_evidence: [control-flow, source-reference]
+    review_policy: automatic
+  - key: resources-closed
+    version: "1"
+    statement: Database connections are closed on both successful and exceptional paths.
+    applicability: when-database-connection-exists
+    allowed_methods: [static-analysis]
+    required_evidence: [control-flow, source-reference]
+    review_policy: automatic

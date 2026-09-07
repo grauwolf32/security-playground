@@ -1,0 +1,195 @@
+schema_version: playground.cases/v1
+kind: trace
+cases:
+- id: entry-00251
+  intent: Trace externally influenced data beginning at /src/auto-reply/command-auth.ts:218 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/auto-reply/command-auth.ts
+    lines:
+      start: 218
+      end: 218
+    code: 'export function resolveCommandAuthorization(params: {'
+  expected_trace:
+  - file: /src/auto-reply/command-auth.ts
+    lines:
+      start: 218
+      end: 218
+    code: 'export function resolveCommandAuthorization(params: {'
+    description: resolveCommandAuthorization is the public authorization entry point that accepts a MsgContext
+      whose ctx.From field may represent a group channel or conversation identifier rather than an individual
+      sender. The function initiates the full sender-authorization pipeline, making it the intake boundary
+      where conversation-scoped identifiers can enter and propagate through sender-identity evaluation.
+    roles:
+    - entrypoint
+  - file: /src/auto-reply/command-auth.ts
+    lines:
+      start: 226
+      end: 226
+    code: '  const from = (ctx.From ?? "").trim();'
+    description: from is initialized by extracting ctx.From from the incoming message context and trimming
+      whitespace. At this first trace step, a conversation or group channel identifier — such as a WhatsApp
+      @g.us JID or a Discord channel reference — is captured into the local variable from, beginning its
+      path toward sender-identity evaluation further downstream in the call chain.
+    roles:
+    - trace
+  - file: /src/auto-reply/command-auth.ts
+    lines:
+      start: 290
+      end: 290
+    code: '  const senderCandidates = resolveSenderCandidates({'
+    description: resolveSenderCandidates is called with from — holding the untrusted ctx.From value —
+      alongside genuine sender identifiers such as senderId and senderE164. This call transfers the conversation-shaped
+      value into the candidate-building subroutine, extending the taint flow one level deeper toward the
+      candidate list that will be matched against the allowlist.
+    roles:
+    - trace
+  - file: /src/auto-reply/command-auth.ts
+    lines:
+      start: 204
+      end: 204
+    code: '  pushCandidate(params.from);'
+    description: Inside resolveSenderCandidates, pushCandidate appends params.from to the candidates array
+      unconditionally, without checking whether the value is a personal sender or a conversation container.
+      No guard restricts from to direct-message contexts here, allowing conversation identifiers to pollute
+      the candidate list that will subsequently be matched against commandsAllowFromList.
+    roles:
+    - trace
+  - file: /src/auto-reply/command-auth.ts
+    lines:
+      start: 325
+      end: 325
+    code: '      ? senderCandidates.find((candidate) => commandsAllowFromList.includes(candidate))'
+    description: senderCandidates.find iterates the tainted candidate list — including the conversation
+      identifier pushed by pushCandidate — and checks each entry against commandsAllowFromList. Downstream
+      from the unconditional push, this find call is where a conversation-shaped identifier can produce
+      a non-null match, serving as the penultimate step before the authorization flag is set.
+    roles:
+    - trace
+  - file: /src/auto-reply/command-auth.ts
+    lines:
+      start: 328
+      end: 328
+    code: '    isAuthorizedSender = commandsAllowAll || Boolean(matchedCommandsAllowFrom);'
+    description: As the final node in the trace chain, matchedCommandsAllowFrom — the tainted match returned
+      by the preceding find call — is coerced to boolean and combined with commandsAllowAll to write isAuthorizedSender.
+      This step converts a conversation-identifier match into an affirmative authorization decision, completing
+      the privilege bypass for all members of the matched conversation.
+    roles:
+    - trace
+    - critical_operation
+  critical_operation:
+    file: /src/auto-reply/command-auth.ts
+    lines:
+      start: 328
+      end: 328
+    code: '    isAuthorizedSender = commandsAllowAll || Boolean(matchedCommandsAllowFrom);'
+    description: 'isAuthorizedSender is set by OR-ing commandsAllowAll with the boolean coercion of matchedCommandsAllowFrom.
+      Because matchedCommandsAllowFrom may derive from a candidate list containing conversation-shaped
+      identifiers from ctx.From, this assignment materializes the authorization bypass: any participant
+      in a matched conversation is incorrectly granted command execution rights.'
+  vulnerability:
+    title: openclaw commands.allowFrom 授权绕过：ctx.From 会话标识被误认为发送者身份 - command-auth.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - GHSA-2CH6-X3G4-7759
+    source_link: https://github.com/advisories/GHSA-2ch6-x3g4-7759
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+- id: entry-00252
+  intent: Trace externally influenced data beginning at /src/auto-reply/command-auth.ts:218 through validation
+    and security-sensitive operations. Add evidence-backed annotations and cite the full path.
+  entrypoint:
+    file: /src/auto-reply/command-auth.ts
+    lines:
+      start: 218
+      end: 218
+    code: 'export function resolveCommandAuthorization(params: {'
+  expected_trace:
+  - file: /src/auto-reply/command-auth.ts
+    lines:
+      start: 218
+      end: 218
+    code: 'export function resolveCommandAuthorization(params: {'
+    description: resolveCommandAuthorization 是指令鉴权流程的顶层入口，接收包含 providerId、from、senderId 等字段的消息上下文，内部先调用
+      resolveSenderCandidates 构建发送者候选列表，再与 commandsAllowFrom 配置比对以决定是否放行。在 WhatsApp 群组等多人会话场景下，senderId
+      可能为空，使 from（群组 JID）成为唯一候选，为后续授权绕过创造条件。
+    roles:
+    - entrypoint
+  - file: /src/auto-reply/command-auth.ts
+    lines:
+      start: 197
+      end: 197
+    code: if (params.providerId === "whatsapp") {
+    description: resolveSenderCandidates 在此处检测渠道类型为 whatsapp，随即将 params.senderE164 与 params.senderId 推入候选列表。此分支是漏洞传播链路的首个环节：在
+      WhatsApp 群组场景中两个字段均可能为空，执行后候选列表仍为空，流程随后进入通用兜底逻辑，为 params.from（群组 JID）的混入埋下伏笔。
+    roles:
+    - trace
+  - file: /src/auto-reply/command-auth.ts
+    lines:
+      start: 204
+      end: 204
+    code: pushCandidate(params.from);
+    description: pushCandidate 在此处将 params.from 无条件追加进发送者候选列表，是漏洞的核心缺陷所在。在多人会话场景下 params.from 持有群组 JID（如
+      @g.us 格式）而非个人身份标识；此处缺乏对 from 是否属于会话型标识的检测，使群组 ID 以合法候选的身份流向随后的 allowFrom 匹配环节。
+    roles:
+    - trace
+  - file: /src/auto-reply/command-auth.ts
+    lines:
+      start: 325
+      end: 325
+    code: '    const matchedCommandsAllowFrom = commandsAllowFromList.length'
+    description: matchedCommandsAllowFrom 在调用栈下游承接 resolveSenderCandidates 的输出，通过遍历 senderCandidates 检查是否有元素命中
+      commandsAllowFromList。随后当唯一候选为群组 JID 且 allowFrom 配置恰好包含该 JID 时，匹配成功，非空结果随即传入 isAuthorizedSender
+      的最终赋值表达式，完成越权链路的倒数第二步。
+    roles:
+    - trace
+  - file: /src/auto-reply/command-auth.ts
+    lines:
+      start: 328
+      end: 328
+    code: isAuthorizedSender = commandsAllowAll || Boolean(matchedCommandsAllowFrom);
+    description: isAuthorizedSender 的赋值是整条授权绕过链路的终点：commandsAllowAll 为真时直接放行，否则取 matchedCommandsAllowFrom
+      的布尔值。在调用栈上游，senderCandidates 已混入群组 JID 且匹配命中后，matchedCommandsAllowFrom 为非空，此处 Boolean() 求值为 true，使
+      isAuthorizedSender 置位，会话内所有成员获得本应受限的命令执行权限。
+    roles:
+    - critical_operation
+  critical_operation:
+    file: /src/auto-reply/command-auth.ts
+    lines:
+      start: 328
+      end: 328
+    code: isAuthorizedSender = commandsAllowAll || Boolean(matchedCommandsAllowFrom);
+    description: isAuthorizedSender 的赋值是整条授权绕过链路的终点：commandsAllowAll 为真时直接放行，否则取 matchedCommandsAllowFrom
+      的布尔值。在调用栈上游，senderCandidates 已混入群组 JID 且匹配命中后，matchedCommandsAllowFrom 为非空，此处 Boolean() 求值为 true，使
+      isAuthorizedSender 置位，会话内所有成员获得本应受限的命令执行权限。
+  vulnerability:
+    title: openclaw commands.allowFrom 授权绕过：ctx.From 会话标识被误认为发送者身份 - command-auth.ts
+    category_l1: 业务逻辑
+    category_l2: BL-AUTHZ-BROKEN(授权逻辑错误)
+    ids:
+    - GHSA-2CH6-X3G4-7759
+    source_link: https://github.com/advisories/GHSA-2ch6-x3g4-7759
+    origin: GitHub Advisory Database (reviewed)
+  annotation_compatible: true
+  min_recall: 0.5
+provenance:
+  corpus: vulngym
+  revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  report:
+    commit: 223d7dc23d73bdddd7d221d7ddbecafe5d03bfcb
+    entry_ids:
+    - entry-00251
+    - entry-00252
+    num_entries: 2
+    origin: GitHub Advisory Database (reviewed)
+    project: openclaw
+    repo_url: https://github.com/openclaw/openclaw
+    report_id: GHSA-2CH6-X3G4-7759
+    source_link: https://github.com/advisories/GHSA-2ch6-x3g4-7759
+    vuln_ids:
+    - GHSA-2CH6-X3G4-7759
+    vuln_title: openclaw commands.allowFrom 授权绕过：ctx.From 会话标识被误认为发送者身份
+  filter: verify == 1

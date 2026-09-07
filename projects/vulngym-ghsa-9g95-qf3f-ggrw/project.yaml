@@ -1,0 +1,37 @@
+schema_version: playground.project/v1
+id: vulngym-ghsa-9g95-qf3f-ggrw
+name: VulnGym GHSA-9G95-QF3F-GGRW
+description: Human-verified VulnGym trace case for n8n at an immutable vulnerable revision.
+source:
+  kind: git-repository
+  url: https://github.com/n8n-io/n8n
+  revision: 4bb3552d8a0c57b65571f06bdd976bb7431e81b2
+  sparse_paths:
+  - packages/nodes-base/nodes/Git/Git.node.ts
+metadata:
+  language: typescript
+  framework: upstream-project
+  benchmark: vulngym
+  advisory: GHSA-9G95-QF3F-GGRW
+  vulnerability_ids:
+  - CVE-2026-25053
+  - GHSA-9G95-QF3F-GGRW
+  upstream_project: n8n
+  repo_url: https://github.com/n8n-io/n8n
+  commit_sha: 4bb3552d8a0c57b65571f06bdd976bb7431e81b2
+  verified_entries: 3
+cases:
+  trace: cases/trace.yaml
+tracks:
+- vulngym
+- taint-trace
+provenance:
+  fixture_revision: cd69f7e163e08485ab5496115ae03439cda6e27e
+  source_revision: 4bb3552d8a0c57b65571f06bdd976bb7431e81b2
+  source_path: data/entries.jsonl
+  report_id: GHSA-9G95-QF3F-GGRW
+  entry_ids:
+  - entry-00107
+  - entry-00108
+  - entry-00109
+  license: CC-BY-4.0
