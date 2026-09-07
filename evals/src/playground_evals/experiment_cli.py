@@ -23,6 +23,7 @@ from .adapters.bindings import (
 from .adapters.contractor import ContractorAdapter
 from .adapters.recorded import RecordedAdapter, RecordedFixture
 from .contractor_v2 import ContractorV2Client
+from .errors import ContractorError
 from .experiment_targets import RecordedTargetService
 from .experiments import ExperimentRunner, freeze_plan, write_bundle
 from .formats import (
@@ -68,6 +69,20 @@ ENVIRONMENT = obj(
         "schema_version": {"const": "playground.execution-environment/v1"},
         "connections": mapping(CONNECTION),
         "scorers": {"type": "object", "additionalProperties": SCORER, "maxProperties": 128},
+        "publisher_connections": mapping(
+            {
+                "oneOf": [
+                    obj(
+                        {"provider": {"const": "contractor@1"}, "api_url": TEXT, "token_env": TEXT},
+                        ("provider", "api_url", "token_env"),
+                    ),
+                    obj(
+                        {"provider": {"const": "local@1"}, "root": TEXT, "owner_id": TEXT},
+                        ("provider", "root", "owner_id"),
+                    ),
+                ]
+            }
+        ),
         "recorded_targets": {"type": "boolean"},
         "builtin_scorers": {"type": "array", "items": TEXT, "uniqueItems": True, "maxItems": 128},
     },
@@ -95,6 +110,13 @@ def add_commands(commands) -> None:
     comparison.add_argument("--plan", type=Path, required=True)
     comparison.add_argument("--selection", type=Path, required=True)
     comparison.add_argument("--environment", type=Path, required=True)
+
+    publication = actions.add_parser("publish", help="publish or resume safe projections only")
+    publication.add_argument("--plan", type=Path, required=True)
+    publication.add_argument("--selection", type=Path, required=True)
+    publication.add_argument("--environment", type=Path, required=True)
+    publication.add_argument("--project", required=True)
+    publication.add_argument("--initialize-local", action="store_true")
 
 
 def read_file(root: Path, resource: str, *, limit=MAX_BLOB_BYTES) -> bytes:
@@ -244,8 +266,10 @@ def command(arguments: argparse.Namespace) -> int:
             registrations, adapters, targets = environment(
                 arguments.environment,
                 stack,
-                resolve_connections=arguments.experiment_command != "compare",
+                resolve_connections=arguments.experiment_command not in {"compare", "publish"},
             )
+            if arguments.experiment_command == "publish":
+                return publish_command(arguments, registrations, stack)
             if arguments.experiment_command == "compare":
                 return compare_command(arguments, registrations)
             if arguments.experiment_command == "plan":
@@ -291,6 +315,12 @@ def command(arguments: argparse.Namespace) -> int:
             ).run()
             print(json.dumps(result, sort_keys=True))
             return 0 if result["status"] == "complete" else 1
+    except ContractorError:
+        print(
+            "error: publication_unavailable: provider operation failed; "
+            "retained intent can be resumed",
+            file=sys.stderr,
+        )
     except FormatError as error:
         print(f"error: {error}", file=sys.stderr)
     except (OSError, ValueError, TypeError, KeyError):
@@ -360,3 +390,69 @@ def compare_command(arguments, registrations):
         )
     )
     return 0 if value.record.data["conclusion"] == "pass" else 1
+
+
+def publish_command(arguments, registrations, stack):
+    from .experiments import load_bundle_resources
+    from .formats import _owned_schema
+    from .publishers import ContractorPublisher, LocalPublisher, Publication
+
+    plan = arguments.plan.absolute()
+    selection = arguments.selection.absolute()
+    chosen = parse_bytes(read_file(selection.parent, selection.name, limit=MAX_DOCUMENT_BYTES))
+    _owned_schema(
+        chosen,
+        obj(
+            {
+                "plan_sha256": TEXT,
+                "record_refs": {"type": "array", "items": REF, "maxItems": 10000},
+            },
+            ("plan_sha256", "record_refs"),
+        ),
+    )
+    env_path = arguments.environment.absolute()
+    config = parse_bytes(read_file(env_path.parent, env_path.name, limit=MAX_DOCUMENT_BYTES))
+    with Journal(plan.parent) as journal:
+        raw = read_file(plan.parent, plan.name, limit=MAX_DOCUMENT_BYTES)
+        record = load_document(raw)
+        require(record.data["schema_version"] == "playground.plan/v1", "expected frozen plan")
+        require(
+            chosen["plan_sha256"] == record.sha256,
+            "publication selected another plan",
+            "pin_mismatch",
+        )
+        policy = record.data["publication"]
+        entry = config.get("publisher_connections", {}).get(policy["connection"])
+        require(
+            entry is not None and entry["provider"] == policy["provider"],
+            "explicit publisher connection is missing",
+            "connection_unavailable",
+        )
+        if entry["provider"] == "local@1":
+            root = (env_path.parent / entry["root"]).absolute()
+            require(root.resolve() != journal.root, "publication destination is the private bundle")
+            publisher = LocalPublisher(
+                root, policy["connection"], arguments.project, entry["owner_id"]
+            )
+            if arguments.initialize_local:
+                publisher.initialize()
+        else:
+            require(not arguments.initialize_local, "local initialization needs a local publisher")
+            require(
+                entry["token_env"] in os.environ,
+                "publisher token is unavailable",
+                "connection_unavailable",
+            )
+            client = stack.enter_context(
+                ContractorV2Client(entry["api_url"], os.environ[entry["token_env"]])
+            )
+            publisher = ContractorPublisher(client, policy["connection"], arguments.project)
+        result = Publication(journal, publisher).run(
+            plan_ref={"resource": plan.name, "sha256": record.sha256},
+            record_refs=chosen["record_refs"],
+            resources=load_bundle_resources(journal),
+            registrations=registrations,
+            observed_at=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        )
+    print(json.dumps(result, sort_keys=True))
+    return 0

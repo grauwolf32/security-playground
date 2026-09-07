@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Iterable
 from typing import Any
@@ -122,18 +123,56 @@ class ContractorV2Client:
         # to the already-created immutable binding when the Run is created.
         return {"namespace": namespace, "name": name}
 
+    def cas_project_artifact(
+        self,
+        project_id: str,
+        *,
+        namespace: str,
+        name: str,
+        media_type: str,
+        data: bytes,
+        expected_revision: str | None,
+    ) -> dict[str, str]:
+        """Write one exact artifact CAS; conflicts remain explicit to the caller."""
+        if expected_revision is not None and not expected_revision:
+            raise ContractorError("artifact CAS requires a nonempty exact revision")
+        headers = {"Content-Type": media_type}
+        headers["If-None-Match" if expected_revision is None else "If-Match"] = (
+            "*" if expected_revision is None else json.dumps(expected_revision)
+        )
+        response = self._request(
+            "PUT",
+            f"/v1/projects/{_segment(project_id)}/artifacts/{_segment(namespace)}/{_segment(name)}",
+            content=data,
+            headers=headers,
+            expected={200, 201},
+        )
+        artifact = self._json_object(response).get("artifact")
+        if (
+            not isinstance(artifact, dict)
+            or artifact.get("namespace") != namespace
+            or artifact.get("name") != name
+            or not isinstance(artifact.get("revision"), str)
+            or not artifact["revision"]
+        ):
+            raise ContractorError("artifact CAS returned a different or inexact identity")
+        return {key: artifact[key] for key in ("namespace", "name", "revision")}
+
     def get_project_artifact_metadata(
         self,
         project_id: str,
         *,
         namespace: str,
         name: str,
+        revision: str | None = None,
     ) -> dict[str, Any]:
         path = (
             f"/v1/projects/{_segment(project_id)}/artifacts/"
             f"{_segment(namespace)}/{_segment(name)}/metadata"
         )
-        response = self._request("GET", path, expected={200})
+        response = self._request(
+            "GET", path, params={"revision": revision} if revision else None, expected={200}
+        )
         return self._json_object(response)
 
     def download_project_artifact(
