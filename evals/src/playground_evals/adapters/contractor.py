@@ -242,6 +242,8 @@ class ContractorAdapter:
         files = [
             Path(__file__),
             Path(__file__).with_name("contractor_usage.py"),
+            Path(__file__).with_name("audit_normalization.py"),
+            Path(__file__).parents[1] / "scorers" / "audit.py",
             Path(__file__).with_name("bindings.py"),
             Path(__file__).with_name("base.py"),
             Path(__file__).parents[1] / "contractor_v2.py",
@@ -640,8 +642,28 @@ class ContractorAdapter:
                             "output_missing",
                         )
                         payload = {"items": observation.private["items"]}
-                    elif kind == "audit_coverage":
+                    elif kind in {"audit_coverage", "audit_coverage_normalized"}:
                         payload = self.client.get_audit_coverage(primary["id"])
+                        if kind == "audit_coverage_normalized":
+                            from .audit_normalization import normalize_coverage
+
+                            require(
+                                "items" in observation.private,
+                                "Audit items unavailable",
+                                "output_missing",
+                            )
+                            source = json_bytes(payload)
+                            locator = f"private/coverage/{digest(source)[7:]}.json"
+                            resources[locator] = source
+                            evidence.append(
+                                {
+                                    "id": f"ref-{len(evidence)}",
+                                    "kind": "provider-projection",
+                                    "blob": retain(locator, source, "application/json"),
+                                    "location": None,
+                                }
+                            )
+                            payload = normalize_coverage(payload, observation.private["items"])
                     else:
                         payload = self.client.get_audit_report(primary["id"])
                     raw, media_type = json_bytes(payload), "application/json"

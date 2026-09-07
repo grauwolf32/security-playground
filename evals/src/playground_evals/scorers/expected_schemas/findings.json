@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "playground.findings/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "findings"],
+  "properties": {
+    "schema_version": {"const": "playground.findings/v1"},
+    "findings": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/finding"}
+    },
+    "provenance": {"type": "object", "additionalProperties": true}
+  },
+  "$defs": {
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "expectation", "vulnerability_class", "severity", "evidence"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "expectation": {"enum": ["vulnerable", "safe"]},
+        "vulnerability_class": {"type": "string", "minLength": 1},
+        "cwes": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "primary": {"type": ["string", "null"]},
+            "acceptable": {"type": "array", "items": {"type": "string"}, "uniqueItems": true}
+          }
+        },
+        "severity": {"type": "string", "minLength": 1},
+        "confidence": {"type": "string", "minLength": 1},
+        "category": {"type": "string", "minLength": 1},
+        "locations": {"type": "array", "items": {"$ref": "#/$defs/location"}},
+        "acceptable_locations": {"type": "array", "items": {"$ref": "#/$defs/location"}},
+        "endpoints": {"type": "array", "items": {"$ref": "#/$defs/endpoint"}},
+        "evidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["description"],
+          "properties": {"description": {"type": "string", "minLength": 1}}
+        },
+        "provenance": {"type": "object", "additionalProperties": true}
+      }
+    },
+    "location": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "symbol": {"type": ["string", "null"]},
+        "lines": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["start", "end"],
+          "properties": {
+            "start": {"type": "integer", "minimum": 1},
+            "end": {"type": "integer", "minimum": 1}
+          }
+        }
+      }
+    },
+    "endpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "path"],
+      "properties": {
+        "method": {"type": "string", "pattern": "^[A-Z]+$"},
+        "path": {"type": "string", "minLength": 1},
+        "parameters": {"type": "array", "items": {"type": "string"}, "uniqueItems": true}
+      }
+    }
+  }
+}

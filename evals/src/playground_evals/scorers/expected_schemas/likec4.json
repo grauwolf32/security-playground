@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "playground.likec4-assertions/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "contains", "min_relationships", "relationships", "min_citations"],
+  "properties": {
+    "schema_version": {"const": "playground.likec4-assertions/v1"},
+    "contains": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {"type": "string", "minLength": 1},
+        "minItems": 1,
+        "uniqueItems": true
+      }
+    },
+    "min_relationships": {"type": "integer", "minimum": 0},
+    "relationships": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["from_any", "to_any"],
+        "properties": {
+          "from_any": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+          "to_any": {"type": "array", "items": {"type": "string"}, "minItems": 1}
+        }
+      }
+    },
+    "min_citations": {"type": "integer", "minimum": 0}
+  }
+}

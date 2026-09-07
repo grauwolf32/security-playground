@@ -1006,6 +1006,18 @@ def validate_bundle(
     )
 
 
+def expected_role(case: dict[str, Any], role: str) -> BlobRef:
+    """Resolve either evaluator partition; ambiguous names cannot overwrite truth."""
+    ground_truth = case["evaluation"]["ground_truth"]
+    assertions = case["evaluation"]["assertions"]
+    _require(
+        not (set(ground_truth) & set(assertions)), "expected-data role is ambiguous", "pin_mismatch"
+    )
+    ref = ground_truth.get(role, assertions.get(role))
+    _require(ref is not None, "missing expected-data role", "pin_mismatch")
+    return ref
+
+
 def _validate_scoring_contract(
     suite: dict[str, Any],
     case: dict[str, Any],
@@ -1033,7 +1045,7 @@ def _validate_scoring_contract(
             "expected-data role and scorer contract disagree",
         )
         if role is not None:
-            expected = case["evaluation"]["ground_truth"].get(role)
+            expected = expected_role(case, role)
             _require(expected is not None, "missing expected-data role", "pin_mismatch")
             assert scorer.expected_schema is not None and expected is not None
             _owned_schema(parse_bytes(resolve_bytes(expected, resources)), scorer.expected_schema)
@@ -1138,7 +1150,7 @@ def _validate_assessment(
     ]
     _require(assessment["scorer_pins"] == pins, "assessment scorer pins changed", "pin_mismatch")
     expected = {
-        s["ground_truth_role"]: case["evaluation"]["ground_truth"][s["ground_truth_role"]]
+        s["ground_truth_role"]: expected_role(case, s["ground_truth_role"])
         for s in specs
         if s["ground_truth_role"] is not None
     }

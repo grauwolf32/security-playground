@@ -12,3 +12,7 @@ class ContractorError(PlaygroundError):
 
 class TargetError(PlaygroundError):
     """A benchmark target could not be prepared or reached."""
+
+
+class CageError(PlaygroundError):
+    """The pinned CAGE serve protocol failed or returned an invalid response."""

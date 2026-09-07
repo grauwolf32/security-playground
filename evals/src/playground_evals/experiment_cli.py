@@ -69,6 +69,7 @@ ENVIRONMENT = obj(
         "connections": mapping(CONNECTION),
         "scorers": {"type": "object", "additionalProperties": SCORER, "maxProperties": 128},
         "recorded_targets": {"type": "boolean"},
+        "builtin_scorers": {"type": "array", "items": TEXT, "uniqueItems": True, "maxItems": 128},
     },
     ("schema_version", "connections", "scorers"),
 )
@@ -152,7 +153,18 @@ def environment(path: Path, stack: ExitStack):
         return resolve_bytes(ref, {ref["resource"]: raw})
 
     scorers, adapters = {}, {}
+    if config.get("builtin_scorers"):
+        from .scorers.portable import builtins
+        from .scorers.services import validator_scorer
+
+        available = builtins()
+        for name in config["builtin_scorers"]:
+            if name in {"openapi-validation@1", "likec4-validation@1"}:
+                available[name] = validator_scorer(name.split("-", 1)[0])
+            require(name in available, "builtin scorer unavailable", "scorer_error")
+            scorers[name] = available[name].registration
     for name, entry in config["scorers"].items():
+        require(name not in scorers, "scorer registration is ambiguous", "scorer_error")
         implementation = retained(entry["implementation"])
         scorers[name] = ScorerRegistration(
             digest(implementation),

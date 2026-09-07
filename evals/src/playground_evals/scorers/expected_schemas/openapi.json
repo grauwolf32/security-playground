@@ -1,0 +1,35 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "openapi",
+    "paths"
+  ],
+  "properties": {
+    "openapi": {
+      "type": "string",
+      "pattern": "^3\\.[01]\\."
+    },
+    "info": {
+      "type": "object"
+    },
+    "paths": {
+      "type": "object"
+    },
+    "components": {
+      "type": "object"
+    },
+    "security": {
+      "type": "array"
+    },
+    "servers": {
+      "type": "array"
+    },
+    "tags": {
+      "type": "array"
+    },
+    "externalDocs": {
+      "type": "object"
+    }
+  }
+}

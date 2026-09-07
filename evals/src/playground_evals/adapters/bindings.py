@@ -37,7 +37,17 @@ OUTPUT = {
             ("kind", "namespace", "name"),
         ),
         obj(
-            {"kind": {"enum": ["audit", "audit_items", "audit_coverage", "audit_report"]}},
+            {
+                "kind": {
+                    "enum": [
+                        "audit",
+                        "audit_items",
+                        "audit_coverage",
+                        "audit_coverage_normalized",
+                        "audit_report",
+                    ]
+                }
+            },
             ("kind",),
         ),
     ]
