@@ -89,6 +89,12 @@ def add_commands(commands) -> None:
         action.add_argument("--plan", type=Path, required=True)
         action.add_argument("--environment", type=Path, required=True)
     plan.add_argument("--environment", type=Path, required=True)
+    comparison = actions.add_parser(
+        "compare", help="compare explicit retained observations without provider traffic"
+    )
+    comparison.add_argument("--plan", type=Path, required=True)
+    comparison.add_argument("--selection", type=Path, required=True)
+    comparison.add_argument("--environment", type=Path, required=True)
 
 
 def read_file(root: Path, resource: str, *, limit=MAX_BLOB_BYTES) -> bytes:
@@ -137,7 +143,7 @@ def reachable_resources(root: Path, first: dict) -> dict[str, bytes]:
     return resources
 
 
-def environment(path: Path, stack: ExitStack):
+def environment(path: Path, stack: ExitStack, *, resolve_connections: bool = True):
     """Local allowlist of connection constructors and scorer metadata; no imports.
 
     Scorer implementations are only hashed here. Assessment execution belongs to
@@ -174,7 +180,7 @@ def environment(path: Path, stack: ExitStack):
             entry.get("accepts_partial", False),
             entry.get("metric_units", {}),
         )
-    for connection, entry in config["connections"].items():
+    for connection, entry in (config["connections"] if resolve_connections else {}).items():
         provider = entry["provider"]
         if provider == "contractor@1":
             require(
@@ -235,7 +241,13 @@ def environment(path: Path, stack: ExitStack):
 def command(arguments: argparse.Namespace) -> int:
     try:
         with ExitStack() as stack:
-            registrations, adapters, targets = environment(arguments.environment, stack)
+            registrations, adapters, targets = environment(
+                arguments.environment,
+                stack,
+                resolve_connections=arguments.experiment_command != "compare",
+            )
+            if arguments.experiment_command == "compare":
+                return compare_command(arguments, registrations)
             if arguments.experiment_command == "plan":
                 spec = arguments.spec.absolute()
                 root = (arguments.resources or spec.parent).absolute()
@@ -288,3 +300,63 @@ def command(arguments: argparse.Namespace) -> int:
             file=sys.stderr,
         )
     return 2
+
+
+def compare_command(arguments, registrations):
+    from .comparison import compare, markdown
+    from .experiments import load_bundle_resources
+    from .formats import _owned_schema
+
+    plan = arguments.plan.absolute()
+    selection = arguments.selection.absolute()
+    chosen = parse_bytes(read_file(selection.parent, selection.name, limit=MAX_DOCUMENT_BYTES))
+    refs = {"type": "array", "items": REF, "maxItems": 10000}
+    _owned_schema(
+        chosen,
+        obj(
+            {
+                "plan_sha256": TEXT,
+                "result_refs": refs,
+                "assessment_refs": refs,
+                "submission_refs": refs,
+            },
+            ("plan_sha256", "result_refs", "assessment_refs", "submission_refs"),
+        ),
+    )
+    with Journal(plan.parent) as journal:
+        raw = read_file(plan.parent, plan.name, limit=MAX_DOCUMENT_BYTES)
+        plan_ref = {"resource": plan.name, "sha256": digest(raw)}
+        require(
+            chosen["plan_sha256"] == plan_ref["sha256"],
+            "comparison selection uses another plan",
+            "pin_mismatch",
+        )
+        if journal.path("index.json").exists():
+            require(
+                journal.index["plan_ref"] == plan_ref,
+                "selected plan differs from journal authority",
+                "pin_mismatch",
+            )
+        resources = load_bundle_resources(journal)
+        value = compare(
+            plan_ref=plan_ref,
+            resources=resources,
+            registrations=registrations,
+            result_refs=chosen["result_refs"],
+            assessment_refs=chosen["assessment_refs"],
+            submission_refs=chosen["submission_refs"],
+        )
+        journal.put(value.ref["resource"], value.record.raw)
+        rendered = value.ref["resource"].removesuffix(".json") + ".md"
+        journal.put(rendered, markdown(value).encode())
+    print(
+        json.dumps(
+            {
+                "comparison": value.ref,
+                "markdown": rendered,
+                "conclusion": value.record.data["conclusion"],
+            },
+            sort_keys=True,
+        )
+    )
+    return 0 if value.record.data["conclusion"] == "pass" else 1

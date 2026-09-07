@@ -58,6 +58,12 @@ def freeze_plan(
     """
     retained = dict(resources)
     experiment = resolve_document(experiment_ref, retained, "playground.experiment/v1").data
+    from .comparison import GATES_KEY, GATES_SCHEMA
+    from .formats import _owned_schema
+
+    gates = experiment.get("extensions", {}).get(GATES_KEY)
+    if gates is not None:
+        _owned_schema(gates, GATES_SCHEMA)
     suites = []
     cases = []
     for ref in experiment["suites"]:

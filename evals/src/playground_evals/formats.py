@@ -961,6 +961,7 @@ def validate_bundle(
         _require(assessment["suite_ref"] == suite_ref, "assessment suite changed", "pin_mismatch")
         _validate_assessment(assessment, suite, case, result_map[mid][1], registrations, resources)
         assessments[mid] = (ref, assessment)
+    confirmed_submissions: set[str] = set()
     intents: dict[tuple[str, str, str], tuple[str, str]] = {}
     for ref in submission_refs:
         submission = _resolve_document(ref, resources, "submission/v1")
@@ -986,6 +987,8 @@ def validate_bundle(
             "submission_conflict",
         )
         intents[key] = identity
+        if any(r["status"] == "accepted" and r["execution_refs"] for r in submission["receipts"]):
+            confirmed_submissions.add(mid)
     for ref in comparison_refs:
         comparison = _resolve_document(ref, resources, "comparison/v1")
         _require(
@@ -1000,7 +1003,42 @@ def validate_bundle(
             "comparison selection changed",
             "pin_mismatch",
         )
-        _validate_comparison_counts(comparison, plan, result_map, assessments)
+        selected_receipts = (
+            comparison.get("extensions", {})
+            .get("playground:comparison-evidence", {})
+            .get("submission_refs")
+        )
+        if selected_receipts is not None:
+            _require(
+                selected_receipts == list(submission_refs),
+                "comparison receipt selection changed",
+                "pin_mismatch",
+            )
+        _validate_comparison_counts(
+            comparison,
+            plan,
+            result_map,
+            assessments,
+            confirmed_submissions if submission_refs or selected_receipts is not None else None,
+        )
+        from .comparison import GATES_KEY, GATES_SCHEMA, conclusion_for
+
+        gates = experiment.get("extensions", {}).get(GATES_KEY)
+        if gates is not None:
+            _owned_schema(gates, GATES_SCHEMA)
+        expected_conclusion, _ = conclusion_for(
+            plan,
+            comparison["counts"],
+            comparison["quality"],
+            comparison["usage"],
+            comparison["paired_differences"],
+            gates,
+        )
+        _require(
+            comparison["conclusion"] == expected_conclusion,
+            "comparison conclusion disagrees with the frozen gates",
+        )
+
     return ValidatedBundle(
         FrozenRecord(raw_plan), frozenset(members), len(result_map), len(assessments)
     )
@@ -1185,6 +1223,7 @@ def _validate_comparison_counts(
     plan: dict[str, Any],
     results: dict[str, Any],
     assessments: dict[str, Any],
+    submitted_members: set[str] | None = None,
 ) -> None:
     _require(
         all(comparison[k] == plan["comparison"][k] for k in ("baseline", "candidate")),
@@ -1199,14 +1238,17 @@ def _validate_comparison_counts(
     for variant in plan["variants"]:
         arm = variant["id"]
         rows = [m for m in plan["members"] if m["variant_id"] == arm]
-        counts, quality = _counts(rows, results, assessments)
+        counts, quality = _counts(rows, results, assessments, submitted_members)
         _require(
             comparison["counts"][arm] == counts and comparison["quality"][arm] == quality,
             "comparison counts disagree with selected observations",
         )
         for suite in plan["suites"]:
             suite_counts, _ = _counts(
-                [m for m in rows if m["suite_id"] == suite["id"]], results, assessments
+                [m for m in rows if m["suite_id"] == suite["id"]],
+                results,
+                assessments,
+                submitted_members,
             )
             _require(
                 comparison["suite_counts"].get(suite["id"], {}).get(arm) == suite_counts,
@@ -1245,6 +1287,28 @@ def _validate_usage_summaries(
             )
 
 
+def matching_usage_scopes(measures: list[dict[str, Any]], results: list[dict[str, Any]]) -> bool:
+    """Compare complete member coverage, never partial time windows or opaque IDs."""
+    intervals = [measure["scope"]["interval"] for measure in measures]
+    if bool(intervals[0]) != bool(intervals[1]):
+        return False
+    for measure, result in zip(measures, results, strict=True):
+        scope = measure["scope"]
+        if scope["missing"] or scope["execution_refs"] != result["execution"]["refs"]:
+            return False
+        interval = scope["interval"]
+        if interval:
+            start, end = result["execution"]["started_at"], result["execution"]["finished_at"]
+            if (
+                start is None
+                or end is None
+                or _time(interval["start"]) != _time(start)
+                or _time(interval["end"]) != _time(end)
+            ):
+                return False
+    return True
+
+
 def _validate_pairs(
     comparison: dict[str, Any],
     plan: dict[str, Any],
@@ -1270,12 +1334,10 @@ def _validate_pairs(
             values = None
             if dimension in CORE_UNITS:
                 measures = [r["usage"][dimension] for r in observed]
-                if all(m["completeness"] == "complete" for m in measures):
-                    # Member/execution IDs necessarily differ across arms; compare coverage,
-                    # missingness and declared interval presence rather than raw opaque IDs.
-                    scopes = [m["scope"] for m in measures]
-                    if bool(scopes[0]["interval"]) == bool(scopes[1]["interval"]):
-                        values = [m["value"] for m in measures]
+                if all(m["completeness"] == "complete" for m in measures) and matching_usage_scopes(
+                    measures, observed
+                ):
+                    values = [m["value"] for m in measures]
             elif dimension == "execution_success":
                 if all(
                     r["execution"]["state"] in ("succeeded", "failed", "cancelled")
@@ -1306,7 +1368,10 @@ def _validate_pairs(
 
 
 def _counts(
-    rows: list[dict[str, Any]], results: dict[str, Any], assessments: dict[str, Any]
+    rows: list[dict[str, Any]],
+    results: dict[str, Any],
+    assessments: dict[str, Any],
+    submitted_members: set[str] | None = None,
 ) -> tuple[dict[str, int], dict[str, Any]]:
     counts = dict.fromkeys(
         (
@@ -1331,7 +1396,11 @@ def _counts(
         counts[member["eligibility"]] += 1
         result = results.get(mid, (None, None))[1]
         assessment = assessments.get(mid, (None, None))[1]
-        submitted = bool(result and result["execution"]["state"] != "not_submitted")
+        submitted = (
+            mid in submitted_members
+            if submitted_members is not None
+            else bool(result and result["execution"]["refs"])
+        )
         counts["submitted"] += submitted
         counts["missing"] += not submitted
         complete = bool(result and result["collection"]["status"] == "complete")
