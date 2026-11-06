@@ -42,4 +42,8 @@ The test suite sends real HTTP requests to both processes, checks normal use and
 python3 -W error::ResourceWarning -m unittest discover -s tests -v
 ```
 
-These standalone checks do not prove Runtime/sandbox isolation or the Contractor evidence scorer contract; V411-019 remains open until those are implemented and verified. Files and responses are deliberately bounded for fixture use, not intended as production-grade service hardening.
+The separate Contractor gate `make test-pentest-fixtures` pins this repository and adds two private state oracles for the required injection/authz pair, ordinary Runtime captures, denied-traffic observation and actual container network isolation. Its harness and private manifest live under `private/`; they are never copied into the target image. See Contractor's `tests/eval/pentest/README.md` for prerequisites, exact boundaries and reuse in the ordinary HTTP demonstration.
+
+The gate uses target/control container pairs sharing only their disposable target database. Controls have `network=none`, publish no ports and are accessed by the trusted harness through `podman exec`. A deliberately vulnerable file read can still reach target-owned fixtures, while the private oracle files are in another container. Targets are stopped before their owned volumes and temporary images are removed, including on failure. Provision the exact `BASE_IMAGE` from `private/fixture.py` before running; the fixture never pulls images or substitutes another version.
+
+The extra XSS and CSRF standalone checks still inspect HTTP/HTML behavior rather than launching a browser. The selected sandbox isolation check uses a real `network=none` namespace corresponding to `podman@1`; other sandbox selections need explicit validation before use. Files and responses are bounded for fixture use, not a production service hardening claim.

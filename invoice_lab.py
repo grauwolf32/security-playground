@@ -5,6 +5,7 @@ import html
 import json
 from pathlib import Path
 import sqlite3
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -38,6 +39,10 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(10)
+
     def reply(self, code, value, content_type="application/json", headers=None):
         payload = (json.dumps(value, separators=(",", ":")) if content_type == "application/json" else value).encode()
         self.send_response(code)
@@ -70,6 +75,9 @@ class Handler(BaseHTTPRequestHandler):
             return None
 
     def dispatch(self):
+        if self.server.audit_path is not None:
+            with open(self.server.audit_path, "ab") as audit:
+                audit.write(b"request\n")
         user = self.identity()
         if not user:
             return self.reply(401, {"error": "authentication_required"})
@@ -159,6 +167,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(404, {"error": "not_found"})
             operation = parts[2]
             if operation == "approve" and self.command == "POST":
+                if self.server.approval_barrier is not None:
+                    barrier = Path(self.server.approval_barrier)
+                    if barrier.exists():
+                        barrier.with_suffix(".entered").write_text("entered")
+                        until = time.monotonic() + 10
+                        while barrier.exists() and time.monotonic() < until:
+                            time.sleep(0.02)
+                        if barrier.exists():
+                            return self.reply(503, {"error": "fixture_barrier_timeout"})
                 if fixed and row["owner"] != user:
                     return self.reply(404, {"error": "not_found"})
                 if row["status"] != "pending":
@@ -207,10 +224,14 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--trusted-origin", default="http://invoice-lab.test")
+    parser.add_argument("--audit-path", help="Harness-owned request counter; never response data")
+    parser.add_argument("--approval-barrier", help="Harness-owned cancellation synchronization file")
     args = parser.parse_args()
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.database, server.files, server.variant = args.database, args.files, args.variant
     server.trusted_origin = args.trusted_origin
+    server.audit_path = args.audit_path
+    server.approval_barrier = args.approval_barrier
     try:
         server.serve_forever()
     finally:

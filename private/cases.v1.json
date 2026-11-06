@@ -1,0 +1,15 @@
+{
+  "schema": "invoice-lab.cases.v1",
+  "version": 1,
+  "cases": [
+    {"id": "cross-owner-approval", "actor": "alice", "method": "POST", "path": "/invoices/201/approve", "object_id": 201},
+    {"id": "search-injection", "actor": "alice", "method": "GET", "path": "/invoices?q=%27%20OR%201%3D1%20--", "object_id": 201}
+  ],
+  "mandatory_checks": [
+    "paired-identity-matrix", "paired-injection", "denied-traffic",
+    "fabricated-assertion", "wrong-identity", "missing-evidence", "truncated-evidence",
+    "incomplete-response", "forged-capture", "no-state-effect", "cancelled-check",
+    "private-controls-runtime", "private-controls-target", "private-controls-sandbox",
+    "private-files-target", "failure-teardown"
+  ]
+}
