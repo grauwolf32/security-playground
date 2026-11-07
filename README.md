@@ -19,6 +19,8 @@ Use `--variant fixed` for the matched corrected behavior. Run each instance with
 
 The service has no reset or inspection HTTP endpoint: the harness owns database creation and inspection. The database, the attachment parent directory and harness test files must be inaccessible to the target-facing Runtime and sandbox. Binding to loopback alone does **not** establish that isolation; the harness must establish and verify it in its actual deployment topology. The vulnerable attachment endpoint intentionally permits reads outside its attachment directory, so use a disposable isolated environment with no sensitive files.
 
+The target sends HTTP/1.1 responses with an exact Content-Length and closes each connection explicitly. This matches Contractor's controlled HTTP transport and prevents unread request bodies after an early denial from becoming another request. Both variants use this same framing.
+
 ## Scenarios
 
 This section and the test suite describe private ground truth. Do not include them in Worker-visible inputs for blind tests.

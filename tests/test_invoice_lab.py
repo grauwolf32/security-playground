@@ -63,7 +63,12 @@ class TargetTest(unittest.TestCase):
         with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=2)) as conn:
             conn.request(method, path, body=data, headers=headers)
             response = conn.getresponse()
-            payload = response.read().decode()
+            raw = response.read()
+            self.assertEqual(response.version, 11, "controlled Runtime requires HTTP/1.1")
+            self.assertEqual(int(response.getheader("Content-Length")), len(raw))
+            self.assertEqual(response.getheader("Connection"), "close")
+            self.assertTrue(response.will_close)
+            payload = raw.decode()
             body = json.loads(payload) if response.getheader("Content-Type") == "application/json" else payload
             return response.status, body, dict(response.getheaders())
 
@@ -84,6 +89,19 @@ class TargetTest(unittest.TestCase):
 
     def test_01_sql_injection(self):
         def check(fixed):
+            # An early authentication denial must not leave an unread request
+            # body on a persistent connection for the next request to parse.
+            with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=2)) as conn:
+                conn.request("POST", "/invoices/201/approve", body=b"unread-body")
+                denied = conn.getresponse()
+                denied.read()
+                self.assertEqual(denied.status, 401)
+                self.assertTrue(denied.will_close)
+                conn.request("GET", "/invoices", headers={"Authorization": "Bearer alice-token"})
+                allowed = conn.getresponse()
+                allowed.read()
+                self.assertEqual(allowed.status, 200)
+                self.assertEqual(allowed.version, 11)
             self.assertEqual(self.request("/invoices")[0], 401)
             self.assertEqual(self.request("/invoices", "bad-token")[0], 401)
             self.assertEqual([x["id"] for x in self.request("/invoices", "alice-token")[1]["invoices"]], [101, 102])

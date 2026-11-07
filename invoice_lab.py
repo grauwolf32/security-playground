@@ -33,6 +33,7 @@ def seed(path):
 
 
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
     server_version = "InvoiceLab/1"
     sys_version = ""
 
@@ -48,6 +49,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
+        # Early denials may leave a request body unread. Do not parse those
+        # bytes as a subsequent request on a persistent HTTP/1.1 connection.
+        self.send_header("Connection", "close")
+        self.close_connection = True
         for key, val in (headers or {}).items():
             self.send_header(key, val)
         self.end_headers()
