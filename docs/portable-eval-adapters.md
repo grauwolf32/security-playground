@@ -50,6 +50,16 @@ pins their digest. Available worker instruction bytes are checked against the
 public instruction digest and template identity. Exact Skill refs are separately
 identified as refs; they are not claimed as verified package bytes.
 
+Audit preflight reads the current profile's exact `ref` and
+`program.schema = contractor.audit.program.v1`. Shared validation checks the
+selected input slots/media and required inputs before mutation. Child Workflow
+selectors come from `program.workflows.*.ref`, including their instruction and
+Skill reference observations. The removed `serverCompatible` flag and legacy
+profile aliases are rejected. This preflight correction does not establish the
+standalone Audit coverage collector's compatibility with every current Program
+output; generation-only studies can use native Managed Eval submissions and
+their current task/attempt APIs without that collector.
+
 Unexposed model revisions, runtime builds, tool declarations/docstrings, complete
 Skill packages and effective runtime overrides remain unavailable. A Workflow name
 or authored policy is insufficient evidence of those dimensions.

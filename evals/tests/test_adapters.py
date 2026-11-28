@@ -140,7 +140,11 @@ class Server:
         self.run = run_response()
         self.profile = {
             "ref": {"name": "trace", "version": "3", "digest": digest(b"profile")},
-            "serverCompatible": True,
+            "program": {
+                "schema": "contractor.audit.program.v1",
+                "inputs": {"source": {"required": True, "media_types": ["application/zip"]}},
+                "workflows": {"inspect": {"ref": "fixture@1"}},
+            },
         }
         self.items = [
             {

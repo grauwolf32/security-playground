@@ -29,7 +29,14 @@ class FakeAuditContractor:
                 "version": version,
                 "digest": "sha256:" + "a" * 64,
             },
-            "serverCompatible": True,
+            "program": {
+                "schema": "contractor.audit.program.v1",
+                "inputs": {
+                    "source": {"required": True, "media_types": ["application/zip"]},
+                    "checklist": {"required": True, "media_types": ["application/yaml"]},
+                },
+                "workflows": {"inspect": {"ref": "fixture@1"}},
+            },
         }
 
     def create_project(self, **values: Any) -> dict[str, str]:

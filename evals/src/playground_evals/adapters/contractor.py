@@ -7,8 +7,9 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import quote
 
+from ..audit_profile import selected_program
 from ..contractor_v2 import ContractorRequestError, ContractorV2Client
-from ..errors import ContractorError
+from ..errors import ContractorError, ValidationError
 from ..formats import (
     ExecutionCase,
     FrozenRecord,
@@ -139,13 +140,23 @@ class ContractorAdapter:
             else:
                 profile = settings["audit_profile"]
                 config = self.client.get_audit_profile(profile["name"], profile["version"])
-                ref = config.get("ref", config.get("profile", config))
+                ref = config.get("ref", {})
                 require(
                     ref.get("name") == profile["name"] and ref.get("version") == profile["version"],
                     "Audit profile identity changed",
                     "pin_mismatch",
                 )
-                if config.get("serverCompatible") is not True:
+                try:
+                    program = selected_program(
+                        config,
+                        profile["name"],
+                        profile["version"],
+                        {
+                            data["input_mapping"][role]["slot"]: ref["media_type"]
+                            for role, ref in case["inputs"].items()
+                        },
+                    )
+                except ValidationError:
                     return Preflight("unsupported", "audit_profile_incompatible")
                 config_pin = "audit_profile"
         except ContractorError:
@@ -172,12 +183,10 @@ class ContractorAdapter:
         resources = {resource: raw}
         workflows = {"workflow": config} if settings["mode"] == "workflow" else {}
         if settings["mode"] == "audit":
-            for role, item in config.get("workflows", {}).items():
-                workflow = item.get("workflow", {})
+            for role, item in program["workflows"].items():
+                name, version = item["ref"].split("@")
                 try:
-                    workflows[role] = self.client.get_workflow(
-                        workflow["name"], workflow["version"]
-                    )
+                    workflows[role] = self.client.get_workflow(name, version)
                 except (ContractorError, KeyError):
                     # The profile is observed; incomplete child config does not
                     # masquerade as a complete instruction pin.
@@ -241,6 +250,7 @@ class ContractorAdapter:
 
         files = [
             Path(__file__),
+            Path(__file__).parents[1] / "audit_profile.py",
             Path(__file__).with_name("contractor_usage.py"),
             Path(__file__).with_name("audit_normalization.py"),
             Path(__file__).parents[1] / "scorers" / "audit.py",
