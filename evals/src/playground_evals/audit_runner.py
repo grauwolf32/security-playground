@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .archive import build_source_archive
+from .audit_profile import selected_program
 from .catalog import Catalog, Project, Suite
 from .contractor_v2 import ContractorV2Client
 from .corpora import CorpusManager, materialize_project_source
@@ -56,31 +57,13 @@ def run_audit_suite(
     started_at = utc_now()
     profile = _profile_ref(suite)
     profile_resource = client.get_audit_profile(profile["name"], profile["version"])
-    profile_identity = _profile_identity(profile_resource)
-    if (
-        profile_identity.get("name") != profile["name"]
-        or profile_identity.get("version") != profile["version"]
-        or not profile_identity.get("digest")
-    ):
-        raise ValidationError("Contractor returned a mismatched or unversioned Audit profile")
-    compatible = _field(profile_resource, "serverCompatible", "server_compatible")
-    if compatible is not True:
-        reasons = _field(
-            profile_resource,
-            "compatibilityReasons",
-            "compatibility_reasons",
-            "reasonCodes",
-            "reason_codes",
-        )
-        rendered = (
-            ", ".join(str(value) for value in reasons)
-            if isinstance(reasons, list)
-            else "unknown"
-        )
-        raise ValidationError(
-            f"Audit profile {profile['name']}@{profile['version']} is not server-compatible "
-            f"({rendered})"
-        )
+    selected_program(
+        profile_resource,
+        profile["name"],
+        profile["version"],
+        {slot: binding["media_type"] for slot, binding in suite.data["audit"]["inputs"].items()},
+    )
+    profile_identity = dict(profile_resource["ref"])
 
     project_resource = client.create_project(
         kind="project",
@@ -387,24 +370,6 @@ def _profile_ref(suite: Suite) -> dict[str, str]:
     return {"name": str(profile["name"]), "version": str(profile["version"])}
 
 
-def _profile_identity(resource: dict[str, Any]) -> dict[str, str]:
-    candidate = resource
-    for name in ("ref", "profile"):
-        nested = resource.get(name)
-        if isinstance(nested, dict):
-            candidate = nested
-            break
-    result: dict[str, str] = {}
-    for name in ("name", "version", "digest"):
-        value = candidate.get(name)
-        if isinstance(value, str) and value:
-            result[name] = value
-    top_digest = resource.get("digest")
-    if isinstance(top_digest, str) and top_digest:
-        result["digest"] = top_digest
-    return result
-
-
 def _pinned_identities(audit: dict[str, Any]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     groups = {
@@ -420,12 +385,7 @@ def _pinned_identities(audit: dict[str, Any]) -> dict[str, Any]:
             sources.append(value)
     for label, names in groups.items():
         candidate = next(
-            (
-                source[name]
-                for source in sources
-                for name in names
-                if name in source
-            ),
+            (source[name] for source in sources for name in names if name in source),
             None,
         )
         projected = _identity_projection(candidate)
