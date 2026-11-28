@@ -1,4 +1,4 @@
-# playground-v2
+# Security Playground
 
 Self-contained security evaluation data and benchmark runners for Contractor
 v2. The catalog contains 33 migrated/base projects plus 178 normalized
@@ -26,6 +26,7 @@ evals/suites/contractor-v2/   mappings to Contractor workflows and Audit profile
 evals/corpora/                pinned external corpus definitions and subsets
 evals/src/playground_evals/   standalone runner, scorers, and target drivers
 targets/                      non-XBOW live-target definitions
+targets/invoice-lab/          paired vulnerable/fixed HTTP target and private oracles
 ```
 
 Ground truth is deliberately outside every `source/` directory. The archive
@@ -49,6 +50,10 @@ uv run --project evals playground-eval list projects
 uv run --project evals pytest
 uv run --project evals ruff check evals/src evals/tests evals/scripts
 ```
+
+The default pytest suite includes Invoice Lab's standalone HTTP and oracle tests.
+See [`targets/invoice-lab/README.md`](targets/invoice-lab/README.md) to run its
+ten paired vulnerability scenarios directly, without the evaluation runner.
 
 Large third-party corpora are pinned in `evals/corpora/corpora.lock.yaml` and
 materialized sparsely below ignored `.cache/corpora/` only when requested:

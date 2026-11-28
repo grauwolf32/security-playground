@@ -54,7 +54,8 @@ the executable oracle is projected from the checked-in digest-verified copy.
 
 - `projects/` owns authored sources, expected values, cases, and provenance.
 - `evals/corpora/` owns upstream revisions and reviewed subsets.
-- `targets/` owns Compose lifecycle data for live targets.
+- `targets/` owns live-target sources and lifecycle data, including Compose
+  definitions and Invoice Lab's separate target/control Podman fixture.
 - `evals/src/playground_evals/` owns packaging, the Contractor v2 adapter,
   Workflow and Audit lifecycle drivers, local scorers, CAGE protocol adapter,
   validators, and result serialization.
