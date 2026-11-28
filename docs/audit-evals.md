@@ -20,7 +20,7 @@ Contractor reserves that prefix for Audit-managed receipts and projections.
 schema_version: playground.suite/v1
 id: audit-checklist-smoke
 adapter: contractor-v2-audit
-profile: {name: source-checklist, version: "1"}
+profile: {name: source-checklist, version: "3"}
 audit:
   inputs:
     checklist:
@@ -75,7 +75,7 @@ and `Idempotency-Key` headers.
 
 ```json
 {
-  "profile": {"name": "source-checklist", "version": "1"},
+  "profile": {"name": "source-checklist", "version": "3"},
   "inputs": {"checklist": {"namespace": "eval-inputs", "name": "...", "revision": "1"}},
   "scope": {
     "objective": "Verify the checklist against the supplied source evidence.",

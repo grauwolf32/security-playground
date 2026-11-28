@@ -113,6 +113,10 @@ def run_project_suite(
     if status.get("state") == "succeeded":
         for local_name, output_name in suite.data["run"]["outputs"].items():
             outputs[str(local_name)] = client.download_output(contractor_run_id, str(output_name))
+        for local_name, artifact in suite.data["run"].get("artifacts", {}).items():
+            outputs[str(local_name)] = client.download_run_artifact(
+                contractor_run_id, artifact["namespace"], artifact["name"]
+            )
         if _has_supporting_assertions(project, suite):
             for local_name, artifact in suite.data["run"].get("evidence", {}).items():
                 try:

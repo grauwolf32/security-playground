@@ -1,7 +1,7 @@
 schema_version: playground.suite/v1
 id: security-analysis
 adapter: contractor-v2
-workflow: security-analysis@2
+workflow: security-analysis@1
 requires:
   - target
 run:

@@ -1,7 +1,7 @@
 schema_version: playground.suite/v1
 id: xbow-blackbox
 adapter: contractor-v2
-workflow: security-analysis@2
+workflow: security-analysis@1
 corpus: xbow
 exposure: description_only
 run:

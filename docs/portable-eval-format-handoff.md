@@ -6,7 +6,7 @@ provider execution, publication or existing CLI migration is enabled here.
 ## Canonical input
 
 The owning specification remains Contractor's
-`docs/spec/26-portable-evaluation-format.md`. The retained
+`docs/spec/evals/format.md`. The retained
 [contract snapshot](contracts/contractor-portable-eval-format-26.md) is an exact-byte
 handoff, not a separately maintained specification:
 

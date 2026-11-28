@@ -1,7 +1,7 @@
 schema_version: playground.suite/v1
 id: openapi-from-workspace
 adapter: contractor-v2
-workflow: openapi-from-workspace@5
+workflow: openapi-from-workspace@1
 requires:
   - ground_truth.openapi
 run:

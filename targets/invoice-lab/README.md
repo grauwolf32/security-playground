@@ -62,8 +62,9 @@ Application code, container definitions, private fixtures and standalone tests
 are unchanged by the import. Security Playground's root pytest command also
 runs the standalone tests.
 
-Contractor's existing `playground.lock.json` still pins that original repository
-revision and defaults to the sibling checkout. That checkout is retained for
-the pinned gate. Using this subdirectory with that gate requires an explicit
-pin and path update in Contractor; changing `PENTEST_PLAYGROUND_ROOT` alone does
-not satisfy its exact Git revision check.
+Contractor's `playground.lock.json` selects `targets/invoice-lab` from the
+Security Playground repository and pins its exact Git tree and executable file
+digests. `PENTEST_PLAYGROUND_ROOT` names the repository root, defaulting to the
+sibling `../security-playground`. The fixture checkout must be clean; unrelated
+Playground commits do not change this target identity. The separate old
+`contractor-playground` checkout is no longer required.

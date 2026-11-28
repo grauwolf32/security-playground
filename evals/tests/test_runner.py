@@ -67,7 +67,7 @@ def test_project_runner_uses_v2_project_scope_and_external_truth(
     )
     assert outcome.result.outcome == "passed"
     assert outcome.result.score == 1
-    assert client.run_body["workflow"] == "openapi-from-workspace@5"
+    assert client.run_body["workflow"] == "openapi-from-workspace@1"
     assert client.run_body["labels"]["purpose"] == "eval"
     assert client.run_body["artifacts"]["source"]["revision"] == "r1"
     assert len(outcome.result.meta["suite_sha256"]) == 64
@@ -77,3 +77,32 @@ def test_project_runner_uses_v2_project_scope_and_external_truth(
         assert sorted(archive.namelist()) == ["README.md", "app.py", "pyproject.toml"]
         assert all("ground-truth" not in name for name in archive.namelist())
     assert outcome.result_path.is_file()
+
+
+def test_trace_runner_reads_the_stage_diff_as_an_artifact(catalog, tmp_path, monkeypatch):
+    class TraceContractor(FakeContractor):
+        def download_output(self, run_id, output):
+            assert output == "taint_report"
+            return b"The trace is retained in source annotations."
+
+        def download_run_artifact(self, run_id, namespace, name):
+            assert (namespace, name) == ("analysis", "workspace_diff")
+            return (
+                b"routers/notes.py search_notes\nservices/notes.py search\n"
+                b"utils/security.py raw_query\n"
+            )
+
+    client = TraceContractor(b"")
+    monkeypatch.setattr(
+        runner_module, "write_result", lambda _root, result: write_result(tmp_path, result)
+    )
+    outcome = run_project_suite(
+        catalog,
+        client,
+        project_id="vulnyapi",
+        suite_id="taint-trace",
+        options=ProjectRunOptions(case_id="notes-search-sqli"),
+    )
+    assert outcome.result.outcome == "passed"
+    assert outcome.outputs["diff"]
+    assert client.run_body["workflow"] == "taint-trace-from-workspace@1"

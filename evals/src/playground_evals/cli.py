@@ -30,8 +30,10 @@ def parser() -> argparse.ArgumentParser:
     commands = root.add_subparsers(dest="command", required=True)
 
     from .experiment_cli import add_commands
+    from .managed_cli import add_commands as add_managed_commands
 
     add_commands(commands)
+    add_managed_commands(commands)
     commands.add_parser("validate", help="validate manifests and cross-references")
 
     list_parser = commands.add_parser("list", help="list catalog entries")
@@ -127,6 +129,10 @@ def _cage_arguments(target: argparse.ArgumentParser) -> None:
 def main(argv: list[str] | None = None) -> int:
     arguments = parser().parse_args(argv)
     try:
+        if arguments.command == "managed":
+            from .managed_cli import command
+
+            return command(arguments)
         if arguments.command == "experiment":
             from .experiment_cli import command
 

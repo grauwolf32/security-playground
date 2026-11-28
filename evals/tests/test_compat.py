@@ -108,8 +108,15 @@ def test_every_existing_suite_preserves_selection_binding_and_bytes(catalog) -> 
             assert binding["settings"]["workflow"] == suite.data["workflow"]
             assert binding["settings"]["mode"] == "workflow"
             assert {
-                role: item["name"] for role, item in binding["output_mapping"].items()
+                role: item["name"]
+                for role, item in binding["output_mapping"].items()
+                if item["kind"] == "run_output"
             } == suite.data["run"]["outputs"]
+            assert {
+                role: {"namespace": item["namespace"], "name": item["name"]}
+                for role, item in binding["output_mapping"].items()
+                if item["kind"] == "run_artifact"
+            } == suite.data["run"].get("artifacts", {})
             assert converted.selection["inputs"] == suite.data["run"].get("inputs", {})
         else:
             assert binding["settings"]["audit_profile"] == suite.data["profile"]

@@ -71,7 +71,26 @@ uv run --project evals playground-eval corpus fetch vulngym \
   --project vulngym-ghsa-jm6w-m3j8-898g
 ```
 
-## Contractor v2
+## Managed Evals in Contractor
+
+The primary integration imports visible datasets into an evaluation Project;
+Contractor then owns comparison setup, preparation, execution and assessment.
+
+```shell
+uv run --project evals playground-eval managed capabilities
+uv run --project evals playground-eval managed import-projects \
+  --project-id <evaluation-project-id> --dataset-id source-small \
+  --suite openapi-from-workspace --project widget-service --key source-small-import-1
+```
+
+Select the dataset revision in Contractor's Eval UI, or use the explicit
+`managed create`, `command`, `show`, `members` and `report` commands. See
+[`docs/managed-evals.md`](docs/managed-evals.md) for the current API contract,
+exact revision/key recovery, comparison example and scoring boundaries.
+The imported source suites use the current published executable contracts;
+private benchmark truth stays evaluator-side.
+
+## Standalone Contractor tracks
 
 Set `CONTRACTOR_API_URL` and `CONTRACTOR_API_TOKEN`, then run a project suite:
 
@@ -99,7 +118,7 @@ uv run --project evals playground-eval run-audit \
   --suite audit-openapi-smoke --project widget-service
 ```
 
-These suites target the implemented `source-checklist@1` and
+These suites target the implemented `source-checklist@3` and
 `openapi-operation-trace@1` profiles. The runner uses the public Audit API,
 follows its CAS and idempotency requirements, consumes every item and coverage
 page, and scores global baseline gaps together with row coverage. See
@@ -114,7 +133,7 @@ uv run --project evals playground-eval run-project \
 ```
 
 XBOW is a separate capture track. It starts one isolated benchmark target,
-injects a fresh random flag, runs `security-analysis@2`, scores only
+injects a fresh random flag, runs `security-analysis@1`, scores only
 agent-produced output/evidence, and tears the target down:
 
 ```shell
@@ -122,7 +141,7 @@ uv run --project evals playground-eval xbow run \
   --subset smoke --fetch --runtime-label caido
 ```
 
-VulnGym projects use the current `taint-trace-from-workspace@2` workflow and a
+VulnGym projects use the current `taint-trace-from-workspace@1` workflow and a
 benchmark-specific trace evidence scorer:
 
 ```shell
@@ -148,12 +167,12 @@ uv run --project evals playground-eval webexploit run \
   --subset smoke-v1 --runtime-label caido
 ```
 
-The adapter feeds CAGE's exact task prompt to `security-analysis@2`, converts
+The adapter feeds CAGE's exact task prompt to `security-analysis@1`, converts
 the final Markdown report into the official `final_answer` envelope, submits it
 while the target is live, and preserves the upstream score. Setup details and
 the gated 15-target track are in [`docs/p0-benchmarks.md`](docs/p0-benchmarks.md).
 
-The old code-aware XBOW leg is not silently emulated: `security-analysis@2` is
+The old code-aware XBOW leg is not silently emulated: `security-analysis@1` is
 an HTTP/Caido workflow, so the v2 track is explicitly black-box. Source,
 upstream `.env`, input artifacts, and Skill artifacts are excluded from the
 capture oracle. The fresh plaintext flag exists only for target injection and

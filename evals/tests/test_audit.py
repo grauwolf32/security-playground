@@ -22,7 +22,7 @@ class FakeAuditContractor:
         self.audit_body: dict[str, Any] = {}
 
     def get_audit_profile(self, name: str, version: str) -> dict[str, Any]:
-        assert (name, version) == ("source-checklist", "1")
+        assert (name, version) == ("source-checklist", "3")
         return {
             "ref": {
                 "name": name,

@@ -5,7 +5,7 @@ of explicitly pinned experiments. It has not measured the quality, security
 accuracy or cost efficiency of Contractor's candidate instructions. Model runs
 and real target campaigns remain a separate, explicitly budgeted step.
 
-The canonical contract is Contractor's `docs/spec/26-portable-evaluation-format.md`.
+The canonical contract is Contractor's `docs/spec/evals/format.md`.
 The [retained contract copy](contracts/contractor-portable-eval-format-26.md) is
 pinned by conformance tests. Runtime use does not depend on a sibling checkout.
 Install this repository's `evals` package with `uv sync --extra dev` from `evals/`.

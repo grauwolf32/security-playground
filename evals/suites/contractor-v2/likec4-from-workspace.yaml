@@ -1,7 +1,7 @@
 schema_version: playground.suite/v1
 id: likec4-from-workspace
 adapter: contractor-v2
-workflow: likec4-from-workspace@5
+workflow: likec4-from-workspace@1
 requires:
   - assertions.likec4
 run:

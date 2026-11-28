@@ -1,0 +1,2726 @@
+{
+  "$defs": {
+    "EvalArtifact": {
+      "additionalProperties": false,
+      "properties": {
+        "mediaType": {
+          "$ref": "#/$defs/EvalMedia"
+        },
+        "name": {
+          "$ref": "#/$defs/EvalArtifactName"
+        },
+        "namespace": {
+          "$ref": "#/$defs/EvalArtifactName"
+        },
+        "revision": {
+          "$ref": "#/$defs/EvalOpaque"
+        },
+        "scope": {
+          "enum": [
+            "user",
+            "project",
+            "run"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalArtifactPropertiesScopeUser",
+            "EvalArtifactPropertiesScopeProject",
+            "EvalArtifactPropertiesScopeRun"
+          ]
+        },
+        "scopeId": {
+          "$ref": "#/$defs/EvalOpaque"
+        },
+        "sha256": {
+          "$ref": "#/$defs/EvalDigest"
+        },
+        "sizeBytes": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "scope",
+        "scopeId",
+        "namespace",
+        "name",
+        "revision",
+        "sha256",
+        "mediaType",
+        "sizeBytes"
+      ],
+      "type": "object"
+    },
+    "EvalArtifactName": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$",
+      "type": "string"
+    },
+    "EvalBindingCapability": {
+      "additionalProperties": false,
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "kind": {
+          "enum": [
+            "workflow",
+            "audit"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalBindingCapabilityPropertiesKindWorkflow",
+            "EvalBindingCapabilityPropertiesKindAudit"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "maxLength": 8192,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "selector": {
+          "$ref": "#/$defs/EvalSelector"
+        }
+      },
+      "required": [
+        "kind",
+        "selector",
+        "available",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "EvalBudgets": {
+      "additionalProperties": false,
+      "properties": {
+        "maxInFlight": {
+          "maximum": 10000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "maxMembers": {
+          "maximum": 10000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "maxObservedTotalTokens": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "wallMs": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "maxMembers",
+        "maxInFlight",
+        "wallMs",
+        "maxObservedTotalTokens"
+      ],
+      "type": "object"
+    },
+    "EvalCapabilities": {
+      "additionalProperties": false,
+      "properties": {
+        "bindings": {
+          "items": {
+            "$ref": "#/$defs/EvalBindingCapability"
+          },
+          "maxItems": 100,
+          "type": "array"
+        },
+        "checks": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "available": {
+                "type": "boolean"
+              },
+              "evaluator": {
+                "$ref": "#/$defs/EvalVersionedId"
+              },
+              "implementationSha256": {
+                "$ref": "#/$defs/EvalDigest"
+              },
+              "reason": {
+                "anyOf": [
+                  {
+                    "maxLength": 8192,
+                    "minLength": 0,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "evaluator",
+              "implementationSha256",
+              "available",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "maxItems": 128,
+          "minItems": 0,
+          "type": "array"
+        },
+        "controlModes": {
+          "items": {
+            "enum": [
+              "server",
+              "external"
+            ],
+            "type": "string",
+            "x-enum-varnames": [
+              "EvalCapabilitiesPropertiesControlmodesItemsServer",
+              "EvalCapabilitiesPropertiesControlmodesItemsExternal"
+            ]
+          },
+          "maxItems": 2,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "executionKinds": {
+          "items": {
+            "enum": [
+              "workflow",
+              "audit"
+            ],
+            "type": "string",
+            "x-enum-varnames": [
+              "EvalCapabilitiesPropertiesExecutionkindsItemsWorkflow",
+              "EvalCapabilitiesPropertiesExecutionkindsItemsAudit"
+            ]
+          },
+          "maxItems": 2,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "importVersions": {
+          "items": {
+            "$ref": "#/$defs/EvalVersionedId"
+          },
+          "maxItems": 16,
+          "minItems": 0,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "page": {
+          "$ref": "#/$defs/EvalPage"
+        },
+        "schemas": {
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 128,
+          "type": "array"
+        }
+      },
+      "required": [
+        "controlModes",
+        "executionKinds",
+        "checks",
+        "importVersions"
+      ],
+      "type": "object"
+    },
+    "EvalCase": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/EvalId"
+        },
+        "inputs": {
+          "additionalProperties": {
+            "$ref": "#/$defs/EvalArtifact"
+          },
+          "maxProperties": 128,
+          "propertyNames": {
+            "$ref": "#/$defs/EvalId"
+          },
+          "type": "object"
+        },
+        "outputs": {
+          "additionalProperties": {
+            "$ref": "#/$defs/EvalOutput"
+          },
+          "maxProperties": 128,
+          "propertyNames": {
+            "$ref": "#/$defs/EvalId"
+          },
+          "type": "object"
+        },
+        "requires": {
+          "items": {
+            "$ref": "#/$defs/EvalVersionedId"
+          },
+          "maxItems": 128,
+          "minItems": 0,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "source": {
+          "$ref": "#/$defs/EvalSource"
+        },
+        "task": {
+          "$ref": "#/$defs/EvalTask"
+        }
+      },
+      "required": [
+        "id",
+        "task",
+        "inputs",
+        "requires",
+        "outputs"
+      ],
+      "type": "object"
+    },
+    "EvalCheck": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "evaluator": {
+                "const": "human-review@1",
+                "type": "string"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "parameters": {
+                "maxProperties": 0
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "allowNotApplicable": {
+          "type": "boolean"
+        },
+        "evaluator": {
+          "$ref": "#/$defs/EvalVersionedId"
+        },
+        "id": {
+          "$ref": "#/$defs/EvalId"
+        },
+        "implementationSha256": {
+          "$ref": "#/$defs/EvalDigest"
+        },
+        "parameters": {
+          "additionalProperties": {
+            "maxLength": 8192,
+            "minLength": 0,
+            "type": "string"
+          },
+          "maxProperties": 128,
+          "propertyNames": {
+            "$ref": "#/$defs/EvalCheckParameterName"
+          },
+          "type": "object"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "rubricRevision": {
+          "$ref": "#/$defs/EvalOpaque"
+        }
+      },
+      "required": [
+        "id",
+        "evaluator",
+        "required"
+      ],
+      "type": "object"
+    },
+    "EvalCheckParameterName": {
+      "description": "Evaluator-defined parameter key, including camelCase names such as mediaType.",
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$",
+      "type": "string"
+    },
+    "EvalCommand": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "start",
+                  "pause",
+                  "resume",
+                  "cancel",
+                  "finalize"
+                ],
+                "type": "string",
+                "x-enum-varnames": [
+                  "EvalCommandAllof0IfPropertiesKindStart",
+                  "EvalCommandAllof0IfPropertiesKindPause",
+                  "EvalCommandAllof0IfPropertiesKindResume",
+                  "EvalCommandAllof0IfPropertiesKindCancel",
+                  "EvalCommandAllof0IfPropertiesKindFinalize"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "planSha256"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "prepare",
+            "start",
+            "pause",
+            "resume",
+            "cancel",
+            "finalize",
+            "duplicate"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalCommandPropertiesKindPrepare",
+            "EvalCommandPropertiesKindStart",
+            "EvalCommandPropertiesKindPause",
+            "EvalCommandPropertiesKindResume",
+            "EvalCommandPropertiesKindCancel",
+            "EvalCommandPropertiesKindFinalize",
+            "EvalCommandPropertiesKindDuplicate"
+          ]
+        },
+        "planSha256": {
+          "$ref": "#/$defs/EvalDigest"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "EvalCommandReceipt": {
+      "additionalProperties": false,
+      "properties": {
+        "commandId": {
+          "$ref": "#/$defs/EvalOpaque"
+        },
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/EvalDiagnostic"
+          },
+          "maxItems": 128,
+          "minItems": 0,
+          "type": "array"
+        },
+        "experimentId": {
+          "$ref": "#/$defs/EvalOpaque"
+        },
+        "experimentRevision": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "prepare",
+            "start",
+            "pause",
+            "resume",
+            "cancel",
+            "finalize",
+            "duplicate"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalCommandReceiptPropertiesKindPrepare",
+            "EvalCommandReceiptPropertiesKindStart",
+            "EvalCommandReceiptPropertiesKindPause",
+            "EvalCommandReceiptPropertiesKindResume",
+            "EvalCommandReceiptPropertiesKindCancel",
+            "EvalCommandReceiptPropertiesKindFinalize",
+            "EvalCommandReceiptPropertiesKindDuplicate"
+          ]
+        },
+        "planSha256": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvalDigest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "enum": [
+            "accepted",
+            "running",
+            "completed",
+            "failed"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalCommandReceiptPropertiesStateAccepted",
+            "EvalCommandReceiptPropertiesStateRunning",
+            "EvalCommandReceiptPropertiesStateCompleted",
+            "EvalCommandReceiptPropertiesStateFailed"
+          ]
+        }
+      },
+      "required": [
+        "commandId",
+        "experimentId",
+        "kind",
+        "state",
+        "experimentRevision",
+        "planSha256",
+        "diagnostics"
+      ],
+      "type": "object"
+    },
+    "EvalComparison": {
+      "additionalProperties": false,
+      "properties": {
+        "allowedDifferences": {
+          "items": {
+            "$ref": "#/$defs/EvalId"
+          },
+          "maxItems": 1024,
+          "minItems": 0,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "baseline": {
+          "$ref": "#/$defs/EvalId"
+        },
+        "candidate": {
+          "$ref": "#/$defs/EvalId"
+        },
+        "gates": {
+          "$ref": "#/$defs/EvalGates"
+        },
+        "requiredEqual": {
+          "items": {
+            "$ref": "#/$defs/EvalId"
+          },
+          "maxItems": 1024,
+          "minItems": 0,
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "baseline",
+        "candidate",
+        "gates",
+        "requiredEqual",
+        "allowedDifferences"
+      ],
+      "type": "object"
+    },
+    "EvalCounts": {
+      "additionalProperties": false,
+      "properties": {
+        "blocked": {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "collectionComplete": {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "conflicting": {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "eligible": {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "endToEndPassed": {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "executionSucceeded": {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "expected": {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "missing": {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "qualityPassed": {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "scored": {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "submitted": {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "terminal": {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unsupported": {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "expected",
+        "eligible",
+        "unsupported",
+        "blocked",
+        "submitted",
+        "terminal",
+        "missing",
+        "conflicting",
+        "collectionComplete",
+        "scored",
+        "qualityPassed",
+        "executionSucceeded",
+        "endToEndPassed"
+      ],
+      "type": "object"
+    },
+    "EvalCreateExperiment": {
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "not": {
+            "required": [
+              "registration"
+            ]
+          },
+          "properties": {
+            "controlMode": {
+              "const": "server",
+              "type": "string"
+            }
+          },
+          "required": [
+            "draft"
+          ]
+        },
+        {
+          "not": {
+            "required": [
+              "draft"
+            ]
+          },
+          "properties": {
+            "controlMode": {
+              "const": "external",
+              "type": "string"
+            }
+          },
+          "required": [
+            "registration"
+          ]
+        }
+      ],
+      "properties": {
+        "controlMode": {
+          "enum": [
+            "server",
+            "external"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalCreateExperimentPropertiesControlmodeServer",
+            "EvalCreateExperimentPropertiesControlmodeExternal"
+          ]
+        },
+        "draft": {
+          "$ref": "#/$defs/EvalDraft"
+        },
+        "name": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "registration": {
+          "$ref": "#/$defs/EvalExternalRegistration"
+        }
+      },
+      "required": [
+        "name",
+        "controlMode"
+      ],
+      "type": "object"
+    },
+    "EvalDataset": {
+      "additionalProperties": false,
+      "properties": {
+        "caseCount": {
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "datasetId": {
+          "$ref": "#/$defs/EvalId"
+        },
+        "name": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "projectId": {
+          "$ref": "#/$defs/EvalOpaque"
+        },
+        "revision": {
+          "$ref": "#/$defs/EvalOpaque"
+        },
+        "source": {
+          "$ref": "#/$defs/EvalSource"
+        },
+        "visibleSha256": {
+          "$ref": "#/$defs/EvalDigest"
+        }
+      },
+      "required": [
+        "datasetId",
+        "name",
+        "projectId",
+        "revision",
+        "visibleSha256",
+        "caseCount"
+      ],
+      "type": "object"
+    },
+    "EvalDatasetInput": {
+      "additionalProperties": false,
+      "properties": {
+        "cases": {
+          "items": {
+            "$ref": "#/$defs/EvalCase"
+          },
+          "maxItems": 1000,
+          "minItems": 1,
+          "type": "array"
+        },
+        "datasetId": {
+          "$ref": "#/$defs/EvalId"
+        },
+        "name": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "privateChecks": {
+          "items": {
+            "$ref": "#/$defs/EvalPrivateCheck"
+          },
+          "maxItems": 128,
+          "minItems": 0,
+          "type": "array"
+        },
+        "source": {
+          "$ref": "#/$defs/EvalSource"
+        }
+      },
+      "required": [
+        "datasetId",
+        "name",
+        "cases",
+        "privateChecks"
+      ],
+      "type": "object"
+    },
+    "EvalDatasetRef": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/EvalId"
+        },
+        "revision": {
+          "$ref": "#/$defs/EvalOpaque"
+        }
+      },
+      "required": [
+        "id",
+        "revision"
+      ],
+      "type": "object"
+    },
+    "EvalDiagnostic": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/EvalId"
+        },
+        "field": {
+          "maxLength": 256,
+          "minLength": 0,
+          "type": "string"
+        },
+        "recovery": {
+          "enum": [
+            "edit_draft",
+            "reload",
+            "retry_same_request",
+            "inspect_execution",
+            "wait",
+            "duplicate",
+            "none"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalDiagnosticPropertiesRecoveryEditDraft",
+            "EvalDiagnosticPropertiesRecoveryReload",
+            "EvalDiagnosticPropertiesRecoveryRetrySameRequest",
+            "EvalDiagnosticPropertiesRecoveryInspectExecution",
+            "EvalDiagnosticPropertiesRecoveryWait",
+            "EvalDiagnosticPropertiesRecoveryDuplicate",
+            "EvalDiagnosticPropertiesRecoveryNone"
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "field",
+        "recovery"
+      ],
+      "type": "object"
+    },
+    "EvalDigest": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "EvalDraft": {
+      "additionalProperties": false,
+      "properties": {
+        "budgets": {
+          "$ref": "#/$defs/EvalBudgets"
+        },
+        "caseIds": {
+          "items": {
+            "$ref": "#/$defs/EvalId"
+          },
+          "maxItems": 1000,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/EvalCheck"
+          },
+          "maxItems": 128,
+          "minItems": 1,
+          "type": "array"
+        },
+        "comparison": {
+          "$ref": "#/$defs/EvalComparison"
+        },
+        "dataset": {
+          "$ref": "#/$defs/EvalDatasetRef"
+        },
+        "order": {
+          "$ref": "#/$defs/EvalOrder"
+        },
+        "repetitions": {
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "variants": {
+          "items": {
+            "$ref": "#/$defs/EvalVariant"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "dataset",
+        "caseIds",
+        "variants",
+        "repetitions",
+        "order",
+        "checks",
+        "comparison",
+        "budgets"
+      ],
+      "type": "object"
+    },
+    "EvalExecution": {
+      "additionalProperties": false,
+      "properties": {
+        "finishedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvalTimestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "maxLength": 8192,
+              "minLength": 0,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvalExecutionRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "startedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvalTimestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "enum": [
+            "not_submitted",
+            "accepted",
+            "running",
+            "succeeded",
+            "failed",
+            "cancelled",
+            "unknown"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalExecutionPropertiesStateNotSubmitted",
+            "EvalExecutionPropertiesStateAccepted",
+            "EvalExecutionPropertiesStateRunning",
+            "EvalExecutionPropertiesStateSucceeded",
+            "EvalExecutionPropertiesStateFailed",
+            "EvalExecutionPropertiesStateCancelled",
+            "EvalExecutionPropertiesStateUnknown"
+          ]
+        }
+      },
+      "required": [
+        "ref",
+        "state",
+        "startedAt",
+        "finishedAt",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "EvalExecutionRef": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/EvalOpaque"
+        },
+        "kind": {
+          "enum": [
+            "run",
+            "audit"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalExecutionRefPropertiesKindRun",
+            "EvalExecutionRefPropertiesKindAudit"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "EvalExperiment": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "else": {
+            "not": {
+              "required": [
+                "draft"
+              ]
+            },
+            "required": [
+              "setup"
+            ]
+          },
+          "if": {
+            "properties": {
+              "controlMode": {
+                "const": "server",
+                "type": "string"
+              },
+              "state": {
+                "enum": [
+                  "draft",
+                  "preparing"
+                ],
+                "type": "string",
+                "x-enum-varnames": [
+                  "EvalExperimentAllof0IfPropertiesStateDraft",
+                  "EvalExperimentAllof0IfPropertiesStatePreparing"
+                ]
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "setup"
+              ]
+            },
+            "required": [
+              "draft"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "allowedCommands": {
+          "items": {
+            "enum": [
+              "prepare",
+              "start",
+              "pause",
+              "resume",
+              "cancel",
+              "finalize",
+              "duplicate"
+            ],
+            "type": "string",
+            "x-enum-varnames": [
+              "EvalExperimentPropertiesAllowedcommandsItemsPrepare",
+              "EvalExperimentPropertiesAllowedcommandsItemsStart",
+              "EvalExperimentPropertiesAllowedcommandsItemsPause",
+              "EvalExperimentPropertiesAllowedcommandsItemsResume",
+              "EvalExperimentPropertiesAllowedcommandsItemsCancel",
+              "EvalExperimentPropertiesAllowedcommandsItemsFinalize",
+              "EvalExperimentPropertiesAllowedcommandsItemsDuplicate"
+            ]
+          },
+          "maxItems": 7,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "controlMode": {
+          "enum": [
+            "server",
+            "external"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalExperimentPropertiesControlmodeServer",
+            "EvalExperimentPropertiesControlmodeExternal"
+          ]
+        },
+        "deadlineAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvalTimestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "deletionRequestedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvalTimestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/EvalDiagnostic"
+          },
+          "maxItems": 128,
+          "type": "array"
+        },
+        "draft": {
+          "$ref": "#/$defs/EvalDraft"
+        },
+        "executionKind": {
+          "enum": [
+            "workflow",
+            "audit"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalExperimentPropertiesExecutionkindWorkflow",
+            "EvalExperimentPropertiesExecutionkindAudit"
+          ]
+        },
+        "expectedMembers": {
+          "maximum": 10000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "experimentId": {
+          "$ref": "#/$defs/EvalOpaque"
+        },
+        "freshness": {
+          "enum": [
+            "pending",
+            "current",
+            "stale"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalExperimentPropertiesFreshnessPending",
+            "EvalExperimentPropertiesFreshnessCurrent",
+            "EvalExperimentPropertiesFreshnessStale"
+          ]
+        },
+        "lastProducerActivityAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvalTimestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "observedTokens": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "planSha256": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvalDigest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "portableExperimentId": {
+          "$ref": "#/$defs/EvalId"
+        },
+        "projectId": {
+          "$ref": "#/$defs/EvalOpaque"
+        },
+        "readiness": {
+          "$ref": "#/$defs/EvalReadiness"
+        },
+        "revision": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "setup": {
+          "$ref": "#/$defs/EvalExperimentSetup"
+        },
+        "startedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvalTimestamp"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "enum": [
+            "draft",
+            "preparing",
+            "ready",
+            "running",
+            "settling",
+            "finished",
+            "pausing",
+            "paused",
+            "cancelling",
+            "cancelled"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalExperimentPropertiesStateDraft",
+            "EvalExperimentPropertiesStatePreparing",
+            "EvalExperimentPropertiesStateReady",
+            "EvalExperimentPropertiesStateRunning",
+            "EvalExperimentPropertiesStateSettling",
+            "EvalExperimentPropertiesStateFinished",
+            "EvalExperimentPropertiesStatePausing",
+            "EvalExperimentPropertiesStatePaused",
+            "EvalExperimentPropertiesStateCancelling",
+            "EvalExperimentPropertiesStateCancelled"
+          ]
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvalSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/EvalTimestamp"
+        },
+        "viewSnapshot": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvalOpaque"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "experimentId",
+        "portableExperimentId",
+        "projectId",
+        "name",
+        "controlMode",
+        "executionKind",
+        "state",
+        "revision",
+        "planSha256",
+        "viewSnapshot",
+        "summary",
+        "updatedAt",
+        "lastProducerActivityAt",
+        "expectedMembers",
+        "allowedCommands"
+      ],
+      "type": "object"
+    },
+    "EvalExperimentReceipt": {
+      "additionalProperties": false,
+      "properties": {
+        "experimentId": {
+          "$ref": "#/$defs/EvalOpaque"
+        },
+        "revision": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "state": {
+          "enum": [
+            "draft",
+            "preparing",
+            "ready",
+            "running",
+            "settling",
+            "finished",
+            "pausing",
+            "paused",
+            "cancelling",
+            "cancelled"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalExperimentReceiptPropertiesStateDraft",
+            "EvalExperimentReceiptPropertiesStatePreparing",
+            "EvalExperimentReceiptPropertiesStateReady",
+            "EvalExperimentReceiptPropertiesStateRunning",
+            "EvalExperimentReceiptPropertiesStateSettling",
+            "EvalExperimentReceiptPropertiesStateFinished",
+            "EvalExperimentReceiptPropertiesStatePausing",
+            "EvalExperimentReceiptPropertiesStatePaused",
+            "EvalExperimentReceiptPropertiesStateCancelling",
+            "EvalExperimentReceiptPropertiesStateCancelled"
+          ]
+        }
+      },
+      "required": [
+        "experimentId",
+        "revision",
+        "state"
+      ],
+      "type": "object"
+    },
+    "EvalExperimentSetup": {
+      "additionalProperties": false,
+      "properties": {
+        "budgets": {
+          "$ref": "#/$defs/EvalBudgets"
+        },
+        "caseIds": {
+          "items": {
+            "$ref": "#/$defs/EvalId"
+          },
+          "maxItems": 1000,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/EvalCheck"
+          },
+          "maxItems": 128,
+          "minItems": 1,
+          "type": "array"
+        },
+        "comparison": {
+          "$ref": "#/$defs/EvalComparison"
+        },
+        "dataset": {
+          "$ref": "#/$defs/EvalDatasetRef"
+        },
+        "repetitions": {
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "source": {
+          "$ref": "#/$defs/EvalSource"
+        },
+        "variants": {
+          "items": {
+            "$ref": "#/$defs/EvalVariant"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "variants",
+        "checks",
+        "comparison",
+        "budgets"
+      ],
+      "type": "object"
+    },
+    "EvalExternalRegistration": {
+      "additionalProperties": false,
+      "properties": {
+        "budgets": {
+          "$ref": "#/$defs/EvalBudgets"
+        },
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/EvalCheck"
+          },
+          "maxItems": 128,
+          "minItems": 1,
+          "type": "array"
+        },
+        "comparison": {
+          "$ref": "#/$defs/EvalComparison"
+        },
+        "manifest": {
+          "$ref": "#/$defs/EvalPublicPlan"
+        },
+        "recipes": {
+          "items": {
+            "$ref": "#/$defs/EvalMemberRecipe"
+          },
+          "maxItems": 10000,
+          "minItems": 1,
+          "type": "array"
+        },
+        "schemaVersion": {
+          "const": "contractor.eval-registration/v1",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/EvalSource"
+        },
+        "sourcePlanSha256": {
+          "$ref": "#/$defs/EvalDigest"
+        },
+        "variants": {
+          "items": {
+            "$ref": "#/$defs/EvalVariant"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "sourcePlanSha256",
+        "manifest",
+        "source",
+        "variants",
+        "recipes",
+        "checks",
+        "comparison",
+        "budgets"
+      ],
+      "type": "object"
+    },
+    "EvalGates": {
+      "additionalProperties": false,
+      "properties": {
+        "maxQualityDrop": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "maxTotalTokensRatio": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "minCandidateEndToEndPass": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "minCandidateEndToEndPass",
+        "maxQualityDrop"
+      ],
+      "type": "object"
+    },
+    "EvalId": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[a-z0-9][a-z0-9._-]*$",
+      "type": "string"
+    },
+    "EvalMeasure": {
+      "additionalProperties": false,
+      "properties": {
+        "completeness": {
+          "enum": [
+            "complete",
+            "partial",
+            "unavailable"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalMeasurePropertiesCompletenessComplete",
+            "EvalMeasurePropertiesCompletenessPartial",
+            "EvalMeasurePropertiesCompletenessUnavailable"
+          ]
+        },
+        "scope": {
+          "$ref": "#/$defs/EvalMeasureScope"
+        },
+        "sourceRefs": {
+          "items": {
+            "$ref": "#/$defs/EvalDigest"
+          },
+          "maxItems": 1024,
+          "minItems": 0,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "unit": {
+          "enum": [
+            "tokens",
+            "calls",
+            "milliseconds"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalMeasurePropertiesUnitTokens",
+            "EvalMeasurePropertiesUnitCalls",
+            "EvalMeasurePropertiesUnitMilliseconds"
+          ]
+        },
+        "value": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "value",
+        "unit",
+        "completeness",
+        "sourceRefs",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "EvalMeasureScope": {
+      "additionalProperties": false,
+      "properties": {
+        "executions": {
+          "items": {
+            "$ref": "#/$defs/EvalExecutionRef"
+          },
+          "maxItems": 1024,
+          "minItems": 0,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "interval": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "end": {
+                  "$ref": "#/$defs/EvalTimestamp"
+                },
+                "start": {
+                  "$ref": "#/$defs/EvalTimestamp"
+                }
+              },
+              "required": [
+                "start",
+                "end"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "enum": [
+            "workflow",
+            "audit"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalMeasureScopePropertiesKindWorkflow",
+            "EvalMeasureScopePropertiesKindAudit"
+          ]
+        },
+        "memberId": {
+          "$ref": "#/$defs/EvalMemberID"
+        },
+        "missing": {
+          "items": {
+            "maxLength": 8192,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 1024,
+          "minItems": 0,
+          "type": "array"
+        }
+      },
+      "required": [
+        "memberId",
+        "kind",
+        "executions",
+        "missing",
+        "interval"
+      ],
+      "type": "object"
+    },
+    "EvalMedia": {
+      "maxLength": 255,
+      "minLength": 3,
+      "pattern": "^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$",
+      "type": "string"
+    },
+    "EvalMediaRange": {
+      "oneOf": [
+        {
+          "const": "*/*",
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/EvalMedia"
+        }
+      ]
+    },
+    "EvalMember": {
+      "additionalProperties": false,
+      "properties": {
+        "bindingSha256": {
+          "$ref": "#/$defs/EvalDigest"
+        },
+        "caseId": {
+          "$ref": "#/$defs/EvalId"
+        },
+        "caseSha256": {
+          "$ref": "#/$defs/EvalDigest"
+        },
+        "eligibility": {
+          "enum": [
+            "eligible",
+            "unsupported",
+            "blocked"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalMemberPropertiesEligibilityEligible",
+            "EvalMemberPropertiesEligibilityUnsupported",
+            "EvalMemberPropertiesEligibilityBlocked"
+          ]
+        },
+        "memberId": {
+          "$ref": "#/$defs/EvalMemberID"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "maxLength": 8192,
+              "minLength": 0,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sample": {
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "suiteId": {
+          "$ref": "#/$defs/EvalId"
+        },
+        "variantId": {
+          "$ref": "#/$defs/EvalId"
+        }
+      },
+      "required": [
+        "memberId",
+        "suiteId",
+        "caseId",
+        "sample",
+        "variantId",
+        "caseSha256",
+        "bindingSha256",
+        "eligibility",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "EvalMemberID": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "EvalMemberPage": {
+      "additionalProperties": false,
+      "properties": {
+        "experimentSummary": {
+          "$ref": "#/$defs/EvalSummary"
+        },
+        "filteredCount": {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "freshness": {
+          "enum": [
+            "current",
+            "stale"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalMemberPagePropertiesFreshnessCurrent",
+            "EvalMemberPagePropertiesFreshnessStale"
+          ]
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/EvalMemberView"
+          },
+          "maxItems": 100,
+          "minItems": 0,
+          "type": "array"
+        },
+        "page": {
+          "$ref": "#/$defs/EvalPage"
+        },
+        "viewSnapshot": {
+          "$ref": "#/$defs/EvalOpaque"
+        }
+      },
+      "required": [
+        "viewSnapshot",
+        "freshness",
+        "experimentSummary",
+        "filteredCount",
+        "items",
+        "page"
+      ],
+      "type": "object"
+    },
+    "EvalMemberRecipe": {
+      "additionalProperties": false,
+      "properties": {
+        "case": {
+          "$ref": "#/$defs/EvalCase"
+        },
+        "memberId": {
+          "$ref": "#/$defs/EvalMemberID"
+        }
+      },
+      "required": [
+        "memberId",
+        "case"
+      ],
+      "type": "object"
+    },
+    "EvalMemberView": {
+      "additionalProperties": false,
+      "properties": {
+        "assessment": {
+          "enum": [
+            "pass",
+            "fail",
+            "error",
+            "incomplete",
+            "unscored"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalMemberViewPropertiesAssessmentPass",
+            "EvalMemberViewPropertiesAssessmentFail",
+            "EvalMemberViewPropertiesAssessmentError",
+            "EvalMemberViewPropertiesAssessmentIncomplete",
+            "EvalMemberViewPropertiesAssessmentUnscored"
+          ]
+        },
+        "assessmentSha256": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvalDigest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "conflicting": {
+          "type": "boolean"
+        },
+        "execution": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvalExecution"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "member": {
+          "$ref": "#/$defs/EvalMember"
+        },
+        "resultSha256": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvalDigest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "usage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvalUsage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "member",
+        "execution",
+        "resultSha256",
+        "assessmentSha256",
+        "conflicting",
+        "assessment",
+        "usage"
+      ],
+      "type": "object"
+    },
+    "EvalOpaque": {
+      "maxLength": 256,
+      "minLength": 1,
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]*$",
+      "type": "string"
+    },
+    "EvalOrder": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "else": {
+            "not": {
+              "required": [
+                "seed"
+              ]
+            }
+          },
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "seeded_shuffle",
+                "type": "string"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "seed"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "alternating",
+            "seeded_shuffle"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalOrderPropertiesKindAlternating",
+            "EvalOrderPropertiesKindSeededShuffle"
+          ]
+        },
+        "seed": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "EvalOutput": {
+      "additionalProperties": false,
+      "properties": {
+        "mediaTypes": {
+          "items": {
+            "$ref": "#/$defs/EvalMediaRange"
+          },
+          "maxItems": 128,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "required": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "mediaTypes",
+        "required"
+      ],
+      "type": "object"
+    },
+    "EvalPage": {
+      "additionalProperties": false,
+      "properties": {
+        "hasMore": {
+          "type": "boolean"
+        },
+        "nextCursor": {
+          "anyOf": [
+            {
+              "maxLength": 8192,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "hasMore",
+        "nextCursor"
+      ],
+      "type": "object"
+    },
+    "EvalPrivateCheck": {
+      "additionalProperties": false,
+      "properties": {
+        "expected": {
+          "additionalProperties": {
+            "maxLength": 8192,
+            "minLength": 0,
+            "type": "string"
+          },
+          "maxProperties": 128,
+          "propertyNames": {
+            "$ref": "#/$defs/EvalId"
+          },
+          "type": "object"
+        },
+        "id": {
+          "$ref": "#/$defs/EvalId"
+        },
+        "revision": {
+          "$ref": "#/$defs/EvalOpaque"
+        },
+        "rubric": {
+          "maxLength": 8192,
+          "minLength": 0,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "revision",
+        "rubric",
+        "expected"
+      ],
+      "type": "object"
+    },
+    "EvalPublicPlan": {
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "$ref": "#/$defs/EvalTimestamp"
+        },
+        "experiment_id": {
+          "$ref": "#/$defs/EvalId"
+        },
+        "members": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "binding_sha256": {
+                "$ref": "#/$defs/EvalDigest"
+              },
+              "case_id": {
+                "$ref": "#/$defs/EvalId"
+              },
+              "case_sha256": {
+                "$ref": "#/$defs/EvalDigest"
+              },
+              "eligibility": {
+                "enum": [
+                  "eligible",
+                  "unsupported",
+                  "blocked"
+                ],
+                "type": "string",
+                "x-enum-varnames": [
+                  "EvalPublicPlanPropertiesMembersItemsPropertiesEligibilityEligible",
+                  "EvalPublicPlanPropertiesMembersItemsPropertiesEligibilityUnsupported",
+                  "EvalPublicPlanPropertiesMembersItemsPropertiesEligibilityBlocked"
+                ]
+              },
+              "member_id": {
+                "$ref": "#/$defs/EvalMemberID"
+              },
+              "sample": {
+                "maximum": 100,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "suite_id": {
+                "$ref": "#/$defs/EvalId"
+              },
+              "variant_id": {
+                "$ref": "#/$defs/EvalId"
+              }
+            },
+            "required": [
+              "member_id",
+              "suite_id",
+              "case_id",
+              "variant_id",
+              "case_sha256",
+              "binding_sha256",
+              "sample",
+              "eligibility"
+            ],
+            "type": "object"
+          },
+          "maxItems": 10000,
+          "minItems": 1,
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "playground.public-projection/v1",
+          "type": "string"
+        },
+        "source_record_sha256": {
+          "$ref": "#/$defs/EvalDigest"
+        },
+        "source_schema_version": {
+          "const": "playground.plan/v1",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "source_schema_version",
+        "source_record_sha256",
+        "experiment_id",
+        "created_at",
+        "members"
+      ],
+      "type": "object"
+    },
+    "EvalQuality": {
+      "additionalProperties": false,
+      "properties": {
+        "conditionalQuality": {
+          "$ref": "#/$defs/EvalRatio"
+        },
+        "endToEndPass": {
+          "$ref": "#/$defs/EvalRatio"
+        },
+        "executionSuccess": {
+          "$ref": "#/$defs/EvalRatio"
+        }
+      },
+      "required": [
+        "executionSuccess",
+        "endToEndPass",
+        "conditionalQuality"
+      ],
+      "type": "object"
+    },
+    "EvalRatio": {
+      "additionalProperties": false,
+      "properties": {
+        "denominator": {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "numerator": {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "numerator",
+        "denominator",
+        "value"
+      ],
+      "type": "object"
+    },
+    "EvalReadiness": {
+      "additionalProperties": false,
+      "properties": {
+        "arms": {
+          "items": {
+            "$ref": "#/$defs/EvalReadinessArm"
+          },
+          "maxItems": 2,
+          "type": "array"
+        },
+        "pins": {
+          "items": {
+            "$ref": "#/$defs/EvalReadinessPin"
+          },
+          "maxItems": 2048,
+          "type": "array"
+        }
+      },
+      "required": [
+        "pins",
+        "arms"
+      ],
+      "type": "object"
+    },
+    "EvalReadinessArm": {
+      "additionalProperties": false,
+      "properties": {
+        "blocked": {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "eligible": {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "expected": {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unsupported": {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "variantId": {
+          "$ref": "#/$defs/EvalId"
+        }
+      },
+      "required": [
+        "variantId",
+        "expected",
+        "eligible",
+        "unsupported",
+        "blocked"
+      ],
+      "type": "object"
+    },
+    "EvalReadinessPin": {
+      "additionalProperties": false,
+      "properties": {
+        "baselineOrigin": {
+          "enum": [
+            "observed",
+            "producer-supplied",
+            "unavailable"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalReadinessPinPropertiesBaselineoriginObserved",
+            "EvalReadinessPinPropertiesBaselineoriginProducerSupplied",
+            "EvalReadinessPinPropertiesBaselineoriginUnavailable"
+          ]
+        },
+        "candidateOrigin": {
+          "enum": [
+            "observed",
+            "producer-supplied",
+            "unavailable"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalReadinessPinPropertiesCandidateoriginObserved",
+            "EvalReadinessPinPropertiesCandidateoriginProducerSupplied",
+            "EvalReadinessPinPropertiesCandidateoriginUnavailable"
+          ]
+        },
+        "dimension": {
+          "$ref": "#/$defs/EvalId"
+        },
+        "requiredEqual": {
+          "type": "boolean"
+        },
+        "status": {
+          "enum": [
+            "equal",
+            "different",
+            "unavailable"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalReadinessPinPropertiesStatusEqual",
+            "EvalReadinessPinPropertiesStatusDifferent",
+            "EvalReadinessPinPropertiesStatusUnavailable"
+          ]
+        }
+      },
+      "required": [
+        "dimension",
+        "requiredEqual",
+        "baselineOrigin",
+        "candidateOrigin",
+        "status"
+      ],
+      "type": "object"
+    },
+    "EvalReport": {
+      "additionalProperties": false,
+      "properties": {
+        "experimentId": {
+          "$ref": "#/$defs/EvalOpaque"
+        },
+        "pairCount": {
+          "maximum": 5000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "planSha256": {
+          "$ref": "#/$defs/EvalDigest"
+        },
+        "schemaVersion": {
+          "const": "contractor.eval-report/v1",
+          "type": "string"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/EvalSource"
+          },
+          "maxItems": 128,
+          "minItems": 0,
+          "type": "array"
+        },
+        "summary": {
+          "$ref": "#/$defs/EvalSummary"
+        },
+        "viewSnapshot": {
+          "$ref": "#/$defs/EvalOpaque"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "experimentId",
+        "planSha256",
+        "viewSnapshot",
+        "summary",
+        "sources",
+        "pairCount"
+      ],
+      "type": "object"
+    },
+    "EvalSelector": {
+      "maxLength": 193,
+      "minLength": 3,
+      "pattern": "^[a-z][a-z0-9_-]{0,127}@[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$",
+      "type": "string"
+    },
+    "EvalSource": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/EvalId"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvalOpaque"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sourceSha256": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvalDigest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "system": {
+          "$ref": "#/$defs/EvalId"
+        }
+      },
+      "required": [
+        "system",
+        "id",
+        "revision",
+        "sourceSha256"
+      ],
+      "type": "object"
+    },
+    "EvalSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "completeQualityPairs": {
+          "maximum": 5000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "completeTokenPairs": {
+          "maximum": 5000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "conclusion": {
+          "enum": [
+            "pass",
+            "regressions",
+            "inconclusive"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalSummaryPropertiesConclusionPass",
+            "EvalSummaryPropertiesConclusionRegressions",
+            "EvalSummaryPropertiesConclusionInconclusive"
+          ]
+        },
+        "counts": {
+          "additionalProperties": {
+            "$ref": "#/$defs/EvalCounts"
+          },
+          "maxProperties": 2,
+          "propertyNames": {
+            "$ref": "#/$defs/EvalId"
+          },
+          "type": "object"
+        },
+        "quality": {
+          "additionalProperties": {
+            "$ref": "#/$defs/EvalQuality"
+          },
+          "maxProperties": 2,
+          "propertyNames": {
+            "$ref": "#/$defs/EvalId"
+          },
+          "type": "object"
+        },
+        "terminalPairs": {
+          "maximum": 5000,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "counts",
+        "quality",
+        "terminalPairs",
+        "completeQualityPairs",
+        "completeTokenPairs",
+        "conclusion"
+      ],
+      "type": "object"
+    },
+    "EvalTask": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/EvalId"
+        },
+        "objective": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "type": "string"
+        },
+        "parameters": {
+          "additionalProperties": {
+            "maxLength": 8192,
+            "minLength": 0,
+            "type": "string"
+          },
+          "maxProperties": 128,
+          "propertyNames": {
+            "$ref": "#/$defs/EvalId"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "kind",
+        "objective",
+        "parameters"
+      ],
+      "type": "object"
+    },
+    "EvalTimestamp": {
+      "format": "date-time",
+      "maxLength": 40,
+      "minLength": 1,
+      "pattern": "(?:Z|\\+00:00)$",
+      "type": "string"
+    },
+    "EvalUsage": {
+      "additionalProperties": false,
+      "properties": {
+        "cachedInputTokens": {
+          "$ref": "#/$defs/EvalMeasure"
+        },
+        "inputTokens": {
+          "$ref": "#/$defs/EvalMeasure"
+        },
+        "modelCalls": {
+          "$ref": "#/$defs/EvalMeasure"
+        },
+        "outputTokens": {
+          "$ref": "#/$defs/EvalMeasure"
+        },
+        "toolCalls": {
+          "$ref": "#/$defs/EvalMeasure"
+        },
+        "toolFailures": {
+          "$ref": "#/$defs/EvalMeasure"
+        },
+        "totalTokens": {
+          "$ref": "#/$defs/EvalMeasure"
+        },
+        "wallMs": {
+          "$ref": "#/$defs/EvalMeasure"
+        }
+      },
+      "required": [
+        "inputTokens",
+        "outputTokens",
+        "totalTokens",
+        "cachedInputTokens",
+        "modelCalls",
+        "toolCalls",
+        "toolFailures",
+        "wallMs"
+      ],
+      "type": "object"
+    },
+    "EvalVariant": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/EvalId"
+        },
+        "inputMapping": {
+          "additionalProperties": {
+            "$ref": "#/$defs/EvalId"
+          },
+          "maxProperties": 128,
+          "propertyNames": {
+            "$ref": "#/$defs/EvalId"
+          },
+          "type": "object"
+        },
+        "kind": {
+          "enum": [
+            "workflow",
+            "audit"
+          ],
+          "type": "string",
+          "x-enum-varnames": [
+            "EvalVariantPropertiesKindWorkflow",
+            "EvalVariantPropertiesKindAudit"
+          ]
+        },
+        "outputMapping": {
+          "additionalProperties": {
+            "$ref": "#/$defs/EvalId"
+          },
+          "maxProperties": 128,
+          "propertyNames": {
+            "$ref": "#/$defs/EvalId"
+          },
+          "type": "object"
+        },
+        "parameters": {
+          "additionalProperties": {
+            "maxLength": 8192,
+            "minLength": 0,
+            "type": "string"
+          },
+          "maxProperties": 128,
+          "propertyNames": {
+            "$ref": "#/$defs/EvalId"
+          },
+          "type": "object"
+        },
+        "runtimeLabels": {
+          "items": {
+            "$ref": "#/$defs/EvalId"
+          },
+          "maxItems": 32,
+          "minItems": 0,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "selector": {
+          "$ref": "#/$defs/EvalSelector"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "selector"
+      ],
+      "type": "object"
+    },
+    "EvalVersionedId": {
+      "description": "Portable capability, evaluator or import-version identity; distinct from a published configuration selector.",
+      "maxLength": 128,
+      "minLength": 3,
+      "pattern": "^[a-z0-9][a-z0-9._-]*@[a-z0-9][a-z0-9._-]*$",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Generated by evals/scripts/sync_contractor_contract.py; do not edit.",
+  "x-executables": {
+    "likec4-from-workspace@1": {
+      "inputs": {
+        "existing_likec4": {
+          "mediaTypes": [
+            "text/vnd.likec4",
+            "text/plain"
+          ],
+          "required": false
+        },
+        "source": {
+          "mediaTypes": [
+            "application/zip"
+          ],
+          "required": true
+        }
+      },
+      "kind": "workflow",
+      "outputs": {
+        "likec4": {
+          "mediaTypes": [
+            "text/vnd.likec4"
+          ],
+          "primary": true,
+          "required": true
+        },
+        "likec4_validation_report": {
+          "mediaTypes": [
+            "text/markdown"
+          ],
+          "required": true
+        }
+      },
+      "parameters": {
+        "objective": {
+          "required": false
+        }
+      },
+      "ref": {
+        "name": "likec4-from-workspace",
+        "version": "1"
+      }
+    },
+    "openapi-from-workspace@1": {
+      "inputs": {
+        "existing_openapi": {
+          "mediaTypes": [
+            "application/yaml",
+            "application/json"
+          ],
+          "required": false
+        },
+        "source": {
+          "mediaTypes": [
+            "application/zip"
+          ],
+          "required": true
+        }
+      },
+      "kind": "workflow",
+      "outputs": {
+        "openapi": {
+          "mediaTypes": [
+            "application/yaml"
+          ],
+          "primary": true,
+          "required": true
+        },
+        "openapi_validation_report": {
+          "mediaTypes": [
+            "text/markdown"
+          ],
+          "required": true
+        }
+      },
+      "parameters": {
+        "objective": {
+          "required": false
+        }
+      },
+      "ref": {
+        "name": "openapi-from-workspace",
+        "version": "1"
+      }
+    },
+    "openapi-operation-trace@1": {
+      "inputs": {
+        "openapi": {
+          "media_types": [
+            "application/json",
+            "application/yaml",
+            "application/zip"
+          ],
+          "required": true
+        },
+        "source": {
+          "media_types": [
+            "application/zip"
+          ],
+          "required": true
+        }
+      },
+      "kind": "audit",
+      "outputs": {},
+      "parameters": {},
+      "ref": {
+        "name": "openapi-operation-trace",
+        "version": "1"
+      }
+    },
+    "security-analysis@1": {
+      "inputs": {
+        "context": {
+          "mediaTypes": [
+            "text/plain",
+            "text/markdown"
+          ],
+          "required": false
+        }
+      },
+      "kind": "workflow",
+      "outputs": {
+        "security_report": {
+          "mediaTypes": [
+            "text/markdown"
+          ],
+          "primary": true,
+          "required": true
+        }
+      },
+      "parameters": {
+        "authorization_scope": {
+          "required": true
+        },
+        "objective": {
+          "required": true
+        },
+        "target": {
+          "required": true
+        }
+      },
+      "ref": {
+        "name": "security-analysis",
+        "version": "1"
+      }
+    },
+    "source-checklist@3": {
+      "inputs": {
+        "checklist": {
+          "media_types": [
+            "application/json",
+            "application/yaml"
+          ],
+          "required": true
+        },
+        "source": {
+          "media_types": [
+            "application/zip"
+          ],
+          "required": true
+        }
+      },
+      "kind": "audit",
+      "outputs": {},
+      "parameters": {},
+      "ref": {
+        "name": "source-checklist",
+        "version": "3"
+      }
+    },
+    "taint-trace-from-workspace@1": {
+      "inputs": {
+        "source": {
+          "mediaTypes": [
+            "application/zip"
+          ],
+          "required": true
+        }
+      },
+      "kind": "workflow",
+      "outputs": {
+        "taint_report": {
+          "mediaTypes": [
+            "text/markdown"
+          ],
+          "primary": true,
+          "required": true
+        }
+      },
+      "parameters": {
+        "context": {
+          "required": false
+        },
+        "objective": {
+          "required": false
+        },
+        "target": {
+          "required": true
+        }
+      },
+      "ref": {
+        "name": "taint-trace-from-workspace",
+        "version": "1"
+      }
+    }
+  },
+  "x-source": {
+    "path": "api/openapi/contractor-public-v1.yaml",
+    "repository": "https://github.com/grauwolf32/contractor",
+    "sha256": "sha256:86db915bb7c58a0bef90673a6afb6967e479a946ef7660012f8dd0ffbd7e7038"
+  }
+}

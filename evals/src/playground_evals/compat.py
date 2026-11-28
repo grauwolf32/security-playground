@@ -300,7 +300,9 @@ def convert_suite(raw: bytes, *, binding_id: str, connection: str) -> LegacySuit
         _require("audit" not in data and "profile" not in data, "mixed Workflow/Audit suite")
         run = _object(data.get("run"))
         settings = {"mode": "workflow", "workflow": _text(data.get("workflow"))}
-        unsupported += _unknown(run, {"objective", "inputs", "outputs", "evidence"}, "run.")
+        unsupported += _unknown(
+            run, {"objective", "inputs", "outputs", "artifacts", "evidence"}, "run."
+        )
         if "objective" in run:
             _text(run["objective"])
         for role, selector in _object(run.get("inputs", {})).items():
@@ -315,6 +317,15 @@ def convert_suite(raw: bytes, *, binding_id: str, connection: str) -> LegacySuit
             }
         for role, name in _object(run.get("outputs")).items():
             output_mapping[role] = {"kind": "run_output", "name": _text(name)}
+        for role, value in _object(run.get("artifacts", {})).items():
+            _require(role not in output_mapping, "duplicate provider output role")
+            item = _object(value)
+            output_mapping[role] = {
+                "kind": "run_artifact",
+                "namespace": _text(item.get("namespace")),
+                "name": _text(item.get("name")),
+            }
+            unsupported += _unknown(item, {"namespace", "name"}, f"run.artifacts.{role}.")
         evidence = _object(run.get("evidence", {}))
         if evidence:
             settings["evidence_mapping"] = {}

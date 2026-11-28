@@ -1,0 +1,25 @@
+{
+  "name": "OpenAPI source comparison",
+  "controlMode": "server",
+  "draft": {
+    "dataset": {"id": "source-small", "revision": "replace-with-imported-revision"},
+    "caseIds": ["widget-service"],
+    "variants": [
+      {"id": "baseline", "kind": "workflow", "selector": "openapi-from-workspace@1", "parameters": {"objective": "$task.objective"}},
+      {"id": "candidate", "kind": "workflow", "selector": "openapi-from-workspace-streamline@1", "parameters": {"objective": "$task.objective"}}
+    ],
+    "repetitions": 1,
+    "order": {"kind": "alternating"},
+    "checks": [
+      {"id": "document", "evaluator": "required-artifact@1", "required": true, "parameters": {"output": "openapi"}},
+      {"id": "yaml", "evaluator": "media-type@1", "required": true, "parameters": {"output": "openapi", "mediaType": "application/yaml"}}
+    ],
+    "comparison": {
+      "baseline": "baseline", "candidate": "candidate",
+      "gates": {"minCandidateEndToEndPass": 1, "maxQualityDrop": 0},
+      "requiredEqual": ["source", "tasks", "scorers"],
+      "allowedDifferences": ["instructions"]
+    },
+    "budgets": {"maxMembers": 2, "maxInFlight": 1, "wallMs": 7200000, "maxObservedTotalTokens": null}
+  }
+}

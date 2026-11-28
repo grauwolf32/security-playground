@@ -1,7 +1,7 @@
 schema_version: playground.suite/v1
 id: taint-trace
 adapter: contractor-v2
-workflow: taint-trace-from-workspace@2
+workflow: taint-trace-from-workspace@1
 requires:
   - cases.trace
 run:
@@ -9,7 +9,8 @@ run:
     source: project.source
   outputs:
     report: taint_report
-    diff: workspace_diff
+  artifacts:
+    diff: {namespace: analysis, name: workspace_diff}
 scoring:
   scorer: taint-diff@1
   expected: case.expected_annotated

@@ -224,6 +224,8 @@ def _tree(value: Any, depth: int = 0) -> None:
     _require(depth <= MAX_DEPTH, "nesting limit exceeded")
     if isinstance(value, dict):
         _require(all(isinstance(k, str) for k in value), "object keys must be strings")
+        for key in value:
+            _text(key)
         for child in value.values():
             _tree(child, depth + 1)
     elif isinstance(value, list):
@@ -233,6 +235,14 @@ def _tree(value: Any, depth: int = 0) -> None:
         _require(type(value) in (str, int, float, bool, type(None)), "non-JSON value")
         if isinstance(value, float):
             _require(math.isfinite(value), "non-finite number")
+        elif isinstance(value, str):
+            _text(value)
+
+
+def _text(value: str) -> None:
+    _require("\x00" not in value, "NUL is forbidden in document strings")
+    _require(not any(0xD800 <= ord(char) <= 0xDFFF for char in value),
+             "surrogates are forbidden in document strings")
 
 
 def json_bytes(value: Any) -> bytes:

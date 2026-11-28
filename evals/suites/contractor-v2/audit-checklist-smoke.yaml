@@ -3,7 +3,7 @@ id: audit-checklist-smoke
 adapter: contractor-v2-audit
 profile:
   name: source-checklist
-  version: "1"
+  version: "3"
 requires:
   - inputs.audit_checklist
   - ground_truth.audit_checklist
