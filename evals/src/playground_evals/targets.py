@@ -122,7 +122,8 @@ class ComposeTarget:
                 text=True,
                 check=False,
             )
-            match = re.search(r":(\d+)\s*$", result.stdout)
+            # Docker Compose returns host:port; podman-compose returns just port.
+            match = re.search(r"(?:^|:)(\d+)\s*$", result.stdout)
             if result.returncode == 0 and match:
                 return int(match.group(1))
             time.sleep(0.5)

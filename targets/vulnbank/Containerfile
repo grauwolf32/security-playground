@@ -1,0 +1,24 @@
+FROM docker.io/library/python:3.9-slim@sha256:2d97f6910b16bd338d3060f261f53f144965f755599aab1acda1e13cf1731b1b
+
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends postgresql-client \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY requirements.lock.txt ./requirements.lock.txt
+RUN pip install --no-cache-dir --require-hashes -r requirements.lock.txt
+
+COPY source/*.py ./
+COPY source/static/ ./static/
+COPY source/templates/ ./templates/
+COPY source/graphql/*.graphql ./graphql/
+COPY source/start.sh ./start.sh
+COPY source/LICENSE.md ./LICENSE.md
+RUN chmod +x ./start.sh && chmod 777 ./static/uploads
+
+EXPOSE 5000
+HEALTHCHECK --interval=5s --timeout=5s --start-period=30s --retries=12 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/healthz', timeout=3)"
+CMD ["./start.sh"]

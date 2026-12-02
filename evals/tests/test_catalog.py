@@ -13,9 +13,16 @@ def test_catalog_is_valid_and_migration_is_complete(catalog: Catalog) -> None:
     vulngym_projects = [
         project for project in projects if project.data["metadata"].get("benchmark") == "vulngym"
     ]
-    migrated_projects = [project for project in projects if project not in vulngym_projects]
+    migrated_projects = [
+        project
+        for project in projects
+        if project not in vulngym_projects and project.id != "vulnbank"
+    ]
     assert len(migrated_projects) == 33
     assert len(vulngym_projects) == 178
+    assert {project.id for project in projects} == {
+        project.id for project in [*migrated_projects, *vulngym_projects]
+    } | {"vulnbank"}
     assert {project.id for project in projects} >= {
         "widget-service",
         "vulnyapi",

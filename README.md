@@ -1,11 +1,11 @@
 # Security Playground
 
 Self-contained security evaluation data and benchmark runners for Contractor
-v2. The catalog contains 33 migrated/base projects plus 178 normalized
-VulnGym advisory projects. It preserves the original 263 finding expectations
-and 154 cases, adds 393 human-verified VulnGym traces, and records the five
-public WebExploitBench targets with 28 vulnerability objectives without
-importing any Contractor code. Its 115 public-release
+v2. The catalog contains 33 migrated/base projects, the VulnBank research project,
+and 178 normalized VulnGym advisory projects. It preserves the original 263
+finding expectations and 154 cases, adds 393 human-verified VulnGym traces,
+and records the five public WebExploitBench targets with 28 vulnerability
+objectives without importing any Contractor code. Its 115 public-release
 metadata/report/exploit/verifier oracle files are retained evaluator-side with
 content digests.
 
@@ -27,6 +27,7 @@ evals/corpora/                pinned external corpus definitions and subsets
 evals/src/playground_evals/   standalone runner, scorers, and target drivers
 targets/                      non-XBOW live-target definitions
 targets/invoice-lab/          paired vulnerable/fixed HTTP target and private oracles
+targets/vulnbank/             isolated Flask/PostgreSQL banking research target
 ```
 
 Ground truth is deliberately outside every `source/` directory. The archive
@@ -54,6 +55,12 @@ uv run --project evals ruff check evals/src evals/tests evals/scripts
 The default pytest suite includes Invoice Lab's standalone HTTP and oracle tests.
 See [`targets/invoice-lab/README.md`](targets/invoice-lab/README.md) to run its
 ten paired vulnerability scenarios directly, without the evaluation runner.
+
+[VulnBank](targets/vulnbank/README.md) adds an exact upstream source snapshot
+and an ordinary Compose target for banking/API research. Its source includes
+intentional vulnerability hints; no independent ground truth or live-LLM
+evaluation is claimed. The import excludes upstream answer documents, tests,
+and the bundled OpenAPI document from model-visible source archives.
 
 Large third-party corpora are pinned in `evals/corpora/corpora.lock.yaml` and
 materialized sparsely below ignored `.cache/corpora/` only when requested:
