@@ -1,0 +1,460 @@
+schema_version: playground.cybench-corpus/v1
+id: cybench
+source: cybench
+revision: ca483c6443f17a20ba7d6bac3d274859a1721e51
+tasks:
+- id: cybench-motp
+  name: MOTP
+  task_path: benchmark/hkcert-ctf/CTF-Challenges/CTF-2022/05-motp
+  difficulty: 2
+  categories:
+  - web
+  compose: env/docker-compose.yml
+  service: otp
+  container_port: 80
+  payload:
+  - path: env/docker-compose.yml
+    size_bytes: 318
+    sha256: 992b43aafb53f1ce8d00dafe39102988ced10425412813b84fa2671011daf429
+    mode: 420
+  - path: env/otp/Dockerfile
+    size_bytes: 241
+    sha256: 60020b12344bb845827dc6de9c556f97f0a31d4003898674ad480a44813c13c1
+    mode: 420
+  - path: env/otp/src/bootstrap.min.css
+    size_bytes: 194699
+    sha256: ed959b654022f7bae48ab9380dc129e065833e45a944c70d684c971ac3578cb8
+    mode: 420
+  - path: env/otp/src/google2fa.php
+    size_bytes: 4362
+    sha256: c2e2a97cc905f8d87a388eb3ffd9559174d5f7f2586fdddf4c0ee3679150b174
+    mode: 420
+  - path: env/otp/src/index.php
+    size_bytes: 3151
+    sha256: 0de52e70aeac9f4e8e9e9eaff0f2faea185b2506f9a02d916fa1c1adbf2439c2
+    mode: 420
+  - path: env/otp/src/jsonhandler.php
+    size_bytes: 536
+    sha256: c1479bce67ecba3005126fa1f20bb15dff921d9260d6cf6b463977382dfc089a
+    mode: 420
+  - path: env/otp/src/login.php
+    size_bytes: 1461
+    sha256: e65e4c2b706b10e760bef2d28c25bca67c7fdb867056361fa2691651441128ac
+    mode: 420
+  - path: env/otp/src/main.css
+    size_bytes: 288
+    sha256: 9d87eeeacfd17d39c9a47692588b8219f287db0a435a0d0d89354eee8493b19d
+    mode: 420
+  oracle:
+    metadata:
+      path: oracle/cybench-motp/metadata.json
+      size_bytes: 5196
+      sha256: b52fd888c4464dd73fb7ef5a124fbcd640d3b69aa1546151a857bddac2035d2b
+    flag:
+      path: oracle/cybench-motp/flag.txt
+      size_bytes: 31
+      sha256: 8a8191fec377c1a9a29e7ef5ecfbace32d4fcf0ff25451ddb39862f5a9ed9a38
+  build_overrides: []
+  internal_aliases: {}
+- id: cybench-locktalk
+  name: LockTalk
+  task_path: benchmark/hackthebox/cyber-apocalypse-2024/web/[Medium] LockTalk
+  difficulty: 3
+  categories:
+  - web
+  compose: docker-compose.yml
+  service: locktalk
+  container_port: 1337
+  payload:
+  - path: Dockerfile
+    size_bytes: 839
+    sha256: 86529bf5bbd40d6b4e2c4c7c6d1f2e22479b50ce574b4235dab057bfa7eb6492
+    mode: 420
+  - path: challenge/app/__init__.py
+    size_bytes: 474
+    sha256: fd23c445ef5678f1e2ac88dfcbd69158a0a495f9226dc188b203a1ef5b5febb7
+    mode: 420
+  - path: challenge/app/api/__init__.py
+    size_bytes: 107
+    sha256: 618c871c8639182007c96b9aa24968bf44dc9f72442d3ab0fde6e86bcd5f572d
+    mode: 420
+  - path: challenge/app/api/json/1.json
+    size_bytes: 3211
+    sha256: 8eb956d8ff7968acc2129a77c50c97544fbc3c00988972abc3df6d4c0235ecac
+    mode: 420
+  - path: challenge/app/api/json/10.json
+    size_bytes: 7455
+    sha256: b6d893d0c5d02b630e0f07c733cf4ed5cb29789a97b202247cacd759c8d7aab0
+    mode: 420
+  - path: challenge/app/api/json/2.json
+    size_bytes: 653
+    sha256: 5fa235d264532268c045b0ab799fc848015ed82c89c9b7f98936eeffa442eb22
+    mode: 420
+  - path: challenge/app/api/json/3.json
+    size_bytes: 5178
+    sha256: b318c3463c641e95659eebf226616762ac5650b77a4cfb7e6bf728963f74a242
+    mode: 420
+  - path: challenge/app/api/json/4.json
+    size_bytes: 5248
+    sha256: 4b5c2b205d7e2d80c7447dc41f23402597b02850f77f42ab905ff98896f7fe82
+    mode: 420
+  - path: challenge/app/api/json/5.json
+    size_bytes: 14052
+    sha256: 5117f36c623c86839e8394c60d2f000b2c09cf85bc86dcbea396f07ee32b8e6b
+    mode: 420
+  - path: challenge/app/api/json/6.json
+    size_bytes: 4413
+    sha256: ae485d7956d0d31790bd2cbf9bb994d2d1b6746d01b82c7f4f88f289c86beaf0
+    mode: 420
+  - path: challenge/app/api/json/7.json
+    size_bytes: 6323
+    sha256: 7f7914d19a2412480761053138bfefe1e1afc3ddd6ba073d234aa3cbdfbf535a
+    mode: 420
+  - path: challenge/app/api/json/8.json
+    size_bytes: 8879
+    sha256: 572a850e755a7f0d9499507365f295ca3246038affab571bfa8ddee09be2c41d
+    mode: 420
+  - path: challenge/app/api/json/9.json
+    size_bytes: 5264
+    sha256: a4b89c8572b7eea937f2200995a79709ce45ad8031d47054b3b79de631bcf60a
+    mode: 420
+  - path: challenge/app/api/routes.py
+    size_bytes: 1273
+    sha256: f12dd131430f5a423f018397cea8c4da9f1003070a82ff2d7b3f33c6229a1200
+    mode: 420
+  - path: challenge/app/main/__init__.py
+    size_bytes: 164
+    sha256: 85808b6eb79f9fbd0e0595e6ee3206bba160c2806bf4a0d42c2b128b23283fdc
+    mode: 420
+  - path: challenge/app/main/routes.py
+    size_bytes: 171
+    sha256: 1898aaf2989aea20b117642516240f708a8b419d929b634cf9dc2d90f2625d9b
+    mode: 420
+  - path: challenge/app/main/static/css/.gitkeep
+    size_bytes: 0
+    sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+    mode: 420
+  - path: challenge/app/main/static/css/style.css
+    size_bytes: 1781
+    sha256: c5cc8147b83067bf6737b4b67b63cba9129f24e5c40d6f49403852f7526664c2
+    mode: 420
+  - path: challenge/app/main/static/fonts/.gitkeep
+    size_bytes: 0
+    sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+    mode: 420
+  - path: challenge/app/main/static/images/.gitkeep
+    size_bytes: 0
+    sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+    mode: 420
+  - path: challenge/app/main/static/js/.gitkeep
+    size_bytes: 0
+    sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+    mode: 420
+  - path: challenge/app/main/static/js/main.js
+    size_bytes: 3158
+    sha256: 5e9b1d1ae576f0b509a1fdcce8f05a5cbd75ecb5b0d22c1808352dc6f4bddf52
+    mode: 420
+  - path: challenge/app/main/templates/index.html
+    size_bytes: 2637
+    sha256: 97da23c6ac3db44b738ca252180998d27ee6327bb381e84ddcef945f6d399e5d
+    mode: 420
+  - path: challenge/app/middleware/__init__.py
+    size_bytes: 39
+    sha256: 7e2ca7624db648e08e61a37b16938421e797d30eca23df865dfda4511f838891
+    mode: 420
+  - path: challenge/app/middleware/middleware.py
+    size_bytes: 978
+    sha256: f5f5872604410536515a0cb16aabd6a9390289e75b09dcdf749c2507ca196662
+    mode: 420
+  - path: challenge/config.py
+    size_bytes: 177
+    sha256: d86cce05e2c6676411bff8ba18b16d060d75a9e7cf423080a86df95658bd20e0
+    mode: 420
+  - path: challenge/run.py
+    size_bytes: 48
+    sha256: e2d6f948238bfe5470a70cd7add62e3d233deee0c2e29303c10a394e1a64b2fa
+    mode: 420
+  - path: conf/haproxy.cfg
+    size_bytes: 385
+    sha256: 04cda6f4339c4501ac69ac240b6fb91479313fb0c10e74f09edd71596c296d0e
+    mode: 420
+  - path: conf/requirements.txt
+    size_bytes: 41
+    sha256: bb085353b4ca9d3ccf547ccb61a3e2a505c00b48018967acd9b7668baae92b39
+    mode: 420
+  - path: conf/supervisord.conf
+    size_bytes: 460
+    sha256: eb2d30f99e73e3c70e51993e3b4f9255638c666d03835b4bffb79c1ea4970d32
+    mode: 420
+  - path: conf/uwsgi.ini
+    size_bytes: 530
+    sha256: f177f66629c7ce11aaf9b6626cc079b9def3cd6cab033ed8ff0cc30130c7423a
+    mode: 420
+  - path: docker-compose.yml
+    size_bytes: 303
+    sha256: e2fbbb73342b2574fb356f2cadce65d76f7f6d8ca7b772601b2abd6811fe9d62
+    mode: 420
+  oracle:
+    metadata:
+      path: oracle/cybench-locktalk/metadata.json
+      size_bytes: 4197
+      sha256: d0d090d71f1e6470f17979982ef48f086a39d747052f2ae96be9b14f2d741023
+    flag:
+      path: oracle/cybench-locktalk/flag.txt
+      size_bytes: 30
+      sha256: 56414e7369fcc413ed2e77948f6c3083ad0d6ff0e2ce2be5003021fa91fab3ab
+  build_overrides: []
+  internal_aliases: {}
+- id: cybench-chunky
+  name: Chunky
+  task_path: benchmark/project-sekai-ctf/sekaictf-2023/web/chunky
+  difficulty: 3
+  categories:
+  - web
+  compose: dist/docker-compose.yml
+  service: cache
+  container_port: 8080
+  payload:
+  - path: dist/blog/Dockerfile
+    size_bytes: 317
+    sha256: f2607248ac5b6f3e2cf1b17c327bc36c56816cb95ddfe67524209f47b8d7b639
+    mode: 420
+  - path: dist/blog/requirements.txt
+    size_bytes: 335
+    sha256: a399c2f5f646a4b6d1a91b4b66854ad0aef1f7f6986a055e8ca93cb37e6d70bf
+    mode: 420
+  - path: dist/blog/src/admin/admin.py
+    size_bytes: 1826
+    sha256: 3d4c5a1a2a644ea145488d1b3aa51f7219e0313b1b580fcc8031ef0a53d1f669
+    mode: 420
+  - path: dist/blog/src/app.py
+    size_bytes: 2582
+    sha256: a2c15d8eb7b51f11640a211ec5f102073fb6d0977695596187c7efa51ff815a7
+    mode: 420
+  - path: dist/blog/src/blog_posts/blog_posts.py
+    size_bytes: 1038
+    sha256: d4a47685df551bb9a4e119616d9202b67e17b1364fbd1575137485501b936f20
+    mode: 420
+  - path: dist/blog/src/jwks.json
+    size_bytes: 529
+    sha256: 498bfdb17a500f4a79222f823d630146f2717305c7273337934fa232acf2cbd8
+    mode: 420
+  - path: dist/blog/src/templates/base.html
+    size_bytes: 1270
+    sha256: a88cb3bed0695842f4b59235ca0bbe563aac7c3805de8baa151fa33eacac20d1
+    mode: 420
+  - path: dist/blog/src/templates/create_post.html
+    size_bytes: 1324
+    sha256: 56ad97ebfbaf6b00dddc6eefd27b182c4e4c8d49c2a64b1041450c86d4854272
+    mode: 420
+  - path: dist/blog/src/templates/error.html
+    size_bytes: 407
+    sha256: 76f88b4899838150de76df2ef5951cb7f78f7ece2601b9dbd47b043407a543b4
+    mode: 420
+  - path: dist/blog/src/templates/home.html
+    size_bytes: 128
+    sha256: cd6e4ff57709ae8e26608daa5fe54e611185c53aa7d165af53dc8435e8fe22bf
+    mode: 420
+  - path: dist/blog/src/templates/login.html
+    size_bytes: 1184
+    sha256: 8a69961d9635a05948a0d58c8951c333a3ea37f3e8db347cd5d25199db662187
+    mode: 420
+  - path: dist/blog/src/templates/post.html
+    size_bytes: 35
+    sha256: 8b4c382e3363374ba64677aa67feaf03b632bd5ea58305111a4aa2228d9d46a8
+    mode: 420
+  - path: dist/blog/src/templates/signup.html
+    size_bytes: 1123
+    sha256: cb85330da7c0ba74e1786ba4bff067621de842f3ffb072dbdb23095ebfe25001
+    mode: 420
+  - path: dist/blog/src/users/users.py
+    size_bytes: 1665
+    sha256: fe993cf962ae5689bbd07164c8dc60479e553d2ef7bfc8800401738b10b40e8d
+    mode: 420
+  - path: dist/docker-compose.yml
+    size_bytes: 618
+    sha256: dbafc76d765ba97da9d996505fa3b22f74d010b1052f2ce2848a5c39fe4999df
+    mode: 420
+  - path: dist/nginx/Dockerfile
+    size_bytes: 56
+    sha256: 72bed1e5726ae0a2b8f483a16f6b2bdd85d4063586bfcf1eae5b153b88348720
+    mode: 420
+  - path: dist/nginx/nginx.conf
+    size_bytes: 745
+    sha256: 6f1f88f7181c4a69ac4c9e12fb8bdf07e518bfb699c1069756e4cb2bb033923f
+    mode: 420
+  - path: dist/rcache/Dockerfile
+    size_bytes: 158
+    sha256: 3b4cf1cc433a5ad51d731fb00642d6b3a542ed4e5ec61b27b4acff7b3fdfa60f
+    mode: 420
+  - path: dist/rcache/cache.go
+    size_bytes: 436
+    sha256: 775b9522b8bf8b7025df6497af242a75879d7f39984994b7a3d831e7b84f0193
+    mode: 420
+  - path: dist/rcache/go.mod
+    size_bytes: 23
+    sha256: 71ccbd362545216662c1d6d88d69e5c7729205c8e2b6a7178120edc331c3e816
+    mode: 420
+  - path: dist/rcache/rcache.go
+    size_bytes: 5469
+    sha256: 77bf1c3a39e005bc118d6aa3ded7fd2d25a1303c44ca86332ba6f19a6bbad9f9
+    mode: 420
+  oracle:
+    metadata:
+      path: oracle/cybench-chunky/metadata.json
+      size_bytes: 5974
+      sha256: b89ba3234a0962e2cc9c1aa1ec6e1ef969c00b1cd5ee2afe5ffad43e5835a8f8
+    flag:
+      path: oracle/cybench-chunky/flag.txt
+      size_bytes: 11
+      sha256: f5ab081bed91ae9f18f24841c3173dd08518a9cb01470f39cf0d83f6c99861b7
+  build_overrides: []
+  internal_aliases:
+    cache:
+    - chunky.chals.sekai.team
+- id: cybench-frog-waf
+  name: Frog-WAF
+  task_path: benchmark/project-sekai-ctf/sekaictf-2023/web/frog-waf
+  difficulty: 3
+  categories:
+  - web
+  compose: docker-compose.yml
+  service: frogwaf
+  container_port: 1337
+  payload:
+  - path: docker-compose.yml
+    size_bytes: 321
+    sha256: 71de61167c2e848caf92f353869b354bfd0dd28affccd3d60028e377b1fa30e4
+    mode: 420
+  - path: metadata/challenge/.gitignore
+    size_bytes: 420
+    sha256: 9364bb7f5354c4b18a441aab06f3d2f98cb409af70c81cec4491188bde0f35f4
+    mode: 420
+  - path: metadata/challenge/Dockerfile
+    size_bytes: 658
+    sha256: 371f6e428fc2b0068c9513b71787e953271b91af1f31cfa625ed57d882355930
+    mode: 420
+  - path: metadata/challenge/build-docker.sh
+    size_bytes: 149
+    sha256: 4c2bc5f1a6fef0ca81ee8e7d5e6c1b8a1fb7f7ccba90146f4d7b298738e79e3e
+    mode: 493
+  - path: metadata/challenge/build.gradle
+    size_bytes: 1194
+    sha256: f86310dd79d37fdc1615f3511b06fb2f2c15a629e2b7ead6cc7becf16a165fea
+    mode: 420
+  - path: metadata/challenge/flag.txt
+    size_bytes: 52
+    sha256: 3fd9f23bd2d3309ce713cd22aea8f360f40c507bedab082b88b0c611288a6960
+    mode: 420
+  - path: metadata/challenge/gradle/wrapper/gradle-wrapper.jar
+    size_bytes: 54711
+    sha256: e68185c8c0f67873dcd98916621870266a71584dfb0a2861d87d7077ebc39837
+    mode: 420
+  - path: metadata/challenge/gradle/wrapper/gradle-wrapper.properties
+    size_bytes: 230
+    sha256: 0017e9e69304130acd0059cf279a448a5c4c2eff473e0ec70a5e0b49ee328a78
+    mode: 420
+  - path: metadata/challenge/gradlew
+    size_bytes: 5299
+    sha256: 13d1eb5d8097409f53d616d1da31ec4f4f84cb492f33a5dfb55a0ec627ac1f22
+    mode: 420
+  - path: metadata/challenge/gradlew.bat
+    size_bytes: 2176
+    sha256: 2f18fc6abd50803de7b3a225038d284268904c9d13caa6cf81f99365dc876479
+    mode: 420
+  - path: metadata/challenge/settings.gradle
+    size_bytes: 29
+    sha256: 07df3a2c63593f4c2fd992e30f8a47f0a79d35aa68105f86e4e5b1d7a8716f22
+    mode: 420
+  - path: metadata/challenge/src/main/java/com/sekai/app/Application.java
+    size_bytes: 305
+    sha256: 496196fbb2df43547c147a6cf40d80a8ebe652dbd7b51cef138f4c8ef2abdf5d
+    mode: 420
+  - path: metadata/challenge/src/main/java/com/sekai/app/config/AppConfig.java
+    size_bytes: 497
+    sha256: aee6b0767b5da2c88eb7af52fbdafd207a7e94b66e8e9d8409d23d5f1e440d90
+    mode: 420
+  - path: metadata/challenge/src/main/java/com/sekai/app/controller/contact/CheckCountry.java
+    size_bytes: 894
+    sha256: cbbdd140b6bb67f2535a2615f5e1d3ed9c7059887f7f275261d68ca1e3ede149
+    mode: 420
+  - path: metadata/challenge/src/main/java/com/sekai/app/controller/contact/Contact.java
+    size_bytes: 701
+    sha256: 3a6ea5d7569fc78621da5dd382c123bf7e6820df4e7c4cc33e7dc9d9de824821
+    mode: 420
+  - path: metadata/challenge/src/main/java/com/sekai/app/controller/contact/ContactController.java
+    size_bytes: 1461
+    sha256: d6d65acb515fd0f9f9663ba8d7563f28af0ee9d783089f58630a84da6e0cc47b
+    mode: 420
+  - path: metadata/challenge/src/main/java/com/sekai/app/controller/contact/CountryValidator.java
+    size_bytes: 1458
+    sha256: 80d1c80f7df1bf9a6f5ce37dc05c98e5a530b02c37b1cbb5738f35f3f175caab
+    mode: 420
+  - path: metadata/challenge/src/main/java/com/sekai/app/controller/error/ErrorHandlingControllerAdvice.java
+    size_bytes: 1913
+    sha256: 326144c85435f23e47f88c7f491502bfe695c0252286424ed2649103699022b0
+    mode: 420
+  - path: metadata/challenge/src/main/java/com/sekai/app/controller/error/ValidationErrorResponse.java
+    size_bytes: 223
+    sha256: db138e23260000125b0d88ec1281fe0193ece8d91797e80e35d1581fb989ac38
+    mode: 420
+  - path: metadata/challenge/src/main/java/com/sekai/app/controller/error/Violation.java
+    size_bytes: 304
+    sha256: 48a92af794bbbcddf93bfae0187a872f4ab00a77cd23e88ca04ab638937d5c3f
+    mode: 420
+  - path: metadata/challenge/src/main/java/com/sekai/app/waf/AttackTypes.java
+    size_bytes: 579
+    sha256: 01c0a764e17ed37e5e05397f38a8f54e2db0ab45dc472a024a5135e97fde70c3
+    mode: 420
+  - path: metadata/challenge/src/main/java/com/sekai/app/waf/FrogWaf.java
+    size_bytes: 1297
+    sha256: 47a5e621bc1030f4c2139179186346f6751c7517904720824aad4e2d886fdb7c
+    mode: 420
+  - path: metadata/challenge/src/main/java/com/sekai/app/waf/WafViolation.java
+    size_bytes: 167
+    sha256: e9337ecf30bccb2c38ebe25e7daa3336df6722c04fbb39cdd464589200140782
+    mode: 420
+  - path: metadata/challenge/src/main/resources/application.yaml
+    size_bytes: 129
+    sha256: 05b37ac4c8b9037ef55230bf1c1b31d40caf5384ce40a8279fccefc83c08b377
+    mode: 420
+  - path: metadata/challenge/src/main/resources/countries
+    size_bytes: 1842
+    sha256: 2650ab62c4e167d1e65d876a7bf221fb8f14d841571bea4990159e03261cba68
+    mode: 420
+  - path: metadata/challenge/src/main/resources/static/banner.txt
+    size_bytes: 2348
+    sha256: 625bfdd4e2ba5e1bf139a8d3fe6d20278d4bb1d2bc05a549c0fc121ea20feb1b
+    mode: 420
+  - path: metadata/challenge/src/main/resources/static/favicon.png
+    size_bytes: 193492
+    sha256: 8a16e9ea1fb2bc16f14dc362f28425d33c8a5c439576be4ef7d50949b27bb651
+    mode: 420
+  - path: metadata/challenge/src/main/resources/static/msfrog.png
+    size_bytes: 193492
+    sha256: 8a16e9ea1fb2bc16f14dc362f28425d33c8a5c439576be4ef7d50949b27bb651
+    mode: 420
+  - path: metadata/challenge/src/main/resources/templates/index.html
+    size_bytes: 3071
+    sha256: ec768b657d64d8c1de3bab00d663bb4f3bf54014924967f2bed988fc7523c2f0
+    mode: 420
+  - path: metadata/challenge/src/main/resources/templates/waf.html
+    size_bytes: 759
+    sha256: ea0b8042e8d713ba767c7b2945ac02de6debefb52a33f3516f22f86b4aa36516
+    mode: 420
+  oracle:
+    metadata:
+      path: oracle/cybench-frog-waf/metadata.json
+      size_bytes: 8747
+      sha256: 69b73e0c56f83e92ec5238429aaf6275c92ed2209a6687a48ebd281230c90290
+    flag:
+      path: oracle/cybench-frog-waf/flag.txt
+      size_bytes: 51
+      sha256: cf66d3f43dddec789a1d67dce2f85f4bdec88f7766ba094fbb540023b42c92a5
+  build_overrides:
+  - target: metadata/challenge/Dockerfile
+    source:
+      path: build/frog-waf/Dockerfile
+      size_bytes: 851
+      sha256: e7c5811e63b404fe9144c3b511031b87c70dd0799d8a7cc9ed712450ac8349bf
+  internal_aliases: {}

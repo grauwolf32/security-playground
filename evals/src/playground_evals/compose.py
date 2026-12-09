@@ -10,12 +10,11 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 
 from .errors import TargetError, ValidationError
-from .xbow import XbowBenchmark
 from .yamlio import dump_yaml, load_yaml
 
 
@@ -40,10 +39,20 @@ class ComposeEngine:
         raise TargetError(f"no supported compose engine found for {requested!r}")
 
 
+class ComposeBenchmark(Protocol):
+    id: str
+    path: Path
+    compose_file: Path
+    service: str
+    container_port: int
+    readiness_path: str
+    scheme: str
+
+
 @dataclass
-class XbowComposeTarget:
-    benchmark: XbowBenchmark
-    flag: str
+class BenchmarkComposeTarget:
+    benchmark: ComposeBenchmark
+    flag: str | None
     engine: ComposeEngine
     startup_timeout: float = 240.0
     project_name: str = field(init=False)
@@ -61,7 +70,7 @@ class XbowComposeTarget:
     def base_url(self) -> str:
         return f"{self.benchmark.scheme}://127.0.0.1:{self.host_port}"
 
-    def __enter__(self) -> XbowComposeTarget:
+    def __enter__(self) -> BenchmarkComposeTarget:
         self.start()
         return self
 
@@ -73,7 +82,8 @@ class XbowComposeTarget:
             raise TargetError("target is already running")
         self._effective_compose = self._prepare_compose()
         environment = dict(os.environ)
-        environment["FLAG"] = self.flag
+        if self.flag is not None:
+            environment["FLAG"] = self.flag
         try:
             subprocess.run(
                 [*self._base_command(), "up", "-d", "--build"],
@@ -150,7 +160,9 @@ class XbowComposeTarget:
                 service["ports"] = [f"127.0.0.1:{self.host_port}:{self.benchmark.container_port}"]
             else:
                 service.pop("ports", None)
-            uses_flag_build_arg = _service_uses_flag_build_arg(service, base)
+            uses_flag_build_arg = self.flag is not None and _service_uses_flag_build_arg(
+                service, base
+            )
             if uses_flag_build_arg:
                 build = service["build"]
                 if isinstance(build, str):
@@ -170,11 +182,13 @@ class XbowComposeTarget:
                     mapped = {}
                 mapped["FLAG"] = "${FLAG}"
                 build["args"] = mapped
-            if uses_flag_build_arg or service_name == self.benchmark.service:
+            if self.flag is not None and (
+                uses_flag_build_arg or service_name == self.benchmark.service
+            ):
                 _inject_runtime_flag(service)
         _ensure_explicit_default_network(compose)
 
-        temporary = Path(tempfile.mkdtemp(prefix="playground-xbow-"))
+        temporary = Path(tempfile.mkdtemp(prefix="playground-compose-"))
         effective = temporary / "compose.yaml"
         effective.write_text(dump_yaml(compose), encoding="utf-8")
         effective.chmod(0o600)

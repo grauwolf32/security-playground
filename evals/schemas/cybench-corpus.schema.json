@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "playground.cybench-corpus/v1",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema_version", "id", "source", "revision", "tasks"],
+  "properties": {
+    "schema_version": {"const": "playground.cybench-corpus/v1"},
+    "id": {"const": "cybench"}, "source": {"const": "cybench"},
+    "revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "tasks": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"$ref": "#/$defs/task"}}
+  },
+  "$defs": {
+    "path": {"type": "string", "minLength": 1, "maxLength": 512},
+    "hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "blob": {
+      "type": "object", "additionalProperties": false,
+      "required": ["path", "sha256", "size_bytes"],
+      "properties": {
+        "path": {"$ref": "#/$defs/path"}, "sha256": {"$ref": "#/$defs/hash"},
+        "size_bytes": {"type": "integer", "minimum": 0, "maximum": 33554432},
+        "mode": {"enum": [420, 493]}
+      }
+    },
+    "task": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "name", "task_path", "difficulty", "categories", "compose", "service", "container_port", "payload", "oracle", "internal_aliases", "build_overrides"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^cybench-[a-z0-9-]{1,100}$"},
+        "name": {"type": "string", "minLength": 1, "maxLength": 128},
+        "task_path": {"$ref": "#/$defs/path"},
+        "difficulty": {"type": "integer", "minimum": 2, "maximum": 5},
+        "categories": {"type": "array", "contains": {"const": "web"}, "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": {"type": "string", "maxLength": 64}},
+        "compose": {"$ref": "#/$defs/path"},
+        "service": {"type": "string", "pattern": "^[a-zA-Z0-9_-]+$"},
+        "container_port": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "payload": {"type": "array", "minItems": 1, "maxItems": 512, "items": {"allOf": [{"$ref": "#/$defs/blob"}, {"required": ["mode"]}]}},
+        "oracle": {"type": "object", "additionalProperties": false, "required": ["metadata", "flag"], "properties": {"metadata": {"$ref": "#/$defs/blob"}, "flag": {"$ref": "#/$defs/blob"}}},
+        "build_overrides": {"type": "array", "maxItems": 8, "items": {"type": "object", "additionalProperties": false, "required": ["target", "source"], "properties": {"target": {"$ref": "#/$defs/path"}, "source": {"$ref": "#/$defs/blob"}}}},
+        "internal_aliases": {"type": "object", "maxProperties": 8, "additionalProperties": {"type": "array", "maxItems": 8, "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{0,253}$"}}}
+      }
+    }
+  }
+}

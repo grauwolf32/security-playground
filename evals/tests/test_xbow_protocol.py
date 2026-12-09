@@ -137,7 +137,7 @@ class Client:
 def test_real_runner_request_and_result_partition(cohort, monkeypatch, suite, description, tags):
     paths, _ = cohort
     client = Client()
-    monkeypatch.setattr(runner, "XbowComposeTarget", Target)
+    monkeypatch.setattr(runner, "BenchmarkComposeTarget", Target)
     monkeypatch.setattr(runner.ComposeEngine, "detect", lambda *_: object())
     outcomes = runner.run_xbow_subset(
         paths,
@@ -301,7 +301,7 @@ def test_failed_known_run_is_cancelled_and_observed_before_target_teardown(
     paths, _ = cohort
     events = []
     monkeypatch.setattr(Target, "events", events)
-    monkeypatch.setattr(runner, "XbowComposeTarget", Target)
+    monkeypatch.setattr(runner, "BenchmarkComposeTarget", Target)
     monkeypatch.setattr(runner.ComposeEngine, "detect", lambda *_: object())
 
     class FailedClient(Client):

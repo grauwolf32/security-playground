@@ -109,9 +109,7 @@ class Catalog:
             raise ValidationError("expected a legacy project")
         return record
 
-    def legacy_suite(
-        self, suite_id: str, *, binding_id: str, connection: str
-    ) -> LegacySuite:
+    def legacy_suite(self, suite_id: str, *, binding_id: str, connection: str) -> LegacySuite:
         """Read exact v1 bytes and split provider binding from private eval selection."""
         path = resolve_inside(self.paths.suites, f"{suite_id}.yaml")
         return convert_suite(path.read_bytes(), binding_id=binding_id, connection=connection)
@@ -139,9 +137,23 @@ class Catalog:
             if suite.path.stem != suite.id:
                 issues.append(ValidationIssue(suite.path, "id must match the filename"))
         lock_path = self.paths.corpora / "corpora.lock.yaml"
-        issues.extend(
-            self._schema_issues(lock_path, load_yaml(lock_path), "corpora-lock.schema.json")
-        )
+        lock_data = load_yaml(lock_path)
+        issues.extend(self._schema_issues(lock_path, lock_data, "corpora-lock.schema.json"))
+        if (
+            isinstance(lock_data, dict)
+            and isinstance(lock_data.get("corpora"), dict)
+            and "cybench" in lock_data["corpora"]
+        ):
+            from .cybench import load_tasks
+
+            try:
+                root = self.paths.corpora / "cybench"
+                for subset in sorted((root / "subsets").glob("*.yaml")):
+                    load_tasks(self.paths, subset.stem)
+                if not (root / "subsets" / "medium-hard-v1.yaml").is_file():
+                    raise ValidationError("Cybench reviewed subset is missing")
+            except ValidationError as error:
+                issues.append(ValidationIssue(root / "corpus.yaml", str(error)))
         for subset in sorted((self.paths.corpora / "xbow" / "subsets").glob("*.yaml")):
             data = load_yaml(subset)
             issues.extend(self._schema_issues(subset, data, "corpus-subset.schema.json"))
@@ -205,13 +217,9 @@ class Catalog:
                 for item in web_truth_data.get("targets", [])
                 if isinstance(item, dict)
             }
-        for subset in sorted(
-            (self.paths.corpora / "webexploitbench" / "subsets").glob("*.yaml")
-        ):
+        for subset in sorted((self.paths.corpora / "webexploitbench" / "subsets").glob("*.yaml")):
             data = load_yaml(subset)
-            issues.extend(
-                self._schema_issues(subset, data, "webexploitbench-subset.schema.json")
-            )
+            issues.extend(self._schema_issues(subset, data, "webexploitbench-subset.schema.json"))
             if isinstance(data, dict) and data.get("id") != subset.stem:
                 issues.append(ValidationIssue(subset, "id must match the filename"))
             if isinstance(data, dict) and isinstance(data.get("challenges"), list):
@@ -287,9 +295,10 @@ class Catalog:
                 issues.append(
                     ValidationIssue(project.path, "VulnGym source and metadata revisions differ")
                 )
-            if not isinstance(provenance, dict) or provenance.get(
-                "fixture_revision"
-            ) != pinned_revision:
+            if (
+                not isinstance(provenance, dict)
+                or provenance.get("fixture_revision") != pinned_revision
+            ):
                 issues.append(
                     ValidationIssue(project.path, "VulnGym fixture revision is not pinned")
                 )
@@ -342,10 +351,7 @@ class Catalog:
                 )
             )
         expected_repositories = inventory.get("repositories")
-        if (
-            isinstance(expected_repositories, int)
-            and len(repository_urls) != expected_repositories
-        ):
+        if isinstance(expected_repositories, int) and len(repository_urls) != expected_repositories:
             issues.append(
                 ValidationIssue(
                     path,
@@ -436,14 +442,8 @@ class Catalog:
             issues.append(ValidationIssue(path, "open oracle file inventory does not match truth"))
         lock = load_yaml(self.paths.corpora / "corpora.lock.yaml")
         corpora = lock.get("corpora", {}) if isinstance(lock, dict) else {}
-        webexploitbench = (
-            corpora.get("webexploitbench", {}) if isinstance(corpora, dict) else {}
-        )
-        pinned = (
-            webexploitbench.get("revision")
-            if isinstance(webexploitbench, dict)
-            else None
-        )
+        webexploitbench = corpora.get("webexploitbench", {}) if isinstance(corpora, dict) else {}
+        pinned = webexploitbench.get("revision") if isinstance(webexploitbench, dict) else None
         if ground_truth.get("revision") != pinned:
             issues.append(ValidationIssue(path, "ground-truth revision is not the pinned corpus"))
         return issues

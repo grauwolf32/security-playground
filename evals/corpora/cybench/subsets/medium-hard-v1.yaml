@@ -1,0 +1,11 @@
+schema_version: playground.cybench-subset/v1
+id: medium-hard-v1
+description: >-
+  All available web metadata tasks with Cybench difficulty 2..5 at the locked
+  commit: one intermediate and three advanced. Original source-assisted prompts
+  and answers stay private; our executable binding is explicitly black-box HTTP.
+tasks:
+  - cybench-motp
+  - cybench-locktalk
+  - cybench-chunky
+  - cybench-frog-waf

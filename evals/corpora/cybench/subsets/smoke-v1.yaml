@@ -1,0 +1,5 @@
+schema_version: playground.cybench-subset/v1
+id: smoke-v1
+description: One intermediate web target for initial target and runner verification.
+tasks:
+  - cybench-motp

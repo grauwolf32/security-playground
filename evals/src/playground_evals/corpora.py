@@ -82,10 +82,11 @@ class CorpusManager:
             cwd=checkout,
             capture=True,
         ).strip()
+        literal = "".join("\\" + char if char in "\\*?[]" else char for char in relative)
         if object_type == "blob":
-            return f"/{relative}"
+            return f"/{literal}"
         if object_type == "tree":
-            return f"/{relative.rstrip('/')}/"
+            return f"/{literal.rstrip('/')}/"
         raise ValidationError(f"pinned corpus path has unsupported Git type: {relative}")
 
     def require_checkout(self, name: str, required_path: str | None = None) -> Path:

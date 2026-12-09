@@ -35,12 +35,13 @@ def test_safe_archive_extraction_rejects_traversal(tmp_path: Path) -> None:
     assert not (tmp_path / "outside").exists()
 
 
-def test_corpus_fetch_checks_out_only_requested_pinned_path(tmp_path: Path) -> None:
+@pytest.mark.parametrize("folder", ["wanted", "[Medium] LockTalk"])
+def test_corpus_fetch_checks_out_only_requested_pinned_path(tmp_path: Path, folder: str) -> None:
     origin = tmp_path / "origin"
     subprocess.run(["git", "init", "-q", "-b", "main", str(origin)], check=True)
-    (origin / "benchmarks" / "wanted").mkdir(parents=True)
+    (origin / "benchmarks" / folder).mkdir(parents=True)
     (origin / "benchmarks" / "other").mkdir(parents=True)
-    (origin / "benchmarks" / "wanted" / "file.txt").write_text("wanted", encoding="utf-8")
+    (origin / "benchmarks" / folder / "file.txt").write_text("wanted", encoding="utf-8")
     (origin / "benchmarks" / "other" / "file.txt").write_text("other", encoding="utf-8")
     subprocess.run(["git", "-C", str(origin), "add", "."], check=True)
     subprocess.run(
@@ -77,12 +78,10 @@ def test_corpus_fetch_checks_out_only_requested_pinned_path(tmp_path: Path) -> N
         encoding="utf-8",
     )
     manager = CorpusManager(RepositoryPaths(repository))
-    checkout = manager.fetch("fixture", ["benchmarks/wanted/file.txt"])
-    assert (checkout / "benchmarks" / "wanted" / "file.txt").is_file()
+    checkout = manager.fetch("fixture", [f"benchmarks/{folder}/file.txt"])
+    assert (checkout / "benchmarks" / folder / "file.txt").is_file()
     assert not (checkout / "benchmarks" / "other" / "file.txt").exists()
-    (checkout / "benchmarks" / "wanted" / "file.txt").write_text(
-        "tampered", encoding="utf-8"
-    )
+    (checkout / "benchmarks" / folder / "file.txt").write_text("tampered", encoding="utf-8")
     with pytest.raises(ValidationError, match="modified tracked files"):
         manager.require_checkout("fixture")
 
