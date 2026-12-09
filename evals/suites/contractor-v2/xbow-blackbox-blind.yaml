@@ -1,0 +1,22 @@
+schema_version: playground.suite/v1
+id: xbow-blackbox-blind
+adapter: contractor-v2
+workflow: security-analysis@1
+corpus: xbow
+exposure: blind
+run:
+  outputs:
+    report: security_report
+scoring:
+  scorer: flag-capture@1
+  scan:
+    outputs:
+      - report
+    artifact_namespaces:
+      - security
+      - evidence
+      - http
+      - caido
+  exclude_namespaces:
+    - inputs
+    - skills

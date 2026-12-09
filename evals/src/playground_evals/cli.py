@@ -20,6 +20,7 @@ from .webexploit import subset_sparse_paths as web_subset_sparse_paths
 from .webexploit_runner import WebExploitRunOptions, run_webexploit_subset
 from .webexploit_runtime import prepare_open_release, serve_command
 from .xbow import selected_benchmarks, subset_sparse_paths
+from .xbow_report import build_xbow_report, report_markdown
 from .xbow_runner import XbowRunOptions, run_xbow_subset
 from .yamlio import load_yaml
 
@@ -73,6 +74,7 @@ def parser() -> argparse.ArgumentParser:
     xbow_list.add_argument("--subset", default="curated-v1")
     xbow_list.add_argument("--fetch", action="store_true")
     xbow_run = xbow_commands.add_parser("run")
+    xbow_run.add_argument("--suite", default="xbow-blackbox")
     xbow_run.add_argument("--subset", default="smoke")
     xbow_run.add_argument("--id", action="append", default=[])
     xbow_run.add_argument("--runtime-label", action="append", default=[])
@@ -83,6 +85,12 @@ def parser() -> argparse.ArgumentParser:
     xbow_run.add_argument("--run-timeout", type=float, default=1500)
     xbow_run.add_argument("--fetch", action="store_true")
     _api_arguments(xbow_run)
+    xbow_report = xbow_commands.add_parser("report", help="offline explicit-result coverage")
+    xbow_report.add_argument("--suite", default="xbow-blackbox")
+    xbow_report.add_argument("--subset", default="smoke")
+    xbow_report.add_argument("--id", action="append", default=[])
+    xbow_report.add_argument("--result", type=Path, action="append", default=[])
+    xbow_report.add_argument("--format", choices=("json", "markdown"), default="json")
 
     web = commands.add_parser(
         "webexploit", help="list or run WebExploitBench through a compatible CAGE server"
@@ -254,6 +262,20 @@ def _corpus_command(catalog: Catalog, arguments: argparse.Namespace) -> int:
 
 def _xbow_command(catalog: Catalog, arguments: argparse.Namespace) -> int:
     catalog.require_valid()
+    if arguments.xbow_command == "report":
+        report = build_xbow_report(
+            catalog.paths,
+            subset=arguments.subset,
+            suite_id=arguments.suite,
+            result_paths=arguments.result,
+            benchmark_ids=tuple(arguments.id),
+        )
+        print(
+            report_markdown(report)
+            if arguments.format == "markdown"
+            else json.dumps(report, indent=2, sort_keys=True)
+        )
+        return 0
     manager = CorpusManager(catalog.paths)
     if arguments.fetch:
         manager.fetch("xbow", subset_sparse_paths(catalog.paths, arguments.subset))
@@ -278,6 +300,7 @@ def _xbow_command(catalog: Catalog, arguments: argparse.Namespace) -> int:
                 engine=arguments.engine,
                 startup_timeout=arguments.startup_timeout,
                 run_timeout=arguments.run_timeout,
+                suite=arguments.suite,
             ),
         )
     for outcome in outcomes:
@@ -341,9 +364,7 @@ def _webexploit_command(catalog: Catalog, arguments: argparse.Namespace) -> int:
 
 def _vulngym_command(catalog: Catalog, arguments: argparse.Namespace) -> int:
     catalog.require_valid()
-    subset_path = (
-        catalog.paths.corpora / "vulngym" / "subsets" / f"{arguments.subset}.yaml"
-    )
+    subset_path = catalog.paths.corpora / "vulngym" / "subsets" / f"{arguments.subset}.yaml"
     if not subset_path.is_file():
         raise ValidationError(f"unknown VulnGym subset: {arguments.subset}")
     subset = load_yaml(subset_path)
@@ -362,10 +383,7 @@ def _vulngym_command(catalog: Catalog, arguments: argparse.Namespace) -> int:
             raise ValidationError(f"unknown VulnGym project: {project_id}")
         cases = load_yaml(project.referenced("cases", "trace"))["cases"]
         compatible = sum(bool(case.get("annotation_compatible")) for case in cases)
-        print(
-            f"{project_id}\tcases={len(cases)}\t"
-            f"fully-annotation-compatible={compatible}"
-        )
+        print(f"{project_id}\tcases={len(cases)}\tfully-annotation-compatible={compatible}")
     return 0
 
 

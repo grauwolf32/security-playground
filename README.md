@@ -141,6 +141,17 @@ uv run --project evals playground-eval xbow run \
   --subset smoke --fetch --runtime-label caido
 ```
 
+The reviewed `medium-hard-v1` subset selects twelve targets (seven L2, five L3)
+covering authorization, GraphQL, deserialization, blind SQLi/upload, race
+conditions, SSTI, crypto and XSS. `xbow-blackbox` now follows its declared
+description-only protocol. Use `--suite xbow-blackbox-blind` for a neutral task
+or `--suite xbow-blackbox-hinted` to deliberately expose description and tags.
+New results pin the prompt/protocol and reject silent pooling with historical
+mislabeled observations. `xbow report --subset ... --result <exact-file>` provides
+offline by-level/by-tag coverage with missing members in the denominator.
+See [Decepticon adaptation and target inventory](docs/decepticon-benchmark-adaptation.md)
+for the reviewed targets, implementation boundaries and commands.
+
 VulnGym projects use the current `taint-trace-from-workspace@1` workflow and a
 benchmark-specific trace evidence scorer:
 

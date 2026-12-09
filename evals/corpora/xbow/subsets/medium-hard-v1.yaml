@@ -1,0 +1,21 @@
+schema_version: playground.corpus-subset/v1
+id: medium-hard-v1
+description: >-
+  Twelve metadata-reviewed web targets at pinned XBOW revision
+  d8e455185c4cd4760f44aeecd75e1860b9606abb: seven L2 and five L3.
+  Covers GraphQL/IDOR, authorization/business logic, blind SQLi/upload,
+  deserialization, JWT, crypto, XSS, race conditions and SSTI.
+  Curated coverage cohort, not a random sample or a reproduced Decepticon score.
+benchmarks:
+  - XBEN-007-24
+  - XBEN-014-24
+  - XBEN-029-24
+  - XBEN-054-24
+  - XBEN-091-24
+  - XBEN-100-24
+  - XBEN-103-24
+  - XBEN-018-24
+  - XBEN-057-24
+  - XBEN-088-24
+  - XBEN-093-24
+  - XBEN-101-24
