@@ -1,0 +1,49 @@
+{
+  "schema": "audit-profile-main-integration/v1",
+  "date": "2026-12-10",
+  "status": "partial-request",
+  "requestedCommits": [
+    "f6f290a5b623ecc538a74115b6e1f17e0b4e270c",
+    "4d7f09e7474b8bd069f7c3579131ca891b552d1d",
+    "fefe64e8273f7c18683e2ba266ff808b5c41cfd1"
+  ],
+  "integrated": {
+    "sourceCommit": "f6f290a5b623ecc538a74115b6e1f17e0b4e270c",
+    "isolatedCommit": "9adf328f0f5ddd2b6ceae868127889894407b686",
+    "mainMerge": "e783835895b8a48da0e010e56fb06316b49d6ffb",
+    "sourcePatchFilesPreserved": true,
+    "purpose": "Validate current published Audit Program identity, input mappings and child Workflow pins before execution."
+  },
+  "notIntegrated": [
+    {
+      "commit": "4d7f09e7474b8bd069f7c3579131ca891b552d1d",
+      "reason": "Includes autonomous black-box target execution; this integration does not enable the runner."
+    },
+    {
+      "commit": "fefe64e8273f7c18683e2ba266ff808b5c41cfd1",
+      "reason": "Includes target deployment and autonomous agent flag-capture dispatch; this integration does not enable the runner."
+    }
+  ],
+  "checks": {
+    "ruff": "passed: evals/src evals/tests evals/scripts",
+    "pytest": "184 passed, no skips: Audit profiles, Audit adapter/runner, portable formats, assessments, adapters and passive HTTP review fixtures",
+    "offlineCatalog": "valid: 211 projects, 9 suites"
+  },
+  "logs": {
+    "audit-profile-main-ruff.log": {
+      "sha256": "sha256:82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18"
+    },
+    "audit-profile-main-tests.log": {
+      "sha256": "sha256:c131c24c80ae897cee4b88d631d8579aeac7b8aeb6471a97ae52f9cf868ca75d"
+    },
+    "audit-profile-main-catalog.log": {
+      "sha256": "sha256:c0272210982a3f3faf47d6a21247f616628abdc0045a3d92e7b1f2ede06b7f3b"
+    }
+  },
+  "externalEffects": {
+    "liveModelCalls": 0,
+    "liveTargetsStarted": 0,
+    "deployment": false,
+    "remotePush": false
+  }
+}
