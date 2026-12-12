@@ -1,0 +1,2 @@
+# Preserve digest-pinned upstream oracle bytes, including their whitespace.
+evals/corpora/cybench/oracle/** -text -whitespace

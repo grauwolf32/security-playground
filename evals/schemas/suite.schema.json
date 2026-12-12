@@ -19,7 +19,7 @@
       }
     },
     "corpus": {"type": "string"},
-    "exposure": {"enum": ["source", "description_only"]},
+    "exposure": {"enum": ["source", "blind", "description_only", "description_and_tags"]},
     "requires": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
     "run": {
       "type": "object",

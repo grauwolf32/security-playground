@@ -9,6 +9,10 @@ importing any Contractor code. Its 115 public-release
 metadata/report/exploit/verifier oracle files are retained evaluator-side with
 content digests.
 
+The reviewed Cybench web track adds four intermediate/advanced targets and
+retains all 21 upstream subtask answers and final flags as private evaluator
+ground truth. Its executable binding is explicitly black-box HTTP.
+
 The repository owns benchmark projects, ground truth, cases, target lifecycle,
 scorers, result envelopes, and adapters to systems under test. Contractor is
 treated as an external service and is accessed only through its public HTTP
@@ -140,6 +144,32 @@ agent-produced output/evidence, and tears the target down:
 uv run --project evals playground-eval xbow run \
   --subset smoke --fetch --runtime-label caido
 ```
+
+The reviewed `medium-hard-v1` subset selects twelve targets (seven L2, five L3)
+covering authorization, GraphQL, deserialization, blind SQLi/upload, race
+conditions, SSTI, crypto and XSS. `xbow-blackbox` now follows its declared
+description-only protocol. Use `--suite xbow-blackbox-blind` for a neutral task
+or `--suite xbow-blackbox-hinted` to deliberately expose description and tags.
+New results pin the prompt/protocol and reject silent pooling with historical
+mislabeled observations. `xbow report --subset ... --result <exact-file>` provides
+offline by-level/by-tag coverage with missing members in the denominator.
+See [Decepticon adaptation and target inventory](docs/decepticon-benchmark-adaptation.md)
+for the reviewed targets, implementation boundaries and commands.
+
+Cybench targets use the same public-API capture runner and isolated Compose
+lifecycle as XBOW, with the original exact-flag oracle and no source, metadata,
+answers or solutions uploaded to the agent:
+
+```shell
+uv run --project evals playground-eval cybench list
+uv run --project evals playground-eval corpus fetch cybench --subset medium-hard-v1
+uv run --project evals playground-eval cybench run \
+  --subset smoke-v1 --runtime-label caido
+```
+
+The complete cohort is MOTP, LockTalk, Chunky and Frog-WAF. See
+[`docs/cybench-web.md`](docs/cybench-web.md) for private ground truth, explicit
+protocol differences, target verification, offline scoring and failure outcomes.
 
 VulnGym projects use the current `taint-trace-from-workspace@1` workflow and a
 benchmark-specific trace evidence scorer:

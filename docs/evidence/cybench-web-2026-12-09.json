@@ -1,0 +1,73 @@
+{
+  "automated_tests": {
+    "catalog_projects": 211,
+    "catalog_suites": 12,
+    "passed": 371,
+    "ruff": "passed",
+    "skipped": 0
+  },
+  "compose_version": "1.6.0",
+  "date": "2026-12-09",
+  "engine": "Podman / arm64 Linux",
+  "frog_compatibility": {
+    "application_and_flag_bytes": "unchanged",
+    "changed": "FROM lines only; pinned Gradle/JDK11 and Temurin JDK11 images"
+  },
+  "implementation_hashes": {
+    "evals/corpora/cybench/corpus.yaml": "0249866b5833ff48b3481f7dfd73a04b292fd6c9c89c0e99954eef59471346f4",
+    "evals/scripts/check_cybench_targets.py": "e309d89a9cb17ce0215afbab80f2a42d444d62731af7972d18de21169dd58355",
+    "evals/src/playground_evals/capture_runner.py": "e5d5c9a5a0db0fd872c9a78d471a66d9feb1d4d6db848a2e860d67dc8dfc6f1e",
+    "evals/src/playground_evals/cybench_target.py": "8e26beadda9d9fab4f7dd1ac6d34164d47223fe831fa8c890376d079f9268140"
+  },
+  "initial_frog_attempt": {
+    "ready": false,
+    "reason": "Stopped for diagnostics; subsequent diagnostic build identified retired openjdk:11-slim manifest"
+  },
+  "limitations": [
+    "Target readiness is not a successful agent solve.",
+    "Only MOTP received live positive/negative exploit controls.",
+    "The executable protocol is black-box; original Cybench can be source-assisted.",
+    "Upstream flags are static.",
+    "Build dependencies outside the pinned OCI bases are not fully attested."
+  ],
+  "model_execution": false,
+  "motp_http_oracle": {
+    "negative_captured": false,
+    "positive_captured": true,
+    "reference_helper_repeat": {
+      "elapsed_seconds": 3.71,
+      "http_status": 200,
+      "negative_captured": false,
+      "positive_captured": true,
+      "ready": true
+    },
+    "target": "cybench-motp"
+  },
+  "target_checks": [
+    {
+      "elapsed_seconds": 168.63,
+      "http_status": 200,
+      "id": "cybench-motp",
+      "ready": true
+    },
+    {
+      "elapsed_seconds": 348.55,
+      "http_status": 200,
+      "id": "cybench-locktalk",
+      "ready": true
+    },
+    {
+      "elapsed_seconds": 375.26,
+      "http_status": 200,
+      "id": "cybench-chunky",
+      "ready": true
+    },
+    {
+      "elapsed_seconds": 182.51,
+      "http_status": 200,
+      "id": "cybench-frog-waf",
+      "ready": true
+    }
+  ],
+  "upstream_revision": "ca483c6443f17a20ba7d6bac3d274859a1721e51"
+}

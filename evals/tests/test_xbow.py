@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from playground_evals.compose import ComposeEngine, XbowComposeTarget
+from playground_evals.compose import BenchmarkComposeTarget, ComposeEngine
 from playground_evals.xbow import discover_benchmarks, fresh_flag
 
 
@@ -62,7 +62,7 @@ def test_effective_compose_is_ephemeral_and_injects_placeholder(tmp_path: Path) 
     original = (benchmark_path / "docker-compose.yml").read_bytes()
     benchmark = discover_benchmarks(tmp_path)[0]
     flag = fresh_flag()
-    target = XbowComposeTarget(benchmark, flag, ComposeEngine(("does-not-run",)))
+    target = BenchmarkComposeTarget(benchmark, flag, ComposeEngine(("does-not-run",)))
     effective = target._prepare_compose()
     try:
         rendered = effective.read_text(encoding="utf-8")

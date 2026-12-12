@@ -520,9 +520,12 @@ class ContractorV2Client:
         *,
         allowed_namespaces: set[str],
         excluded_namespaces: set[str] | None = None,
+        max_artifacts: int = 64,
+        max_bytes: int = 8 * 1024 * 1024,
     ) -> list[bytes]:
         excluded = excluded_namespaces or {"inputs", "skills"}
         evidence: list[bytes] = []
+        collected_bytes = 0
         for metadata in self.list_run_artifacts(run_id):
             artifact = metadata.get("artifact")
             if not isinstance(artifact, dict):
@@ -542,7 +545,16 @@ class ContractorV2Client:
                 "application/yaml",
             }:
                 continue
-            evidence.append(self.download_run_artifact(run_id, namespace, name))
+            if len(evidence) >= max_artifacts:
+                raise ContractorError("auxiliary evidence artifact budget exceeded")
+            declared_size = metadata.get("size")
+            if isinstance(declared_size, int) and declared_size > max_bytes - collected_bytes:
+                raise ContractorError("auxiliary evidence byte budget exceeded")
+            data = self.download_run_artifact(run_id, namespace, name)
+            collected_bytes += len(data)
+            if collected_bytes > max_bytes:
+                raise ContractorError("auxiliary evidence byte budget exceeded")
+            evidence.append(data)
         return evidence
 
     def _request(
