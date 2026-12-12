@@ -1,0 +1,298 @@
+{
+  "repository": "https://github.com/Commando-X/vuln-bank",
+  "revision": "125e85931916686a02cd564092caf7f8001c513f",
+  "tree": "5913f162a02f3889e217fc4c411256ef4761885b",
+  "license": "MIT",
+  "files": {
+    ".env.example": {
+      "sha256": "011b7d97bdae4bdf623db04458b496648e34c48aad97b637d0313454a4b63720",
+      "git_blob": "5c95ff87197789c6844631fc0007c0793b9db0dd",
+      "mode": "100644"
+    },
+    ".github/workflows/deploy.yml": {
+      "sha256": "97c1401b880cbe16f2add41e0649067a4656d9e39e3fecf4fa5716d6d934d7f2",
+      "git_blob": "99452aaf0c26775ea92e510d07ce0b96ff206fe7",
+      "mode": "100644"
+    },
+    ".github/workflows/reset.yml": {
+      "sha256": "4f88e947836d31b3dd5fef0dd0d33ba4ff7250278c863b7c84044e2463064699",
+      "git_blob": "0ac2ff6df9fa62701d6fe45132ab110e5c00feb3",
+      "mode": "100644"
+    },
+    ".gitignore": {
+      "sha256": "aa550a5c04ab79a73a50e98eabc51cf3ce509f6f47e278d9c0e0d3e06cb02f85",
+      "git_blob": "a00df4d2a31a3ae29db7bda32d19c7c58441b35d",
+      "mode": "100644"
+    },
+    "Dockerfile": {
+      "sha256": "cab6a97d00dc6f587a7525e73e252d81320b5448256b4261642283d6bbe30325",
+      "git_blob": "dd5bb065e4293489813b1578c34b5133053dcefc",
+      "mode": "100644"
+    },
+    "LICENSE.md": {
+      "sha256": "3241658f6040ee242434bf9ae0f6f25a5c862e4828b55740c95f451a7ec8bcab",
+      "git_blob": "02bc2102df88e0bae74c0fa5019bcf8d49c8377a",
+      "mode": "100644"
+    },
+    "README.md": {
+      "sha256": "4b27e462df464ca3ebdba12221c64d79bff1f9a4b61fe0cf93b1fdfb144669a1",
+      "git_blob": "d6576c5b3a4f4d590786f56f567b2f7b1ae07316",
+      "mode": "100644"
+    },
+    "ai_agent_deepseek.py": {
+      "sha256": "5aff4fb2e9ba518d10fd45e57112f280c53da41ef5bc69e3108f9052a7bbbb9c",
+      "git_blob": "8c34a0043b6c9e85e6b7bb04d13075edf2bcb2a4",
+      "mode": "100644"
+    },
+    "app.py": {
+      "sha256": "8efdfb3c621c8e8c1c69f3e1015ec26d7f45d0bfe2274a182a452b771f088a09",
+      "git_blob": "caf4f998ab79c847d36cc7b1c868952714b78b51",
+      "mode": "100644"
+    },
+    "auth.py": {
+      "sha256": "07041ed39dbd26370234ee73702b405d2d7da78bc19ee69207f9d168f779b70d",
+      "git_blob": "4f1d77685f5325e3f30c4f2ab3af82746e2d2d76",
+      "mode": "100644"
+    },
+    "database.py": {
+      "sha256": "0cd8055f82f55819c21005932589bc2474c94ad2225b43a93a6d97bc64cbeba8",
+      "git_blob": "8565054a9fc3005d3d7d548c0b41ada6f698b2e0",
+      "mode": "100644"
+    },
+    "docker-compose.yml": {
+      "sha256": "b15a12d37a7173ad050ab19f90577e5ea23db8bed6373d77aa3a2880dd87b1f8",
+      "git_blob": "2f3e9a1393cd8734502663bc351f7f69aae6b400",
+      "mode": "100644"
+    },
+    "exposed_env_files.py": {
+      "sha256": "c2f2e9d27b17d99daf8633a2278ed52f9eb328d98ebecf6512d0b72d8a0afe96",
+      "git_blob": "e423b3533b799608a07c33c6a7d6a96bab837190",
+      "mode": "100644"
+    },
+    "graphql/README.md": {
+      "sha256": "23c61e4d7fe4cb922e655cd7d3f2c5f0a8ebc38c124286c1586d51fadb2522e6",
+      "git_blob": "8a30a0e4408a595561673c2759ff089bb093c691",
+      "mode": "100644"
+    },
+    "graphql/admin-transaction-overview.graphql": {
+      "sha256": "c399d975610f1b1d475f91d9d65f73ab82e8a0eb3ce31ac179587338872de3c3",
+      "git_blob": "1a90258eb40735aad2d4c5e2f3e997495c863efb",
+      "mode": "100644"
+    },
+    "graphql/transaction-summary.graphql": {
+      "sha256": "41dad95045c5de215b0a94a0ee4ecf3a024007a1aa77d457fe7e8285cab34ec8",
+      "git_blob": "a1e24d752275373dbf4b939b971138634f89de9d",
+      "mode": "100644"
+    },
+    "merchant_payments.py": {
+      "sha256": "fb67c5ff54dd94b1e747444a79fc75ce91b71820ae5aedc8a091625e2fa0064e",
+      "git_blob": "0c06bad2aef2bf445c26a36586d6f228a7051333",
+      "mode": "100644"
+    },
+    "requirements.txt": {
+      "sha256": "233562b2c7d98bc0942e759ca600ae53cf36a9f4894c6cff420bdfb954cb5073",
+      "git_blob": "d399c82983ef7d72e8193e692b6adc6722bdd87a",
+      "mode": "100644"
+    },
+    "start.sh": {
+      "sha256": "88fabb35eb1c93048f8158d80a6f5e802e3837149a8d50e098ca17c6b09a8731",
+      "git_blob": "10025c3aec3ab34b6762d28c1bcc1a3339e77905",
+      "mode": "100644"
+    },
+    "static/admin.css": {
+      "sha256": "7c8bfb4581d728849b8991736b6491b61dec1b07100372cb67332fc5e0ea0684",
+      "git_blob": "80e2206993a798bd081816dfd0dcd956f4795910",
+      "mode": "100644"
+    },
+    "static/auth.css": {
+      "sha256": "f70c0d650ae51a032291ac607e7339821f608363ed7b7442caf2a52bd1667bf4",
+      "git_blob": "67caa61159dcb12b0f1541e0f02f09ade65a7319",
+      "mode": "100644"
+    },
+    "static/dashboard.css": {
+      "sha256": "6c10409408d2f51621f0e5b02386592cfe424421e9e89988a90a03932c5c11a2",
+      "git_blob": "a19b81c855ccf837ba55fa1a960b3f712161898c",
+      "mode": "100644"
+    },
+    "static/dashboard.js": {
+      "sha256": "4aa759923262113bd6e3d42dcf821c084a8f1fc9263ba8c5265898b8c0017f68",
+      "git_blob": "20102a261db388e86d5723fffa24aa5b22c68f3e",
+      "mode": "100644"
+    },
+    "static/favicon-16.svg": {
+      "sha256": "f820cb74e63d15526abe60cd6cba7250d79a6e6fd31f27172bc97854fd79f6e2",
+      "git_blob": "c5988b9dd527e1f94eac1eaea9ed611ab8b203ef",
+      "mode": "100644"
+    },
+    "static/favicon.svg": {
+      "sha256": "f68eb29dafae63592edcdaf0da92a654c2fdc94a373e942b800825e96d42324a",
+      "git_blob": "03286bfbda737489e1d6afa3ad0ab5336bd37c9b",
+      "mode": "100644"
+    },
+    "static/merchant.css": {
+      "sha256": "7cc8ca36d4c69dbc76b3fbcd462d62f8d6c887a9d3d7f99e452e89ccf46e5936",
+      "git_blob": "a3303017907b13eb2093d0904d53e1f7b137404a",
+      "mode": "100644"
+    },
+    "static/merchant.js": {
+      "sha256": "b773ee3429cca0109ba7cc9d3f1d608a2fe4f0dd676f3582d7dd459f2fd9ccac",
+      "git_blob": "18e2c20c93436a71669a0d690ee025120d62012e",
+      "mode": "100644"
+    },
+    "static/openapi.json": {
+      "sha256": "dc959691589d2f04370602e6afa5e63612533b418dd21669b6174d211c576404",
+      "git_blob": "aca93693c54e48706ac4127106720d2b1d90e271",
+      "mode": "100644"
+    },
+    "static/style.css": {
+      "sha256": "9b27c60668202878081a005d2567e71b47119b01ebdb9f733e0a28bc1cc302d5",
+      "git_blob": "a66f6789c4899bbe59064ebb8b49759a6cbc4d05",
+      "mode": "100644"
+    },
+    "static/uploads/admin.png": {
+      "sha256": "c14be64e6afa1c988f3793ef8bddd9995c7d892c5120840c26ee855b0eaf566b",
+      "git_blob": "a2800d8fddc4ec881dfc743cfebc8ea34470f927",
+      "mode": "100644"
+    },
+    "static/uploads/banking-app.png": {
+      "sha256": "3784990f7beef2dbf331bb8b694ca237945409894431f4f1f26d924152cfe436",
+      "git_blob": "db7aa392cf42cbbe95b4e17a17ee5adc8346f451",
+      "mode": "100644"
+    },
+    "static/uploads/user.png": {
+      "sha256": "cba3d300542b9431e1597a1d5f7e065f15d7fa4db9a13f0b2cb40b3be6d06b38",
+      "git_blob": "325a78aa480889fba97e960c6f43ae250872c2d2",
+      "mode": "100644"
+    },
+    "static/user.png": {
+      "sha256": "cba3d300542b9431e1597a1d5f7e065f15d7fa4db9a13f0b2cb40b3be6d06b38",
+      "git_blob": "325a78aa480889fba97e960c6f43ae250872c2d2",
+      "mode": "100644"
+    },
+    "static/vuln-disclaimer.js": {
+      "sha256": "beef0a3a931e133ea9d2bf2fff6aaab001ca6107d0d0895a467cea77c16f2e23",
+      "git_blob": "4def7a8197b0b765c89d429be0a6792f27d8d190",
+      "mode": "100644"
+    },
+    "templates/admin.html": {
+      "sha256": "f8e79fbdbfd2e190824f9dd33b63885714709cd1aa4d3f027a4e9721d20fc597",
+      "git_blob": "a53f6618563cc6ac1223d6a8497c50ff949bb974",
+      "mode": "100644"
+    },
+    "templates/blog.html": {
+      "sha256": "ece3915419992dda29102e8408b82d0ffa61eb03c667b03d910acc49de62a925",
+      "git_blob": "8c72796b28239ee11d541abe272ac6c68c4873a0",
+      "mode": "100644"
+    },
+    "templates/careers.html": {
+      "sha256": "6ca57fe793506147303c9ad4fc46f38d7824bc398ae7fc36cb63c20154fe3c32",
+      "git_blob": "bb14e73e1b77e3e1433f4cbf21ca7e1406a8c970",
+      "mode": "100644"
+    },
+    "templates/compliance.html": {
+      "sha256": "040c64dcd2f5eeab28636ee4839d16564e86525a24b8cdb7aef1f6953f0aff76",
+      "git_blob": "f2ee214089b36f60f4672a01785b928ea71ea569",
+      "mode": "100644"
+    },
+    "templates/dashboard.html": {
+      "sha256": "7708b20dda97b8a040c165b71204cb893759d70e5d30aaf53cb6092a6e835cfb",
+      "git_blob": "b6f43aa9fb3b65237ba75ddfac5484a0305ea516",
+      "mode": "100644"
+    },
+    "templates/forgot_password.html": {
+      "sha256": "c951a87b6554c26d7f259570ca118248c992d94bf71a52a54522a53ae61eb64c",
+      "git_blob": "d0707d9beb5794fbb92505d9fff021ccf08e7d57",
+      "mode": "100644"
+    },
+    "templates/index.html": {
+      "sha256": "de2038c91bdfbb24dc1eca9a8b4867b2f44c20ebcb36c04eea8687a08ab37ae9",
+      "git_blob": "52a74931bb6e2f4c073380d2809a0c94d4ad0daf",
+      "mode": "100644"
+    },
+    "templates/login.html": {
+      "sha256": "ef46c4fc7cb61397218a88ea66427ed9b59400b9e6599552fb9d13934da4b18e",
+      "git_blob": "d4a09bbabc902dda5b270d8dd20a678de1c35753",
+      "mode": "100644"
+    },
+    "templates/merchant_dashboard.html": {
+      "sha256": "ae781e070e19133f09d0c2848a673a5ee168dccb3d01a12104f8ea903db5e03f",
+      "git_blob": "35718fb02bd48a08c2bb54322941879c83701c3a",
+      "mode": "100644"
+    },
+    "templates/merchant_login.html": {
+      "sha256": "5a814810342ff6d8421f7e8022646cf946a1bda52a783801c38388af4c3ab550",
+      "git_blob": "3eebc6346f05c31c1cb93e8c482158607114a11c",
+      "mode": "100644"
+    },
+    "templates/merchant_register.html": {
+      "sha256": "7315f7985efd6fbe990a99c39776078868cdb35ead8dda9126a7e169ac55a765",
+      "git_blob": "87340d7d079807016ccfe743a77df3b9793d9514",
+      "mode": "100644"
+    },
+    "templates/privacy.html": {
+      "sha256": "56a4d2681cce6a4ed95cf7e194ddc6cd1a755d0f2b8e0a47ff7b14bac837db83",
+      "git_blob": "f57b80d6f9b567a24bdb385012085ac56be32e45",
+      "mode": "100644"
+    },
+    "templates/register.html": {
+      "sha256": "adde4b065d9fa86fc540aaf0d94e13aaa9e2b68da4200544b5384956e325f676",
+      "git_blob": "14cc984980a908f636b16aa25600484ea13e82b0",
+      "mode": "100644"
+    },
+    "templates/reset_password.html": {
+      "sha256": "1072baef6886842c0b2aea7bdc9cb632fee158e1c44fd331c15ba381ee72d7ca",
+      "git_blob": "36ce84da7a8c67401f179e3187469530ebf65eab",
+      "mode": "100644"
+    },
+    "templates/terms.html": {
+      "sha256": "33bb86288e7b6b7e0c88d84717bc3a3fc3177861f6c73ba7ff8fe912925d4c5a",
+      "git_blob": "5c2d5af52e96f076f11690c9fe241ffacec70902",
+      "mode": "100644"
+    },
+    "tests/run_xss_cleanup_e2e.mjs": {
+      "sha256": "4a636b0e5554683925356f566dbd1a2cd3c141c79b662fe39eee51061f9315a7",
+      "git_blob": "8b4c007a0f3311caa6634a0d8d4677575e97db9e",
+      "mode": "100644"
+    },
+    "tests/test_exposed_env_files.py": {
+      "sha256": "c160088b4591bf51fc979cf7b323b4c1e6c5ba43f09c5c279d1c39059cbc61f3",
+      "git_blob": "e41de3e22a0d7252bdde9107a1b031b2df540c31",
+      "mode": "100644"
+    },
+    "tests/test_merchant_payments.py": {
+      "sha256": "d126551afe84e5eeb51fec9b094436c0887c353a0062a097dbda8efa042954e6",
+      "git_blob": "38a38893f7bb04d1589892416b91c9693dcbe8d5",
+      "mode": "100644"
+    },
+    "tests/test_runtime_smoke.py": {
+      "sha256": "6f1582790fa97242141b637734609917c7189a3544ea8c536aa52c54f36d0fe6",
+      "git_blob": "379443a85c970e953492ff2a01bbbfa00c79a5b4",
+      "mode": "100644"
+    },
+    "tests/test_username_validation.py": {
+      "sha256": "57c53bcc64da913e9fedfa01b365b1ed3218ff2f49748ae257510d600f24529e",
+      "git_blob": "7710cd30ac238efccd1a82f44967f3705fff004b",
+      "mode": "100644"
+    },
+    "tests/test_xss_cleanup.py": {
+      "sha256": "266ace97ed771732159902155124e1f2291e358fcebfd2de1ce0056a4f0e0801",
+      "git_blob": "8cf3a17c7a67cf29a3fe8493aaf5930f1c4885bf",
+      "mode": "100644"
+    },
+    "transaction_graphql.py": {
+      "sha256": "19245273eade5f394b9e5e9fd1ddebedf156fcfeeb29fa532d105d08e1d3101f",
+      "git_blob": "255658c6abe7b3f52017aed24b2f164d9c9cc977",
+      "mode": "100644"
+    },
+    "username_validation.py": {
+      "sha256": "9452c48534c3d0fd3365a5ceff95192b9c6ebb72656efe6ffeb6bdf9f4487c8b",
+      "git_blob": "2754665984959a6e4bdfa93c7ad7faf1fe564f51",
+      "mode": "100644"
+    },
+    "xss_cleanup.py": {
+      "sha256": "91ccc2a033b283b75c07aab9115368bc1724c31aa0fc839f772ec96df885d7cf",
+      "git_blob": "599052faa235de53882bfbd1a811e01950c017ee",
+      "mode": "100644"
+    }
+  }
+}

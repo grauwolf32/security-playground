@@ -1,0 +1,15 @@
+schema_version: playground.target/v1
+id: vulnbank
+driver: compose
+compose: compose.yaml
+public_service: web
+container_port: 5000
+readiness:
+  path: /healthz
+  accepted_statuses: [200]
+notes:
+- Exact upstream source is vendored in projects/vulnbank/source; import provenance and every file digest are evaluator-side.
+- The Playground Compose definition replaces upstream host mounts, public database ports, autoheal and Docker socket access.
+- AI support uses upstream mock mode with no real provider key; this does not evaluate a live LLM.
+- The upstream XSS cleanup service is omitted so research state does not expire in the background.
+- security-analysis scores report structure only; this project has no independent vulnerability oracle or fixed counterpart.

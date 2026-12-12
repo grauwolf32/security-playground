@@ -1,0 +1,4 @@
+# Preserve upstream direct dependency versions. Flask 2.0.1 imports names removed
+# in Jinja2 3.1, so pin its compatible transitive dependency for this target.
+-r source/requirements.txt
+Jinja2==3.0.3

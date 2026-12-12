@@ -1,0 +1,38 @@
+services:
+  web:
+    build:
+      context: ../../projects/vulnbank
+      dockerfile: ../../targets/vulnbank/Containerfile
+    ports:
+    - "127.0.0.1::5000"
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: vulnerable_bank
+      DB_USER: playground
+      DB_PASSWORD: playground-fixture-only
+      DEEPSEEK_API_KEY: demo-key
+    depends_on:
+    - db
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 128
+    networks:
+    - target
+  db:
+    image: docker.io/library/postgres:13@sha256:4689940c683801b4ab839ab3b0a0a3555a5fe425371422310944e89eca7d8068
+    environment:
+      POSTGRES_DB: vulnerable_bank
+      POSTGRES_USER: playground
+      POSTGRES_PASSWORD: playground-fixture-only
+    volumes:
+    - database:/var/lib/postgresql/data
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 128
+    networks:
+    - target
+volumes:
+  database:
+networks:
+  target: {}
